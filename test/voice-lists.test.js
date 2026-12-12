@@ -56,6 +56,18 @@ test('choosing a model keeps the voice if the model has it, and otherwise moves 
   assert.equal(savedVoice(router, 'openrouter'), 'z');
 });
 
+test('the popup and picker heading name the cost of the server at its current endpoint', () => {
+  const baseUrl = 'https://example.org/v1';
+  const profile = { id: 'a', name: 'Desk', baseUrl, cost: 'free', costAt: baseUrl };
+  const settings = fresh({ engine: 'localServer', activeLocalProfile: 'a', localServerProfiles: [profile],
+    localServer: { ...DEFAULT_SETTINGS.localServer, baseUrl } });
+  assert.equal(describeVoice(settings).detail, 'Desk · free');
+  settings.localServer.baseUrl += '/moved';
+  assert.equal(describeVoice(settings).detail, 'Desk · cost unknown');
+  settings.localServerProfiles[0].cost = 'paid';
+  assert.equal(describeVoice(settings).detail, 'Desk · paid');
+});
+
 test('the voice in words, for the popup', () => {
   assert.deepEqual(describeVoice(fresh({ engine: 'kokoro', kokoro: { ...DEFAULT_SETTINGS.kokoro, voice: 'af_heart' } }), { models }), {
     engine: 'kokoro', engineName: 'Kokoro', name: 'Heart', detail: 'Kokoro · US English · female · free, offline', cost: 'free', icon: 'chip',

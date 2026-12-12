@@ -107,6 +107,31 @@ test('Fallbacks on the settings page: the chain and how a fallback behaves, save
   assert.equal(saved.fallbacks.length, 1, 'the chain as it was');
 });
 
+test('an open backup dialog follows a saved server moved and repriced in another tab', async () => {
+  const old = 'https://local.test/free/v1';
+  const next = 'https://local.test/other/v1';
+  const server = { id: 'desk', name: 'Desk', model: 'm', voice: 'test-voice', baseUrl: old, cost: 'free', costAt: old };
+  const settings = { engine: 'kokoro', activeLocalProfile: 'desk', localServer: { baseUrl: old, model: 'm', voice: 'test-voice' }, localServerProfiles: [server] };
+  const page = await openPage('options.html', { settings, hash: '#fallbacks', reply: () => ({ ok: true }) });
+  const choose = () => page.$('#section-fallbacks [data-act="change"]');
+  await until(choose, 'the first backup chooser');
+  choose().click();
+  const preview = () => page.$('dialog.vp-dialog .vp-preview[aria-label*="test-voice"]');
+  assert.match(preview().title, /Free preview/);
+  const moved = { ...server, baseUrl: next, cost: 'paid' };
+  delete moved.costAt;
+  await page.profile.keyStore.writeSettings((s) => ({
+    ...s, localServer: { ...s.localServer, baseUrl: next }, localServerProfiles: [moved],
+  }));
+  await until(() => preview()?.title.includes('paid'), 'new terms in the already open chooser');
+  assert.ok(preview().closest('.vp-voice').textContent.includes(next));
+  const requests = () => page.record.messages.filter((m) => m.type === 'preview');
+  assert.equal(requests().length, 0);
+  preview().click();
+  assert.deepEqual(requests().map((m) => m.serverTerms), [{ endpoint: next, tier: 'paid' }]);
+  page.$('dialog.vp-dialog .vp-close').click();
+});
+
 test('keys locked: the chooser offers the saved ElevenLabs voice, asks ElevenLabs for nothing, and a preview says the keys are locked', async () => {
   const profile = await browserProfile({
     settings: { engine: 'elevenlabs', elevenlabs: { voiceId: 'v-saved', model: 'eleven_flash_v2_5' } },

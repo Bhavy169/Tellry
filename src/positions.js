@@ -2,6 +2,9 @@
 // Only a short fingerprint of the sentence is stored unless optional metadata (for Continue
 // Listening in the side panel) is passed explicitly.
 
+import { pageIdentity } from './page-identity.js';
+import { withLock } from './locks.js';
+
 export const POSITIONS_KEY = 'positions';
 const STORAGE_KEY = POSITIONS_KEY;
 const MAX_PAGES = 200;
@@ -16,9 +19,9 @@ const safeHttpUrl = (value) => {
   return /^https?:\/\//i.test(trimmed) ? trimmed : '';
 };
 
-/** The page a position belongs to: the book on Kindle, otherwise the address without its #fragment. */
+/** The page a position belongs to, or the book on Kindle. */
 export function pageKey(location, kindleBook) {
-  return kindleBook ? `kindle:${kindleBook}` : `${location.origin}${location.pathname}${location.search}`;
+  return kindleBook ? `kindle:${kindleBook}` : pageIdentity(location);
 }
 
 /** Short, stable fingerprint of a sentence that ignores case, spacing and punctuation. */
@@ -65,8 +68,7 @@ export async function loadPosition(storage, key) {
  * `{ title, url, sentenceIndex, sentenceCount, updatedAt }` for Continue Listening (never storing
  * page body text on disk).
  */
-export async function savePosition(storage, key, sentences, index, meta = null) {
-  const all = await readAll(storage);
+export function positionEntry(sentences, index, meta = null) {
   const now = Date.now();
   const entry = { sentence: fingerprint(sentences[index].text), index, time: now };
   if (meta && typeof meta === 'object') {
@@ -83,18 +85,33 @@ export async function savePosition(storage, key, sentences, index, meta = null) 
     const url = safeHttpUrl(meta.url);
     if (url) entry.url = url;
   }
-  all[key] = entry;
-  // Keep the most recently read pages.
-  const keys = Object.keys(all).sort((a, b) => (all[b]?.updatedAt ?? all[b]?.time ?? 0) - (all[a]?.updatedAt ?? all[a]?.time ?? 0));
-  for (const old of keys.slice(MAX_PAGES)) delete all[old];
-  await storage.set({ [STORAGE_KEY]: all });
+  return entry;
 }
 
-export async function clearPosition(storage, key) {
-  const all = await readAll(storage);
-  if (!(key in all)) return;
-  delete all[key];
-  await storage.set({ [STORAGE_KEY]: all });
+// Different web origins cannot share a Web Lock. Content scripts send just the
+// fingerprint and metadata to the worker. It and the side panel share this lock.
+export function writePosition(storage, key, entry) {
+  return withLock('tellry-positions', async () => {
+    const all = await readAll(storage);
+    if (entry === null) {
+      if (!Object.hasOwn(all, key)) return false;
+      delete all[key];
+    } else {
+      all[key] = entry;
+      const keys = Object.keys(all).sort((a, b) => (all[b]?.updatedAt ?? all[b]?.time ?? 0) - (all[a]?.updatedAt ?? all[a]?.time ?? 0));
+      for (const old of keys.slice(MAX_PAGES)) delete all[old];
+    }
+    await storage.set({ [STORAGE_KEY]: all });
+    return true;
+  });
+}
+
+export function savePosition(storage, key, sentences, index, meta = null) {
+  return writePosition(storage, key, positionEntry(sentences, index, meta));
+}
+
+export function clearPosition(storage, key) {
+  return writePosition(storage, key, null);
 }
 
 /**
@@ -137,9 +154,5 @@ export async function removePosition(storageOrKey, maybeKey) {
   const storage = hasStorage ? storageOrKey : defaultStorage();
   const key = hasStorage ? maybeKey : storageOrKey;
   if (!storage || typeof key !== 'string' || !key) return false;
-  const all = await readAll(storage);
-  if (!Object.hasOwn(all, key)) return false;
-  delete all[key];
-  await storage.set({ [STORAGE_KEY]: all });
-  return true;
+  return clearPosition(storage, key);
 }

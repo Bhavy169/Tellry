@@ -1,10 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { blockKind, isReaderDocId, readerBlocks, readerDocId, readerDocOf, renderDoc, MAX_READER_CHARS } from '../src/reader-doc.js';
+import { blockKind, isReaderDocId, readerBlocks, readerDocId, localDocId, legacyLocalDocId, readerDocOf, renderDoc, MAX_READER_CHARS } from '../src/reader-doc.js';
 
 const page = (body) => new JSDOM(`<!doctype html><html><body>${body}</body></html>`).window.document;
 const ID = '0123456789abcdef0123456789abcdef';
+
+test('only complete local documents without fragment markers look up a 3.1.0 position', async () => {
+  const doc = { title: 'News', blocks: [{ text: 'Morning' }, { text: 'Evening' }] };
+  assert.equal(await legacyLocalDocId(doc), await readerDocId('local-doc:News\0Morning\nEvening'));
+  assert.notEqual(await legacyLocalDocId(doc), await localDocId(doc));
+  for (const change of [
+    { title: 'News #1' }, { blocks: [{ text: 'Digest #2' }] }, { truncated: true },
+    { blocks: Array(7).fill({ text: 'Hello' }) }, { blocks: [{ text: 'a'.repeat(2001) }] },
+  ]) assert.equal(await legacyLocalDocId({ ...doc, ...change }), null);
+});
 
 test('reader view: a page\'s blocks as plain text, with what each is', () => {
   const doc = page('<h2>Title</h2><p>First <b>bold</b>   paragraph.</p><ul><li>One</li><li><p>Two</p></li></ul><blockquote><p>Said.</p></blockquote><dl><dd>Def</dd></dl><td>cell</td>');
@@ -46,13 +56,23 @@ test('reader view: a kept document is checked before it is shown', () => {
   assert.equal(readerDocOf({ id: ID, lang: 'pt-BR', blocks: [{ kind: 'p', text: 'x' }] }).lang, 'pt-BR');
 });
 
-test('reader view: the same page always has the same id, whatever its #fragment', async () => {
+test('reader view: page ids ignore article anchors but distinguish Gmail conversations', async () => {
   const a = await readerDocId('https://example.com/story?id=4#part-2');
   assert.ok(isReaderDocId(a));
   assert.equal(a, await readerDocId('https://example.com/story?id=4'));
   assert.notEqual(a, await readerDocId('https://example.com/story?id=5'));
+  const mail = 'https://mail.google.com/mail/u/0/#inbox/';
+  assert.notEqual(await readerDocId(mail + 'threadA'), await readerDocId(mail + 'threadB'));
   assert.ok(!isReaderDocId('../options.html'));
   await assert.rejects(readerDocId('not an address'));
+});
+
+test('local position IDs distinguish literal fragments and differences after a long shared preface', async () => {
+  const key = (...texts) => localDocId({ title: 'Digest', blocks: texts.map(text => ({ text })) });
+  assert.notEqual(await key('Digest #1'), await key('Digest #2'));
+  const intro = Array(7).fill('A'.repeat(500));
+  assert.notEqual(await key(...intro, 'Friday'), await key(...intro, 'Saturday'));
+  assert.equal(await key(...intro), await key(...intro));
 });
 
 test('reader view: shown as text only, each block in its own direction, list items in lists', () => {

@@ -30,6 +30,7 @@
 
 import {
   readPreferences, checkPreferences, applyPreferences, readServers, checkServers, applyServers, looserPreferences,
+  oversizedInstructions, MAX_STYLE_INSTRUCTIONS,
 } from './preferences.js';
 import { getSettings, updateSettingsAndKeys, originsFor } from './settings.js';
 import { syncProfiles } from './local-profiles.js';
@@ -37,8 +38,9 @@ import { SecretsUnreadableError } from './secrets.js';
 
 export const BACKUP_FORMAT = 'narro-backup';
 export const BACKUP_VERSION = 1;
-/** A backup is a few kilobytes; anything far larger isn't one. */
-export const MAX_BACKUP_BYTES = 512 * 1024;
+// Allow 200 site overrides with 4,096-character instructions, 50 server voice lists,
+// pronunciation rules and JSON escaping. Bound the size of files read into memory.
+export const MAX_BACKUP_BYTES = 10 * 1024 * 1024;
 
 export class BackupError extends Error {
   constructor(code, message) {
@@ -46,6 +48,26 @@ export class BackupError extends Error {
     this.name = 'BackupError';
     this.code = code;
   }
+}
+
+// checkedTarget skips a whole voice for overlong instructions. Count it even though the
+// list passes validation. An entirely omitted list mustn't become a request to clear one.
+function excludeOversizedVoices(source, checked) {
+  let skipped = 0;
+  for (const path of ['fallbacks', 'siteOverrides']) {
+    const list = source?.[path];
+    if (!Array.isArray(list) || list.length === checked[path]?.length) continue;
+    let omitted = 0;
+    for (const entry of list) {
+      const voice = path === 'fallbacks' ? entry : entry?.voice;
+      if (voice?.engine !== 'openai' && voice?.engine !== 'openrouter') continue;
+      const text = voice.options?.instructions;
+      if (typeof text === 'string' && text.length > MAX_STYLE_INSTRUCTIONS) omitted++;
+    }
+    if (omitted && !checked[path]?.length) delete checked[path];
+    skipped += omitted;
+  }
+  return skipped;
 }
 
 /**
@@ -64,6 +86,10 @@ export function createBackup(settings, { servers = false, now = Date.now(), vers
     preferences: readPreferences(settings ?? {}, 'backup'),
   };
   const notes = [];
+  const skippedVoices = excludeOversizedVoices(settings, backup.preferences);
+  if (oversizedInstructions(settings).length || skippedVoices) {
+    notes.push(`Style instructions longer than ${MAX_STYLE_INSTRUCTIONS.toLocaleString('en-GB')} characters were left out, along with any backup voices or site overrides that use them. They stay on this computer.`);
+  }
   const onServers = (backup.preferences.fallbacks || []).filter((target) => target.engine === 'localServer');
   if (!servers && onServers.length) {
     backup.preferences.fallbacks = backup.preferences.fallbacks.filter((target) => target.engine !== 'localServer');
@@ -90,8 +116,25 @@ export function createBackup(settings, { servers = false, now = Date.now(), vers
   return { backup, notes };
 }
 
-/** The backup as the text of a file. */
-export const backupText = (backup) => `${JSON.stringify(backup, null, 2)}\n`;
+/** Apply the same limit before reading a file, parsing it or starting a download. */
+export function checkBackupSize(bytes) {
+  if (bytes > MAX_BACKUP_BYTES) {
+    throw new BackupError('too-large', `This file exceeds the ${MAX_BACKUP_BYTES / (1024 * 1024)} MiB backup limit. Tellry reads the whole file into memory to check it before restoring.`);
+  }
+}
+
+function checkBackupText(text) {
+  // Reject obviously oversized input before allocating an encoded copy.
+  checkBackupSize(text.length);
+  checkBackupSize(new TextEncoder().encode(text).byteLength);
+}
+
+/** The exact UTF-8 text handed to the downloader, including indentation and the final newline. */
+export function backupText(backup) {
+  const text = `${JSON.stringify(backup, null, 2)}\n`;
+  checkBackupText(text);
+  return text;
+}
 
 /** A file name for a backup made at `now`, such as tellry-backup-2026-12-03.json (local date). */
 export function backupFileName(now = Date.now()) {
@@ -109,8 +152,9 @@ export function backupFileName(now = Date.now()) {
  *   skipped: number, counts: { preferences: number, servers: number } }}
  */
 export function parseBackup(textOrBytes) {
+  if (typeof textOrBytes === 'string') checkBackupText(textOrBytes);
+  else checkBackupSize(textOrBytes.byteLength);
   const text = typeof textOrBytes === 'string' ? textOrBytes : new TextDecoder().decode(textOrBytes);
-  if (text.length > MAX_BACKUP_BYTES) throw new BackupError('too-large', 'This file is too large to be a Tellry backup.');
   let raw;
   try {
     raw = JSON.parse(text.replace(/^﻿/, ''));
@@ -122,6 +166,7 @@ export function parseBackup(textOrBytes) {
   if (raw.version > BACKUP_VERSION) throw new BackupError('newer-version', 'This backup was made by a newer version of Tellry. Update Tellry, then restore it.');
 
   const preferences = checkPreferences(raw.preferences, 'backup');
+  const skippedVoices = excludeOversizedVoices(raw.preferences, preferences.values);
   const servers = raw.servers === undefined ? null : checkServers(raw.servers);
   const createdAt = typeof raw.createdAt === 'string' && !Number.isNaN(Date.parse(raw.createdAt)) ? new Date(raw.createdAt).toISOString() : '';
   const narro = typeof raw.narro === 'string' && /^[0-9][0-9.]{0,20}$/.test(raw.narro) ? raw.narro : '';
@@ -130,7 +175,7 @@ export function parseBackup(textOrBytes) {
     narro,
     preferences: preferences.values,
     servers: servers && servers.profiles.length ? { profiles: servers.profiles, active: servers.active } : null,
-    skipped: preferences.skipped + (servers?.skipped ?? 0),
+    skipped: preferences.skipped + skippedVoices + (servers?.skipped ?? 0),
     counts: { preferences: Object.keys(preferences.values).length, servers: servers?.profiles.length ?? 0 },
   };
 }

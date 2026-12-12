@@ -27,6 +27,9 @@ export const KEEP_MS = 60 * 60 * 1000;
 
 const busy = () => ({ error: 'An export is already running.', code: 'busy' });
 const STOPPED = { error: 'The export stopped unexpectedly.', code: 'failed' };
+const unsaved = (clips, saved = 0) => ({
+  saved, clips: clips.slice(saved).map(({ text, newBlock = false }) => ({ text, newBlock: !!newBlock })),
+});
 
 /**
  * folder: a promise of the export directory, after leftovers were cleared.
@@ -56,8 +59,11 @@ export function createExportRunner({
     let sink;
     let outcome;
     try {
-      await released; // an old file under the same name is gone before this one is made
+      const previous = await released; // an old file under the same name is gone before this one is made
+      if (previous.error) throw new Error(previous.error);
       sink = await createSink(await folder, exportId);
+      // Keep ownership through finalisation, including a throw from createObjectURL after close.
+      state.name = sink.name;
     } catch (error) {
       outcome = {
         ok: false, code: 'storage', message: `The export file couldn't be made (${error?.message || error}).`,
@@ -97,8 +103,7 @@ export function createExportRunner({
     // The rest is everything not in the partial file: with no file (none finished, or it couldn't be
     // written), that's every clip, even ones that were made.
     const saved = partial ? outcome.completedClips : 0;
-    const rest = { saved, clips: clips.slice(saved).map(({ text, newBlock = false }) => ({ text, newBlock: !!newBlock })) };
-    keep(exportId, { failed: true, ...status }, url, partial ? sink.name : null, rest);
+    keep(exportId, { failed: true, ...status }, url, state.name, unsaved(clips, saved));
     announce({ type: 'export-failed', ...status });
   }
 
@@ -118,7 +123,7 @@ export function createExportRunner({
       .catch((error) => {
         // Not expected: exportAudio resolves every outcome. Reported, and kept like any other.
         const status = { exportId, ...STOPPED, detail: error?.message || String(error), failedClip: null, completedClips: state.completedClips, totalClips: state.totalClips, seconds: state.seconds, partial: null };
-        if (!finished.has(exportId)) keep(exportId, { failed: true, ...status }, null, null, null);
+        if (!finished.has(exportId)) keep(exportId, { failed: true, ...status }, null, state.name, unsaved(clips));
         announce({ type: 'export-failed', ...status });
       })
       .finally(() => {
@@ -156,19 +161,42 @@ export function createExportRunner({
     return { exportId, code, firstClip: saved + 1, savedClips: saved, completedClips, totalClips, clips: clips.map((c) => ({ ...c })) };
   }
 
-  /** Revokes a finished export's URL and deletes its file. Resolves { released }. */
-  async function release(exportId) {
-    const entry = finished.get(exportId);
-    if (!entry) return { released: false };
-    finished.delete(exportId);
-    clearTimer(entry.timer);
-    if (entry.url) urls.revoke(entry.url);
-    if (entry.name) {
+  // A failed deletion must leave a way to retry, even on expiry with no page open. Keep only
+  // the file name and cleanup task, never the URL, audio or unsaved text.
+  const deleting = new Map();
+
+  async function remove(exportId, name) {
+    for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        await removeFile(await folder, entry.name);
-      } catch {}
+        await removeFile(await folder, name);
+        deleting.delete(exportId);
+        return { released: true };
+      } catch {
+        // A transient file lock can clear on the second attempt.
+      }
     }
-    return { released: true };
+    const timer = setTimer(() => release(exportId), 60_000);
+    deleting.set(exportId, { name, timer });
+    return { released: false, code: 'cleanup-pending', error: "The temporary MP3 couldn't be removed. Tellry will try again." };
+  }
+
+  /** Revokes a finished export's URL and deletes its file. Resolves { released, error? }. */
+  async function release(exportId) {
+    const pending = deleting.get(exportId);
+    if (pending?.task) return pending.task;
+    const entry = finished.get(exportId);
+    if (!entry && !pending) return { released: false };
+    if (entry) {
+      finished.delete(exportId);
+      clearTimer(entry.timer);
+      if (entry.url) urls.revoke(entry.url);
+    }
+    if (pending) clearTimer(pending.timer);
+    const name = pending?.name ?? entry?.name;
+    if (!name) return { released: true };
+    const task = remove(exportId, name);
+    deleting.set(exportId, { task });
+    return task;
   }
 
   return { start, cancel, status, remaining, release, get running() { return running; } };

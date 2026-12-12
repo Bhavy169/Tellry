@@ -7,6 +7,12 @@ import { accentCss } from '../src/accent-colours.js';
 
 const bundle = (await build({ entryPoints: ['src/content.js'], bundle: true, write: false, format: 'iife', platform: 'browser', target: 'chrome116' })).outputFiles[0].text;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until(check, what) {
+  for (const end = Date.now() + 5000; !check();) {
+    if (Date.now() > end) assert.fail(`timed out waiting for ${what}`);
+    await wait(10);
+  }
+}
 
 const PAGE = `<h1>Harbour notes</h1>
   <p>Boats left early. Gulls stayed behind.</p>
@@ -21,6 +27,7 @@ function fixture({ stored = {} } = {}) {
   });
   const { window } = dom;
   const listeners = new Set();
+  const storageListeners = new Set();
   const messages = [];
   const store = { settings: { engine: 'system' }, ...stored };
   window.structuredClone = structuredClone;
@@ -60,7 +67,7 @@ function fixture({ stored = {} } = {}) {
         return { ok: true };
       },
     },
-    storage: { local, onChanged: { addListener() {} } },
+    storage: { local, onChanged: { addListener: (listener) => storageListeners.add(listener) } },
   };
   // A page listener, like Kindle's, that acts on keys bubbling up to the document.
   const pageKeys = [];
@@ -77,7 +84,15 @@ function fixture({ stored = {} } = {}) {
   const key = (el, k, init = {}) => el.dispatchEvent(new window.KeyboardEvent('keydown', { key: k, bubbles: true, composed: true, cancelable: true, ...init }));
   const spoken = () => messages.filter((m) => m.type === 'speak').map((m) => m.text);
   const parts = () => [...root().querySelectorAll('.pseg')];
-  return { dom, window, messages, store, pageKeys, message, root, host, click, key, spoken, parts };
+  const changeSettings = (patch) => {
+    const oldValue = store.settings;
+    store.settings = { ...oldValue, ...patch };
+    for (const listener of storageListeners) listener({ settings: { oldValue, newValue: store.settings } }, 'local');
+  };
+  const request = value => new Promise(resolve => {
+    for (const listener of listeners) listener(value, {}, resolve);
+  });
+  return { dom, window, messages, store, pageKeys, message, request, root, host, click, key, spoken, parts, changeSettings };
 }
 
 async function reading(context) {
@@ -85,6 +100,71 @@ async function reading(context) {
   await wait(50);
   assert.equal(context.spoken().at(-1), SENTENCES[0]);
 }
+
+for (const action of ['stop', 'navigate', 'pagehide', 'replace', 'preempted']) {
+  test(`a late position lookup cannot restart playback after ${action}`, async () => {
+    const page = fixture();
+    const { window, message, messages } = page;
+    const local = window.chrome.storage.local;
+    const get = local.get;
+    let release;
+    local.get = (key) => key === 'positions' ? new Promise(resolve => { release = resolve; }) : get(key);
+    try {
+      message({ type: 'control', action: 'toggle' });
+      await until(() => release, 'position lookup');
+      assert.equal(page.host(), null);
+      assert.ok(!messages.some(m => m.type === 'reader-transcript'));
+      if (action === 'navigate') window.history.pushState(null, '', '/different');
+      else if (action === 'preempted') message({ type: 'tts-event', event: 'preempted' });
+      else if (action === 'pagehide') window.dispatchEvent(new window.Event('pagehide'));
+      else if (action === 'replace') {
+        message({ type: 'control', action: 'from-selection' });
+        await until(() => page.spoken().length, 'superseding Play');
+      } else message({ type: 'control', action: 'stop' });
+      const before = messages.length;
+      release({ positions: { [window.location.href]: { index: 2 } } });
+      await wait(20);
+      assert.ok(!messages.slice(before).some(m => ['speak', 'reader-transcript', 'write-position'].includes(m.type) || m.status === 'loading'));
+      assert.deepEqual(page.spoken(), action === 'replace' ? [SENTENCES[0]] : []);
+      if (action !== 'replace') {
+        assert.equal(page.host(), null);
+        assert.equal(messages.filter(m => m.type === 'reader-state').at(-1).status, 'idle');
+      }
+    } finally {
+      message({ type: 'control', action: 'stop' });
+      window.close();
+    }
+  });
+}
+
+test('a complete incognito reading never loads, saves or clears the ordinary saved place', async () => {
+  const page = fixture();
+  const { window, message, messages, store } = page;
+  const local = window.chrome.storage.local;
+  const get = local.get;
+  const reads = [];
+  local.get = (key) => { reads.push(key); return get(key); };
+  window.chrome.extension = { inIncognitoContext: true };
+  const original = { [window.location.href]: { index: 1, time: 123 } };
+  store.positions = structuredClone(original);
+  try {
+    message({ type: 'control', action: 'toggle' });
+    for (const [index, text] of SENTENCES.entries()) {
+      await until(() => page.spoken().length === index + 1, 'next private sentence');
+      const clip = messages.filter(m => m.type === 'speak').at(-1);
+      assert.equal(clip.text, text);
+      message({ type: 'tts-event', event: 'started', seq: clip.seq });
+      message({ type: 'tts-event', event: 'ended', seq: clip.seq });
+    }
+    await until(() => messages.some(m => m.type === 'reader-finished'), 'private reading finished');
+    assert.ok(!reads.flat().includes('positions'));
+    assert.ok(!messages.some(m => m.type === 'write-position' || m.type === 'reader-transcript'));
+    assert.deepEqual(store.positions, original);
+  } finally {
+    message({ type: 'control', action: 'stop' });
+    window.close();
+  }
+});
 
 test('the position bar has a part per paragraph, one Tab stop, and the current one marked', async () => {
   const context = fixture();
@@ -482,6 +562,139 @@ test('with a problem shown, the line opens its card instead', async () => {
   }
 });
 
+const heart = { engine: 'kokoro', kokoro: { voice: 'af_heart' } };
+const bella = { engine: 'kokoro', options: { voice: 'af_bella', device: 'auto' } };
+const clips = (page) => page.messages.filter(m => m.type === 'speak');
+
+for (const goBack of ['paragraph', 'page']) {
+  test(`an approved paid backup receives only the text before the next ${goBack}`, async () => {
+    const backup = { voice: { engine: 'elevenlabs', options: { voiceId: 'fixture' } }, to: 'ElevenLabs', from: 'Kokoro', reason: 'network' };
+    const settings = { ...heart, fallbacks: [backup.voice], fallbackPrefs: { goBack, askPaid: true } };
+    const page = fixture({ stored: { settings } });
+    const paragraphs = Array.from({ length: 4 }, (_, i) => `Paragraph ${i + 1} `.padEnd(124, 'a') + '.');
+    page.window.document.body.innerHTML = paragraphs.map(text => `<p>${text}</p>`).join('');
+    const received = [];
+    let active = false;
+    const send = page.window.chrome.runtime.sendMessage;
+    page.window.chrome.runtime.sendMessage = async (m) => {
+      const answer = await send(m);
+      if (m.type === 'fallback-decision') {
+        active = m.choice === 'use' && m.ask === 'quote';
+        return { ...backup, event: 'fallback', seq: clips(page)[0].seq };
+      }
+      if (m.type === 'speak') {
+        if (m.main) active = false;
+        if (active) received.push(m.text, ...m.prefetch);
+        return { ...answer, backup: active ? backup : null };
+      }
+      return answer;
+    };
+    try {
+      page.message({ type: 'control', action: 'toggle' });
+      await until(() => clips(page).length, 'main voice');
+      page.message({ type: 'tts-event', event: 'fallback-ask', seq: clips(page)[0].seq, ask: 'quote', tier: 'paid', ...backup });
+      assert.deepEqual(received, []);
+      page.click(page.root().querySelector('[data-action="fallback-use"]'));
+      await until(() => clips(page).length === 2, 'backup retry');
+      assert.deepEqual(received, goBack === 'paragraph' ? paragraphs.slice(0, 1) : paragraphs);
+      page.message({ type: 'tts-event', event: 'ended', seq: clips(page)[1].seq });
+      await until(() => clips(page).length === 3, 'second paragraph');
+      assert.equal(clips(page)[2].text, paragraphs[1]);
+      assert.equal(clips(page)[2].main, goBack === 'paragraph');
+      if (goBack === 'paragraph') assert.deepEqual(received, [paragraphs[0]]);
+    } finally {
+      page.message({ type: 'control', action: 'stop' });
+      page.window.close();
+    }
+  });
+}
+
+for (const when of ['before failure', 'during backup cache lookup', 'while approving']) {
+  test(`Pause ${when} keeps the backup pending until Play`, async () => {
+    const page = fixture({ stored: { settings: heart } });
+    try {
+      await reading(page);
+      const seq = clips(page)[0].seq;
+      const fallback = { type: 'tts-event', event: 'fallback', seq, voice: bella, from: 'Heart', to: 'Bella', reason: 'network' };
+      const send = page.window.chrome.runtime.sendMessage;
+      let release;
+      page.window.chrome.runtime.sendMessage = async (m) => {
+        const answer = await send(m);
+        if (m.type === 'fallback-decision') return new Promise(resolve => { release = () => resolve(fallback); });
+        if (m.type === 'cached' && when === 'during backup cache lookup' && !release) {
+          return new Promise(resolve => { release = () => resolve({ index: -1 }); });
+        }
+        return m.type === 'speak' ? { ...answer, backup: fallback } : answer;
+      };
+      if (when === 'before failure') page.message({ type: 'control', action: 'pause' });
+      if (when === 'while approving') {
+        page.message({ ...fallback, event: 'fallback-ask', ask: 'confirm', tier: 'paid', to: 'Paid voice' });
+        page.click(page.root().querySelector('[data-action="fallback-use"]'));
+      } else page.message(fallback);
+      if (when !== 'before failure') {
+        await until(() => release, 'pending backup request');
+        page.message({ type: 'control', action: 'pause' });
+        release();
+      }
+      await wait(20);
+      assert.deepEqual(page.spoken(), [SENTENCES[0]]);
+      assert.equal(page.messages.filter(m => m.type === 'reader-state').at(-1).status, 'paused');
+      page.message({ type: 'control', action: 'toggle' });
+      await until(() => clips(page).length === 2, 'backup after Play');
+      assert.deepEqual(page.spoken(), [SENTENCES[0], SENTENCES[0]]);
+      assert.ok(!page.messages.some(m => m.type === 'resume'));
+      assert.notEqual(clips(page)[1].seq, seq);
+    } finally {
+      page.message({ type: 'control', action: 'stop' });
+      page.window.close();
+    }
+  });
+}
+
+for (const [change, patch, reuse] of [
+  ['voice', { kokoro: { voice: 'af_bella' } }, false],
+  ['synthesis device', { kokoro: { voice: 'af_heart', device: 'wasm' } }, false],
+  ['site voice', { siteOverrides: [{ host: 'news.example.com', voice: bella }] }, false],
+  ['engine', { engine: 'system' }, false],
+  ['pronunciation', { speechRules: { replacements: [{ find: 'Gulls', replace: 'Birds' }] } }, false],
+  ['display and playback rate', { highlightWords: false, rate: 1.3 }, true],
+  ['unchanged settings', {}, true],
+]) {
+  test(`Play after changing ${change} while paused ${reuse ? 'reuses audio' : 'regenerates from the current sentence'}`, async () => {
+    const page = fixture({ stored: { settings: heart } });
+    const send = page.window.chrome.runtime.sendMessage;
+    page.window.chrome.runtime.sendMessage = async (m) => {
+      const answer = await send(m);
+      return m.type === 'resume' ? { resumed: true } : answer;
+    };
+    try {
+      await reading(page);
+      page.message({ type: 'control', action: 'seek-sentence', sentenceIndex: 2 });
+      await until(() => clips(page).length === 2, 'current sentence');
+      const { seq } = clips(page)[1];
+      page.message({ type: 'tts-event', event: 'started', seq });
+      page.message({ type: 'control', action: 'pause' });
+      page.changeSettings(patch);
+      await wait(20);
+      assert.equal(clips(page).length, 2, 'changing settings did not start speech');
+      page.message({ type: 'control', action: 'toggle' });
+      const resumes = () => page.messages.filter(m => m.type === 'resume');
+      await until(() => resumes().length || clips(page).length === 3, 'response to Play');
+      if (reuse) {
+        assert.equal(resumes()[0].seq, seq);
+        assert.equal(clips(page).length, 2);
+      } else {
+        assert.equal(resumes().length, 0);
+        assert.notEqual(clips(page)[2].seq, seq);
+        assert.equal(clips(page)[2].text, change === 'pronunciation' ? 'Birds stayed behind.' : SENTENCES[2]);
+      }
+    } finally {
+      page.message({ type: 'control', action: 'stop' });
+      page.window.close();
+    }
+  });
+}
+
 // The service worker's side once a backup reads (background.js backupShown): each 'speak' reply names it.
 function backupAnswers(context, backup) {
   const send = context.window.chrome.runtime.sendMessage;
@@ -612,6 +825,23 @@ test("the player takes Tellry's theme colour inside its own shadow tree; green l
       context.dom.window.close();
     }
   }
+});
+
+test('an aside ending in a filtered fragment stays silent in reading and export', async (t) => {
+  const context = fixture({ stored: { settings: { engine: 'kokoro', speechRules: { skipParentheses: true } } } });
+  t.after(() => context.dom.window.close());
+  context.window.document.body.innerHTML = '<p>Start here. (First aside. Second aside)</p>';
+  context.message({ type: 'control', action: 'start' });
+  await until(() => context.spoken().length, 'reading');
+  const first = context.messages.find(m => m.type === 'speak');
+  assert.equal(first.text, 'Start here.');
+  assert.deepEqual([...first.prefetch], []);
+  const response = await context.request({ type: 'reading-sentences' });
+  assert.equal(response.sentences.at(-1).trailingClosures, 1);
+  assert.equal(response.sentences.at(-1).text, '(First aside.');
+  context.message({ type: 'tts-event', seq: first.seq, event: 'ended' });
+  await until(() => context.messages.some(m => m.type === 'reader-finished'), 'end of reading');
+  assert.deepEqual(context.spoken(), ['Start here.']);
 });
 
 test('speechRules transform TTS text without touching visible DOM and skip empty sentences cleanly', async () => {

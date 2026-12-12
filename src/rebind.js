@@ -50,23 +50,37 @@ function find(list, i, fresh, { ranked }) {
     partial = true;
   }
   if (!candidates.length) return { problem: 'changed' };
-  if (candidates.length > 1 && ranked && !partial) {
-    // The same text more than once: the n-th in the list is the n-th on the page, if there are as many.
-    const twins = list.filter((other) => sameKey(other, sentence) && wholeText(other) === own);
-    if (twins.length === candidates.length) candidates = [candidates[twins.indexOf(sentence)]];
-  }
-  if (candidates.length > 1) {
-    // Or the one whose neighbours (in the same message) are the same as in the list.
-    const near = (step) => {
-      const other = list[i + step];
-      return other && sameKey(other, sentence) && other.blockIndex === sentence.blockIndex ? other : null;
-    };
-    const [before, after] = [near(-1), near(1)];
-    candidates = candidates.filter((index) => {
-      const fits = (other, step) => !other || (fresh[index + step]?.text === wholeText(other) && sameKey(fresh[index + step], other));
-      return fits(before, -1) && fits(after, 1);
-    });
-    if (candidates.length !== 1) return { problem: 'ambiguous' };
+  const original = list.filter((other) => sameKey(other, sentence));
+  const twins = original.filter((other) => wholeText(other) === own);
+  // Rank is reliable on an unchanged redraw. An edit can remove one copy
+  // and add another at the end, leaving the count unchanged.
+  if (ranked && !partial && twins.length > 1 && group.length === original.length
+      && original.every((other, n) => wholeText(other) === fresh[group[n]].text)) {
+    candidates = [candidates[twins.indexOf(sentence)]];
+  } else if (candidates.length > 1 || twins.length > 1) {
+    // A lone survivor may be a different copy. The original element identifies it only
+    // when that element contained just one copy and still does.
+    const here = candidates.filter((index) => fresh[index].el === sentence.el);
+    if (sentence.el && here.length === 1 && twins.filter((other) => other.el === sentence.el).length === 1) {
+      candidates = here;
+    } else {
+      // Otherwise require matching neighbours in the same paragraph.
+      const neighbours = [-1, 1].filter((step) => {
+        const other = list[i + step];
+        return other && sameKey(other, sentence) && other.blockIndex === sentence.blockIndex;
+      });
+      if (!neighbours.length) return { problem: 'ambiguous' };
+      const fits = (sentences, index) => neighbours.every((step) => {
+        const other = sentences[index + step];
+        return other && wholeText(other) === wholeText(list[i + step]) && sameKey(other, sentence)
+          && other.blockIndex === sentences[index].blockIndex;
+      });
+      // Identical neighbours on two original copies don't identify the one left.
+      if (twins.length > 1 && list.some((other, index) => index !== i && sameKey(other, sentence)
+        && wholeText(other) === own && fits(list, index))) return { problem: 'ambiguous' };
+      candidates = candidates.filter((index) => fits(fresh, index));
+      if (candidates.length !== 1) return { problem: 'ambiguous' };
+    }
   }
   const [index] = candidates;
   return { index, offset: partial ? fresh[index].text.indexOf(sentence.text) : sentence.cutAt ?? 0 };
@@ -95,10 +109,10 @@ function bind(sentence, target, offset) {
  * [where each is in fresh] }, or { problem } if any of them isn't certainly there:
  *   'absent': its message (by key) isn't on the page;
  *   'changed': its text isn't there any more;
- *   'ambiguous': it is, more than once, and nothing says which;
+ *   'ambiguous': it was or is repeated, and nothing says which copy;
  *   'reordered': they're all there, but no longer in the same order or paragraphs.
- * `ranked`: the list holds every sentence of the text it came from (not a selection's), so the n-th
- * of a repeated sentence is the n-th on the page.
+ * `ranked`: the list holds every sentence of the text it came from (not a selection's), so repeated
+ * sentences in an unchanged message can be identified by their position.
  */
 export function relocate(list, from, to, fresh, { ranked = true } = {}) {
   const sentences = [];

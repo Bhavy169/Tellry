@@ -1041,7 +1041,7 @@ export function createPlayer(h) {
     closeCard();
     if (fromCard && !minimized) $('.play').focus();
     if (action === 'retry') h.onRetry();
-    else if (action === 'free-voice') h.onFreeVoice();
+    else if (action === 'free-voice') h.onFreeVoice(problem?.advice.actions.find(item => item.action === action)?.voice);
   }
   const NOTICE_ACTIONS = new Set(['ok', 'fallback-use', 'fallback-skip', 'fallback-stay', 'main-voice', 'open-ocr-reader']);
 

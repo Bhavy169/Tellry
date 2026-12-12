@@ -48,11 +48,33 @@ test('repeated text: by its place among its twins when all are counted, by its n
   // A third "Yes." came in before them: the count differs, so neighbours decide.
   const more = chat([{ html: '<p>Yes.</p><p>Yes. First.</p><p>Yes. Second.</p>' }]);
   assert.deepEqual(relocate(list, 2, 2, more).indexes, [3]);
+  const fewer = chat([{ html: '<p>Changed. First.</p><p>Yes. Second.</p>' }]);
+  assert.equal(relocate(list, 0, 0, fewer).problem, 'ambiguous');
+  assert.deepEqual(relocate(list, 2, 2, fewer).indexes, [2], 'the following sentence confirms the survivor');
+  const twins = chat([{ html: '<p>Yes.</p><p>Yes.</p>' }]);
+  const one = chat([{ html: '<p>Yes.</p>' }]);
+  assert.equal(relocate(twins, 0, 0, one).problem, 'ambiguous', 'one remaining copy is not enough');
+  assert.equal(relocate(twins, 1, 1, one, { ranked: false }).problem, 'ambiguous');
+  const repeated = chat([{ html: '<p>Yes. Same.</p><p>Yes. Same.</p>' }]);
+  assert.equal(relocate(repeated, 0, 0, chat([{ html: '<p>Yes. Same.</p>' }])).problem, 'ambiguous');
   // Nothing tells two lone twins apart.
   const lone = chat([{ html: '<p>Yes.</p>' }]);
   assert.equal(relocate(lone, 0, 0, chat([{ html: '<p>Yes.</p><p>Yes.</p>' }])).problem, 'ambiguous');
   // A selection's part of the page doesn't count every twin: neighbours only.
   assert.equal(relocate(lone, 0, 0, chat([{ html: '<p>Yes.</p><p>Yes.</p>' }]), { ranked: false }).problem, 'ambiguous');
+});
+
+test('a surviving paragraph can identify a lone twin, but a shared paragraph cannot', () => {
+  const list = chat([{ key: 'a', html: '<p>Yes.</p><p>Yes.</p>' }]);
+  list[0].el.remove();
+  const fresh = buildSentences([{ el: list[1].root, key: 'a' }], { skipIncompleteLast: false });
+  assert.deepEqual(relocate(list, 1, 1, fresh).indexes, [0]);
+  assert.equal(relocate(list, 0, 0, fresh).problem, 'ambiguous');
+  const shared = chat([{ key: 'b', html: '<p>Yes. Keep this important step. Yes. Last step.</p>' }]);
+  shared[0].el.textContent = 'Changed. Keep this important step. Yes. Last step.';
+  const edited = buildSentences([{ el: shared[0].root, key: 'b' }], { skipIncompleteLast: false });
+  assert.equal(relocate(shared, 0, 0, edited).problem, 'ambiguous');
+  assert.deepEqual(relocate(shared, 2, 2, edited).indexes, [2]);
 });
 
 test('sentences of one clip found out of order, or split into other paragraphs, are reordered', () => {

@@ -270,28 +270,43 @@ export function extractHtmlDocument(html, {
   return { title: docTitle, lang, blocks, truncated };
 }
 
-function pdfResultToBlocks(result, { maxChars = MAX_READER_CHARS, maxBlocks = MAX_READER_BLOCKS } = {}) {
-  const paragraphs = [];
-  for (const sentence of result?.sentences ?? []) {
+// A native paragraph stays on the page where it starts, even if it runs onto the next page.
+function* pdfParagraphs(sentences) {
+  let index;
+  let page;
+  let parts = [];
+  for (const sentence of sentences) {
     const text = String(sentence?.text ?? '').replace(/\s+/g, ' ').trim();
     if (!text) continue;
-    const last = paragraphs.at(-1);
-    if (last && last.index === sentence.blockIndex) last.parts.push(text);
-    else paragraphs.push({ index: sentence.blockIndex, page: sentence.page, parts: [text] });
+    if (parts.length && index !== sentence.blockIndex) {
+      yield { kind: 'p', text: parts.join(' '), ...page };
+      parts = [];
+    }
+    if (!parts.length) {
+      index = sentence.blockIndex;
+      page = Number.isInteger(sentence.page) && sentence.page > 0 ? { page: sentence.page } : {};
+    }
+    parts.push(text);
   }
+  if (parts.length) yield { kind: 'p', text: parts.join(' '), ...page };
+}
+
+/** Apply the same reading limits to native paragraphs and to a document with OCR inserted. */
+export function limitPdfBlocks(paragraphs, { maxChars = MAX_READER_CHARS, maxBlocks = MAX_READER_BLOCKS, truncated = false } = {}) {
   const blocks = [];
   let chars = 0;
-  let truncated = false;
-  for (const { page, parts } of paragraphs) {
-    const text = parts.join(' ');
-    if (blocks.length >= maxBlocks || chars + text.length > maxChars) {
-      truncated = true;
-      break;
+  for (const block of paragraphs) {
+    if (blocks.length >= maxBlocks || chars + block.text.length > maxChars) {
+      return { blocks, truncated: true };
     }
-    chars += text.length;
-    blocks.push({ kind: 'p', text, ...(Number.isInteger(page) && page > 0 ? { page } : {}) });
+    chars += block.text.length;
+    blocks.push(block);
   }
   return { blocks, truncated };
+}
+
+export function pdfBlocks(result, options) {
+  return limitPdfBlocks(pdfParagraphs(result?.sentences ?? []), options);
 }
 
 // Runtime URL import so esbuild does not bundle pdfjs-dist into reader.js while Node and extension
@@ -334,11 +349,11 @@ export async function extractDocument(input, options = {}) {
     if (!bytes) throw formatError('invalid', 'Expected binary data for PDF.');
     const extractPdf = options.pdfExtractor || defaultExtractPdf;
     const result = await extractPdf(bytes, { signal, base: options.pdfBase });
-    const { blocks, truncated } = pdfResultToBlocks(result, { maxChars, maxBlocks });
+    const { blocks, truncated } = pdfBlocks(result, { maxChars, maxBlocks });
     if (!blocks.length) {
-      throw formatError('no-text', "This PDF has no text Tellry can read: its pages are probably scanned pictures of text, which Tellry can't read.");
+      throw formatError('no-text', 'This PDF has no readable text. It may need offline OCR.');
     }
-    return { format: 'pdf', title, lang: '', blocks, truncated };
+    return { format: 'pdf', title, lang: '', blocks, truncated, emptyPageNumbers: result.emptyPageNumbers ?? [] };
   }
 
   if (format === 'epub') {

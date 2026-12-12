@@ -33,6 +33,7 @@ const BLOCK_TAGS = new Set([
 ]);
 
 const HEADING_RE = /^h[1-6]$/;
+const TOC_LABEL_RE = /^(?:table of contents|contents|toc|index)$/i;
 const HIDDEN_STYLE_RE = /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i;
 const FOOTNOTE_SUP_RE = /^[\[\]()*†‡§\d\s,.-]{1,8}$/;
 const FOOTNOTE_CLASS_RE = /\b(footnote|endnote|noteref|fnref|reference|cite)\b/i;
@@ -99,6 +100,7 @@ export function extractHtmlBlocks(root, {
   maxChars = MAX_READER_CHARS,
   maxBlocks = MAX_READER_BLOCKS,
   epub = false,
+  tocFragments = null, // A navigation document, optionally with EPUB 2 guide target IDs.
   blocks = [],
   chars = 0,
 } = {}) {
@@ -107,6 +109,8 @@ export function extractHtmlBlocks(root, {
 
   let buffer = '';
   let bufferKind = 'p';
+  let inOpeningIndex = !!tocFragments;
+  let hasUnlinkedText = false;
 
   function truncatePrefix(text, limit) {
     if (limit <= 0) return '';
@@ -127,7 +131,12 @@ export function extractHtmlBlocks(root, {
     if (!buffer) return;
     const text = buffer.replace(/\s+/g, ' ').trim();
     buffer = '';
-    if (!LETTER.test(text)) return;
+    // Older indexes may just be a label and a series of links outside a semantic nav.
+    // Stop using that heuristic as soon as a chapter heading or prose starts.
+    const tocEntry = inOpeningIndex && (TOC_LABEL_RE.test(text) || (!hasUnlinkedText && !HEADING_RE.test(bufferKind)));
+    hasUnlinkedText = false;
+    if (tocEntry || !LETTER.test(text)) return;
+    inOpeningIndex = false;
     if (state.blocks.length >= maxBlocks || state.chars + text.length > maxChars) {
       if (state.blocks.length === 0 && maxBlocks > 0 && maxChars > 0) {
         const prefix = truncatePrefix(text, maxChars);
@@ -143,11 +152,12 @@ export function extractHtmlBlocks(root, {
     state.blocks.push({ kind: bufferKind, text });
   }
 
-  function walk(node, contextKind, insideMain) {
+  function walk(node, contextKind, insideMain, inLink = false) {
     if (state.truncated || !node) return;
     if (node.nodeType === 3) { // TEXT_NODE
       if (!buffer) bufferKind = contextKind;
       buffer += node.data || '';
+      if (inOpeningIndex && !inLink && LETTER.test(node.data)) hasUnlinkedText = true;
       return;
     }
     if (node.nodeType !== 1) return; // ELEMENT_NODE
@@ -155,6 +165,10 @@ export function extractHtmlBlocks(root, {
     const tag = tagOf(node);
     const nextMain = insideMain || tag === 'main' || tag === 'article' || node.getAttribute?.('role') === 'main';
     if (node !== root && isSkippedElement(node, { epub, insideMain: nextMain })) return;
+    // When the guide points to a wider wrapper, let the nested navigation skip itself.
+    if (tocFragments?.size && tag !== 'body' && tocFragments.has(node.getAttribute('id'))
+        && !node.querySelector('nav, [role="navigation"], [role="doc-toc"], article, main')) return;
+    const nextLink = inLink || (inOpeningIndex && tag === 'a' && node.hasAttribute('href'));
 
     if (tag === 'br') {
       if (HEADING_RE.test(contextKind)) {
@@ -173,7 +187,7 @@ export function extractHtmlBlocks(root, {
       else if (tag === 'blockquote') childKind = 'quote';
 
       for (let child = node.firstChild; child && !state.truncated; child = child.nextSibling) {
-        walk(child, childKind, nextMain);
+        walk(child, childKind, nextMain, nextLink);
       }
       flush();
       return;
@@ -181,7 +195,7 @@ export function extractHtmlBlocks(root, {
 
     // Inline element: walk children into the same text run.
     for (let child = node.firstChild; child && !state.truncated; child = child.nextSibling) {
-      walk(child, contextKind, nextMain);
+      walk(child, contextKind, nextMain, nextLink);
     }
   }
 

@@ -141,7 +141,7 @@ test("from the popup's button: the page's quote, its cost, and nothing made unti
   await p.press('#export-start');
   assert.equal(fake.starts(), 1);
   assert.equal(p.view().card, false, 'the quote is used');
-  assert.deepEqual(p.rows(), [{ name: 'Rivers of the North', part: null, status: 'Making the file: 1 of 3 parts done.', buttons: ['Cancel'] }], 'progress heard first is kept');
+  assert.deepEqual(p.rows(), [{ name: 'Rivers of the North', part: null, status: 'Making the file: 1 of 3 parts done.', buttons: ['Cancel', 'Check status'] }], 'progress heard first is kept');
   assert.equal(p.window.document.activeElement, p.rowButton(0, 'Cancel'), 'focus goes with it');
   assert.deepEqual(p.stored.exportFiles, [{ id: 'q1', title: 'Rivers of the North', part: 1, remainderOf: null, startedAt: 0 }], 'kept for a reload');
 
@@ -334,7 +334,7 @@ test('an export that stopped part way: its finished part saved, the rest quoted 
   await p.press('#export-start');
   assert.deepEqual(p.stored.exportFiles.map(({ id, part, remainderOf }) => [id, part, remainderOf]), [['q8', 2, 'cut'], ['cut', 1, null]]);
   assert.deepEqual(p.rows().map((row) => [row.name, row.part, row.buttons]), [
-    ['Rivers of the North', 'Part 2', ['Cancel']],
+    ['Rivers of the North', 'Part 2', ['Cancel', 'Check status']],
     ['Rivers of the North', 'Part 1', ['Save the finished part', 'Quote the rest', 'Delete']],
   ]);
   assert.equal(p.rowButton(1, 'Delete').getAttribute('aria-label'), 'Delete: Rivers of the North, part 1');

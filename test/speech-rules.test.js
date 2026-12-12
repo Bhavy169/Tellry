@@ -186,6 +186,22 @@ test('ReDoS safety: pathological inputs and metacharacters run in linear time', 
   assert.ok(elapsed < 500, `Expected linear-time execution, took ${elapsed}ms`);
 });
 
+test('multi-sentence parentheticals agree with Try it across clip boundaries and preserve source offsets', () => {
+  const rules = { skipParentheses: true };
+  const sentences = ['Start here.', '(First aside.', 'More (nested) text.', 'Second aside.) Continue here.']
+    .map(text => ({ text, blockIndex: 4 }));
+  const preview = applySpeechRules(sentences.map(s => s.text).join(' '), rules);
+  assert.equal(preview, 'Start here. Continue here.');
+  assert.equal(applySpeechRulesToChunk(sentences, 0, 3, rules), preview);
+  assert.equal(applySpeechRulesToChunk(sentences, 1, 1, rules), '');
+  assert.equal(applySpeechRulesToChunk(sentences, 2, 2, rules), '');
+  const last = applySpeechRulesToChunkMapped(sentences, 3, 3, rules);
+  assert.equal(last.text, 'Continue here.');
+  assert.equal(last.parts[0].startMap[0], sentences[3].text.indexOf('Continue'));
+  const separate = [{ text: 'Keep (this.', blockIndex: 1 }, { text: 'And this) too.', blockIndex: 2 }];
+  assert.equal(applySpeechRulesToChunk(separate, 0, 1, rules), 'Keep (this. And this) too.');
+});
+
 test('applySpeechRulesToChunk transforms per sentence and omits sentences that become empty', () => {
   const sentences = [
     { text: 'First sentence [1].' },

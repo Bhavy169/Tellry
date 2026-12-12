@@ -195,7 +195,7 @@ export async function extractEpub(input, {
 
   // Optional EPUB 2 <guide> hints for cover / TOC boilerplate.
   const guideCovers = new Set();
-  const guideTocs = new Set();
+  const guideTocs = new Map();
   const guideEl = elementsByLocalName(opfDoc, 'guide')[0];
   for (const ref of elementsByLocalName(guideEl, 'reference')) {
     const type = (ref.getAttribute('type') || '').trim().toLowerCase();
@@ -204,7 +204,13 @@ export async function extractEpub(input, {
     try {
       const resolved = resolveZipPath(opfDir, href);
       if (type === 'cover') guideCovers.add(resolved);
-      if (type === 'toc') guideTocs.add(resolved);
+      if (type === 'toc') {
+        // A guide can point inside a chapter. Keep the anchor separately from the ZIP path.
+        const hash = href.indexOf('#');
+        const fragment = hash < 0 ? '' : decodeURIComponent(href.slice(hash + 1));
+        if (!guideTocs.has(resolved)) guideTocs.set(resolved, new Set());
+        if (fragment) guideTocs.get(resolved).add(fragment);
+      }
     } catch {
       // Ignore malformed guide references.
     }
@@ -240,15 +246,12 @@ export async function extractEpub(input, {
     throw epubError('no-text', 'This EPUB has no readable chapters.');
   }
 
-  // Skip EPUB 3 nav documents and EPUB 2 TOC guide pages when real chapters exist alongside them.
-  const nonNavItems = spineItems.filter((item) => !item.properties.has('nav') && !guideTocs.has(item.path));
-  const chapters = nonNavItems.length ? nonNavItems : spineItems;
-
   const blocks = [];
   let chars = 0;
   let truncated = false;
 
-  for (const chapter of chapters) {
+  // Both an EPUB 3 navigation document and an EPUB 2 guide target can contain chapter prose.
+  for (const chapter of spineItems) {
     if (signal?.aborted) throw epubError('cancelled', 'Reading the EPUB was cancelled.');
     if (truncated) break;
     if (!zip.has(chapter.path)) continue;
@@ -262,6 +265,7 @@ export async function extractEpub(input, {
       maxChars: maxChars - chars,
       maxBlocks: maxBlocks - blocks.length,
       epub: true,
+      tocFragments: guideTocs.get(chapter.path) ?? (chapter.properties.has('nav') ? new Set() : null),
     });
 
     if (!extracted.blocks.length) {

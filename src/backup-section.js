@@ -18,7 +18,7 @@ import { ENGINES } from './settings.js';
 import { createEngineAccess } from './engine-choice.js';
 import { PASSPHRASE_MIN_LENGTH } from './secrets.js';
 import {
-  createBackup, backupText, backupFileName, parseBackup, restoreBackup, looserInBackup, BackupError, MAX_BACKUP_BYTES,
+  createBackup, backupText, backupFileName, checkBackupSize, parseBackup, restoreBackup, looserInBackup, BackupError,
 } from './backup.js';
 import {
   syncStatus, enableSync, disableSync, reconcile, SyncError, SYNC_STATE_KEY,
@@ -266,7 +266,10 @@ export function mountBackups(panel, context, deps = {}) {
       if (backup.servers) parts.push(plural(backup.servers.profiles.length, 'saved server'));
       say(el.backupStatus, `Downloaded a backup of ${and(parts)}.${notes.length ? ` ${notes.join(' ')}` : ''}`);
     } catch (problem) {
-      say(el.backupStatus, `Tellry couldn't make a backup (${problem?.message ?? problem}).`, true);
+      const message = problem instanceof BackupError
+        ? `No backup was downloaded. ${problem.message}`
+        : `Tellry couldn't make a backup (${problem?.message ?? problem}).`;
+      say(el.backupStatus, message, true);
     }
   }));
 
@@ -285,7 +288,7 @@ export function mountBackups(panel, context, deps = {}) {
     clearPreview();
     if (!file) return;
     try {
-      if (file.size > MAX_BACKUP_BYTES) throw new BackupError('too-large', 'This file is too large to be a Tellry backup.');
+      checkBackupSize(file.size);
       const text = await file.text();
       let format;
       try {
@@ -434,14 +437,15 @@ export function mountBackups(panel, context, deps = {}) {
     renderUsageSync(usage);
     if (state.enabled) renderSyncedKeys().catch(() => {});
     const lines = [];
-    if (state.enabled) lines.push(state.syncedAt ? `On. In step since ${timeText(state.syncedAt)}.` : 'On.');
+    const inStep = state.syncedAt && !state.error && !state.held && !state.left.length && !state.unsent;
+    if (state.enabled) lines.push(inStep ? `On. In step since ${timeText(state.syncedAt)}.` : 'On.');
     if (state.error) lines.push(SYNC_ERRORS[state.error] ?? SYNC_ERRORS.unavailable);
     if (state.held === 'unreadable') lines.push("Synced servers aren't taken here: Tellry can't read your saved API keys, so it can't keep a key from going to an address it wasn't entered for. Reset your keys under API keys to take them.");
     if (state.left?.length) {
       const servers = state.left.includes('servers');
       const prefs = state.left.filter((path) => path !== 'servers').length;
       const parts = [servers ? 'saved servers' : '', prefs ? plural(prefs, 'preference') : ''].filter(Boolean);
-      lines.push(`Left out of the synced copy, which would be too large: ${and(parts)}.`);
+      lines.push(`Changes to ${and(parts)} remain unsent because the synced copy would be too large. They stay on this computer.`);
     }
     if (state.servers && state.unsent) {
       const one = state.unsent === 1;
@@ -607,9 +611,9 @@ export function mountBackups(panel, context, deps = {}) {
     let counts;
     try {
       el.syncKeysButton.textContent = 'Encrypting…';
-      const me = await thisComputer(local, withLocks);
       counts = await sendKeysToSync({
-        local, sync, passphrase: el.syncPass.value, servers: el.syncKeysServers.checked, from: me.name, now: now(),
+        local, sync, passphrase: el.syncPass.value, servers: el.syncKeysServers.checked, now: now(), ...withLocks,
+        from: async () => (await thisComputer(local, withLocks)).name,
         ...(keyFileIterations ? { iterations: keyFileIterations } : {}),
       });
     } catch (problem) {
@@ -620,6 +624,7 @@ export function mountBackups(panel, context, deps = {}) {
       el.syncKeysButton.textContent = 'Put keys in Chrome sync';
     }
     forget(el.syncPass, el.syncPass2);
+    say(el.takeKeysStatus, '');
     const parts = [];
     if (counts.keys) parts.push(plural(counts.keys, 'API key'));
     if (counts.servers) parts.push(plural(counts.servers, 'server key'));
@@ -652,7 +657,8 @@ export function mountBackups(panel, context, deps = {}) {
 
   on(el.removeKeysButton, 'click', () => busy(el.removeKeysButton, async () => {
     try {
-      await removeKeysFromSync({ sync });
+      await removeKeysFromSync({ sync, ...withLocks });
+      say(el.syncKeysStatus, '');
       forget(el.takePass);
       await renderSyncedKeys();
       say(el.takeKeysStatus, 'The keys are deleted from Chrome sync. Keys already taken on a computer stay there.');

@@ -44,7 +44,10 @@ function fixture({ settings = { engine: 'openai' }, connected = true } = {}) {
       onMessage: { addListener: (listener) => listeners.add(listener), removeListener: (listener) => listeners.delete(listener) },
       sendMessage: async (message) => {
         messages.push(message);
-        if (message.type === 'use-free-voice') return { ok: true, engine: 'kokoro' };
+        if (message.type === 'use-free-voice') {
+          settings = { ...settings, engine: 'kokoro' };
+          return { ok: true, engine: 'kokoro' };
+        }
         return { ok: true };
       },
     },
@@ -297,12 +300,31 @@ test('the settings action opens the settings; the free voice is switched to by t
     const before = context.speaks().length;
     context.click(root.querySelector('.actions [data-action="free-voice"]'));
     await wait(50);
-    assert.ok(context.messages.some((m) => m.type === 'use-free-voice'), 'asks the service worker');
+    assert.equal(context.messages.find((m) => m.type === 'use-free-voice').expectedFreeEngine, 'kokoro');
     assert.equal(context.speaks().length, before + 1, 'and reads on');
+    assert.equal(context.speaks().at(-1).expectedFreeEngine, 'kokoro');
     assert.equal(root.querySelector('.card').hidden, true);
   } finally {
     context.message({ type: 'control', action: 'stop' });
     context.dom.window.close();
+  }
+});
+
+test('a lost confirmation or Stop during a free switch cannot retry the paid voice', async t => {
+  for (const stop of [false, true]) {
+    const context = fixture();
+    t.after(() => context.dom.window.close());
+    await failWith(context, QUOTA_ERROR);
+    const before = context.speaks().length;
+    const runtime = context.window.chrome.runtime;
+    const send = runtime.sendMessage;
+    let resolve;
+    runtime.sendMessage = msg => msg.type === 'use-free-voice' ? new Promise(done => { resolve = done; }) : send(msg);
+    context.click(context.root().querySelector('.actions [data-action="free-voice"]'));
+    if (stop) context.message({ type: 'control', action: 'stop' });
+    resolve(stop ? await send({ type: 'use-free-voice' }) : undefined);
+    await wait(50);
+    assert.equal(context.speaks().length, before);
   }
 });
 

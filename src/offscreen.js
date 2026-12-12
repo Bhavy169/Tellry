@@ -360,6 +360,8 @@ function fadePause(durationMs = 5000) {
   const startedAt = performance.now();
   return new Promise((resolve) => {
     const step = () => {
+      // Chrome may mark audio paused before delivering the natural ended event.
+      if (current === token && audio.ended) return;
       if (current !== token || audio.paused) {
         cancelFade();
         return;
@@ -468,6 +470,17 @@ async function speak({ tabId, seq, text, prefetch = [], settings, startAt = 0, t
     audio.onended = () => {
       if (current !== token) return;
       reportHeard(token);
+      if (activeFade) {
+        // The alarm owns this boundary. It must decide whether to pause or
+        // advance (timer renewed) before the tab requests another clip.
+        clearInterval(activeFade.timer);
+        const { resolve } = activeFade;
+        activeFade = null;
+        audio.volume = 1;
+        keysHolder.pause();
+        resolve({ ended: { tabId, seq } });
+        return;
+      }
       emit(tabId, seq, 'ended');
     };
     audio.onerror = () => playbackFailed(token);
@@ -501,7 +514,7 @@ async function speak({ tabId, seq, text, prefetch = [], settings, startAt = 0, t
     emit(tabId, seq, 'error', { message: hideKey(e.message, settings), detail: hideKey(e.detail, settings), code: errorCode(e), status: httpStatus(e.status), timedOut: e.timedOut === true,
       // `reason`: set when a backup voice could read on (fallback.js); the background decides.
       reason: failureReason({ code: errorCode(e), status: httpStatus(e.status), timedOut: e.timedOut === true, cancelled: e.cancelled === true },
-        { engine: settings.engine, online: navigator.onLine, whenReached: budgetSettings(settings).whenReached }) });
+        { engine: settings.engine, online: navigator.onLine, whenReached: e.whenReached ?? budgetSettings(settings).whenReached }) });
     failureReported(keyOf(settings, text));
   }
 }
@@ -547,7 +560,7 @@ async function keepPreview(key, blob) {
 // 'playback', a synthesis error's code, or with `keptOnly` (settings without a key), 'not-kept' when
 // the preview hasn't been made before.
 async function playPreview({ settings, sampleUrl, persist, keptOnly = false }) {
-  if (current && !audio.paused) return { error: 'Reading is playing.', code: 'reading' };
+  if (current && !current.paused && !current.failed && !audio.ended) return { error: 'Reading is playing.', code: 'reading' };
   stopPreview();
   const mine = { controller: new AbortController() };
   preview = mine;
@@ -786,10 +799,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       reportHeard(current);
       break;
     case 'resume':
+      stopPreview();
       cancelFade();
       audio.volume = 1;
       // If the document was recreated (or the sentence is gone), the caller must re-speak.
-      if (current && current.seq === msg.seq) {
+      if (current && current.seq === msg.seq && (msg.tabId == null || msg.tabId === current.tabId)) {
         const c = current;
         c.fadedPause = false;
         if (c.paused) {
@@ -807,6 +821,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       showPosition();
       break;
     case 'stop':
+      stopPreview();
       prefetchGeneration++;
       stopAudio();
       // Speech still being made for the stopped reading isn't needed: once it's dropped, an

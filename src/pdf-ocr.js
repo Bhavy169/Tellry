@@ -121,7 +121,9 @@ export async function ocrPdfPages(
         page: step,
         total: wanted.length,
         pageNumber,
-        text: `Recognising page ${step} of ${wanted.length}…`,
+        text: range
+          ? `Recognising page ${pageNumber} (${step} of ${wanted.length})…`
+          : `Recognising page ${step} of ${wanted.length}…`,
       });
 
       const page = await pdf.getPage(pageNumber);

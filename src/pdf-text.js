@@ -166,7 +166,8 @@ export function pdfSentences(pages, { lang = 'en' } = {}) {
         paragraphs.push({ text: block, starts: [{ offset: 0, page }] });
       }
     });
-    previousPage = page;
+    // A page without native text may later contribute OCR between the two paragraphs.
+    previousPage = blocks.length ? page : null;
   }
   const sentences = [];
   paragraphs.forEach(({ text, starts }, blockIndex) => {

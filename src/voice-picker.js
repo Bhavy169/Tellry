@@ -30,11 +30,20 @@ import { VOICE_FIELD, catalogFor, chosenKey } from './voice-catalog.js';
 import { previewChannel } from './voice-picker-host.js';
 import { previewPrefs } from './previews.js';
 import { createVoicePicker } from './voice-picker-view.js';
+import { serverEndpoint } from './local-profiles.js';
+import { voiceTarget } from './voice-targets.js';
 
 const CHOOSE_DELAY = 400;
 
-// The server in use: its voices are the ones the popup's and the page's lists hold.
-const activeServer = (settings) => settings.localServerProfiles?.find((p) => p?.id === settings.activeLocalProfile)?.id || 'default';
+// Match the fallback for a missing profile used by voice targets and the key store.
+const activeServer = (settings) => voiceTarget(settings, 'localServer').profile;
+
+// A profile may move, and two profiles on one server can have different keys and lists.
+export function serverListKey(settings) {
+  if (settings?.engine !== 'localServer') return null;
+  const endpoint = serverEndpoint(settings.localServer?.baseUrl);
+  return endpoint ? JSON.stringify([activeServer(settings), endpoint]) : null;
+}
 
 /** The lists voice-lists.js keeps (sources.live), as voice-catalog.js reads them. */
 export function catalogLists(settings, sources = {}, extra = {}) {
@@ -55,7 +64,9 @@ export function chooserEntries(settings, sources = {}, extra = {}) {
   const entries = catalogFor(settings, {
     engines: [settings.engine], models: sources.models || {}, lists: catalogLists(settings, sources, extra), today: sources.today || new Date(),
   });
-  return settings.engine === 'localServer' ? entries.filter((e) => e.target.profile === activeServer(settings)) : entries;
+  if (settings.engine !== 'localServer') return entries;
+  const profile = activeServer(settings);
+  return entries.filter((e) => e.target.profile === profile);
 }
 
 /** The setting an entry chooses: its voice in the engine's own field. */
@@ -95,6 +106,8 @@ export function openVoicePicker(dialog, { getSettings, getSources, loadLive, cho
   let pending = null; // { voice, key }
   let loading = true;
   let library = [];
+  let serverKey = serverListKey(getSettings());
+  let latest = 0;
 
   const flush = () => {
     clearTimeout(timer);
@@ -105,7 +118,7 @@ export function openVoicePicker(dialog, { getSettings, getSources, loadLive, cho
     return choose({ voice });
   };
 
-  const channel = previewChannel();
+  const channel = previewChannel(getSettings, refresh);
   const picker = createVoicePicker($('.dialog-picker'), {
     entries: [], chosen: chosenKey(getSettings()), prefs: previewPrefs(getSettings()), label: 'Voices', note: 'Loading voices…',
     onChoose(entry) {
@@ -183,21 +196,36 @@ export function openVoicePicker(dialog, { getSettings, getSources, loadLive, cho
   });
 
   render();
-  const refresh = () => {
-    if (dialog.open) render();
-  };
+  function refresh() {
+    if (!dialog.open) return;
+    const next = serverListKey(getSettings());
+    if (next !== serverKey) {
+      // A keyboard choice still waiting to be saved belongs to the previous server.
+      pending = null;
+      clearTimeout(timer);
+      serverKey = next;
+      load();
+    }
+    render();
+  }
   dialog.addEventListener('refresh', refresh);
   dialog.showModal();
   ($('.vp-list input:checked') || $('.vp-list input'))?.focus();
 
-  const engine = getSettings().engine;
-  Promise.all([
-    loadLive(engine).catch(() => {}),
-    engine === 'gemini' ? loadGeminiLibrary().then((voices) => { library = voices; }) : null,
-  ]).finally(() => {
-    loading = false;
-    if (dialog.open) render();
-  });
+  function load() {
+    const mine = ++latest;
+    loading = true;
+    const engine = getSettings().engine;
+    Promise.all([
+      loadLive(engine).catch(() => {}),
+      engine === 'gemini' ? loadGeminiLibrary().then((voices) => { library = voices; }) : null,
+    ]).finally(() => {
+      if (mine !== latest) return;
+      loading = false;
+      if (dialog.open) render();
+    });
+  }
+  load();
 
   return new Promise((resolve) => {
     dialog.addEventListener('close', async () => {

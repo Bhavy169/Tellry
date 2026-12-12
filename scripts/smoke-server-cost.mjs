@@ -139,11 +139,18 @@ async function serverRows(id, name) {
     el.value = 'your server';
     el.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  await popup.waitForFunction((server) => {
-    const descs = [...document.querySelectorAll('#voice-dialog .vp-voice .vp-desc')].map((d) => d.textContent);
-    return descs.length > 0 && descs.every((d) => d.startsWith(`${server} · `));
-  }, {}, name);
-  const rows = await popup.$$eval('#voice-dialog .vp-voice', (all) => all.map((row) => ({ cost: row.dataset.cost, desc: row.querySelector('.vp-desc').textContent })));
+  await popup.waitForSelector('#voice-dialog .vp-voice');
+  const rows = await popup.$$eval('#voice-dialog .vp-voice', (all) => all.map((row) => ({
+    group: row.closest('[role=group]').querySelector('.vp-group').textContent,
+    cost: row.dataset.cost,
+    desc: row.querySelector('.vp-desc').textContent,
+    preview: row.querySelector('.vp-preview').getAttribute('aria-label'),
+  })));
+  assert.ok(rows.length > 0);
+  for (const row of rows) assert.equal(row.group, `Your server · ${name}`);
+  const cost = rows[0].cost === 'unknown' ? 'cost unknown' : rows[0].cost;
+  assert.equal(await popup.$eval('.dialog-engine-text', el => el.textContent), `${name} · ${cost}`);
+  await (await popup.$('#voice-dialog')).screenshot({ path: join(shots, `picker-${name}.png`) });
   await popup.close();
   return rows;
 }
@@ -189,7 +196,8 @@ try {
   // 2. The popup switches servers: the page follows, and the chooser labels each server's voices with
   // its own cost.
   const deskRows = await serverRows(id, 'Desk');
-  assert.ok(deskRows.every((r) => r.cost === 'free' && r.desc.endsWith('Free · your server')), JSON.stringify(deskRows));
+  assert.ok(deskRows.every((r) => r.cost === 'free' && r.desc === `Free · your server · ${serverEndpoint(desk.url)} · kokoro`
+    && r.preview.endsWith(serverEndpoint(desk.url))), JSON.stringify(deskRows));
   const popup = await open(id, 'popup.html');
   await popup.waitForFunction(() => !document.querySelector('#server-field').hidden);
   const pick = (value) => popup.$eval('#server', (el, v) => {
@@ -200,7 +208,8 @@ try {
   await showing(a, 'unknown');
   assert.equal((await stored(a)).localServer.baseUrl, studio.url);
   const studioRows = await serverRows(id, 'Studio');
-  assert.ok(studioRows.every((r) => r.cost === 'unknown' && r.desc.endsWith('Cost unknown')), JSON.stringify(studioRows));
+  assert.ok(studioRows.every((r) => r.cost === 'unknown' && r.desc === `Cost unknown · ${serverEndpoint(studio.url)} · kokoro`
+    && r.preview.endsWith(serverEndpoint(studio.url))), JSON.stringify(studioRows));
   await pick('p1');
   await showing(a, 'free');
   await popup.close();

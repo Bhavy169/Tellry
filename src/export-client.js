@@ -21,7 +21,8 @@
 //   quote-expired, no-quote (replaced by a newer quote, or already used), voice-changed,
 //   price-changed (with the revised `quote`), keys-locked, no-key, busy, cancelled, needs-access,
 //   unreadable, pdf (a PDF in Chrome's viewer: reader view reads it), kindle, google-docs (Docs didn't
-//   send a document's text: its message says why), no-remainder, failed.
+//   send a document's text: its message says why), no-remainder, failed. For Start, 'failed' means
+//   delivery is uncertain: check the quote id with status before considering another Start.
 
 export const EXPORT_QUOTE_KEY = 'exportQuote'; // export-flow.js keeps its one quote under this session key
 
@@ -86,6 +87,7 @@ export function pageExport(status, exportId) {
 const START_CODES = {
   'stale-quote': 'voice-changed', 'keys-locked': 'keys-locked', 'no-key': 'no-key', 'quote-expired': 'quote-expired',
   'no-quote': 'no-quote', busy: 'busy', cancelled: 'cancelled',
+  'budget-reached': 'budget-reached', 'budget-unavailable': 'budget-unavailable',
 };
 // Why a quote couldn't be made, as the background says it (a thrown error's code).
 const QUOTE_CODES = new Set(['needs-access', 'unreadable', 'pdf', 'kindle', 'google-docs', 'no-remainder', 'no-source']);
@@ -113,7 +115,7 @@ export function createMessageExportClient({ runtime = globalThis.chrome?.runtime
 
     async start(quote) {
       const reply = await ask(send, { type: 'export-start', quoteId: quote.id });
-      if (reply.started) return { ok: true, exportId: reply.exportId ?? quote.id };
+      if (reply.started && (reply.exportId ?? quote.id) === quote.id) return { ok: true, exportId: quote.id };
       // A price that changed (or went) since the quote: a revised quote to accept, even when it
       // can't be exported any more (`error` says why).
       if (reply.code === 'quote-changed' && reply.quote) {
@@ -143,13 +145,20 @@ export function createMessageExportClient({ runtime = globalThis.chrome?.runtime
       const reply = await ask(send, { type: 'export-status', exportId });
       // A stopped export's status has its own `error` (why it stopped); an error without `failed`
       // is the asking that went wrong.
-      if (reply.error && !reply.failed) return failed({ message: reply.error });
+      if (reply.exportId != null && reply.exportId !== exportId) return failed();
+      if (!reply.unknown && !reply.running && !reply.done && !reply.failed) return failed({ message: reply.error });
       return pageExport(reply, exportId);
     },
 
     async release(exportId) {
       const reply = await ask(send, { type: 'export-release', exportId });
-      return reply.error ? failed({ message: reply.error }) : { ok: true };
+      if (reply.code === 'cleanup-pending') return { code: reply.code, message: reply.error };
+      if (reply.released === true || reply.unknown === true) return { ok: true };
+      // The cleanup may have succeeded even if its reply was lost. Keep the
+      // handle for another attempt unless the runner confirms it is gone.
+      const status = await ask(send, { type: 'export-status', exportId });
+      if (status.unknown === true) return { ok: true };
+      return failed({ message: reply.error || 'Deletion could not be confirmed. Try Delete again.' });
     },
 
     // The offscreen document's URL for the file; it revokes it when the export is released.

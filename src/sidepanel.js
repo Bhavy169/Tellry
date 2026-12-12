@@ -13,6 +13,7 @@ import {
   sourceLabel,
 } from './transcript-store.js';
 import { POSITIONS_KEY, listRecentPositions, removePosition } from './positions.js';
+import { usesFragmentRoute } from './page-identity.js';
 import { setUpQueue, ADD_PROBLEMS } from './queue-ui.js';
 import { followAccent } from './accent.js';
 import { icon, clampRate, rateText } from './ui.js';
@@ -309,6 +310,17 @@ function handleUserScrollIntent() {
 
 // --- Continue Listening (Recent) ----------------------------------------------------------------
 
+function pausedReading() {
+  if (readerState?.status !== 'paused' || !transcriptMatchesState(transcript, readerState) ||
+      ['selection', 'ocr'].includes(transcript.source)) return null;
+  return { id: readerState.tabId, url: transcript.url };
+}
+
+function pausedTabFor(url) {
+  const paused = pausedReading();
+  return paused && findMatchingTab([paused], url)?.id;
+}
+
 function renderRecent() {
   const list = $('#sp-recent-list');
   const empty = $('#sp-recent-empty');
@@ -326,7 +338,7 @@ function renderRecent() {
     li.dataset.key = item.key;
 
     const titleText = displayTitle(item);
-    const resumeUrl = safeResumeUrl(item.url);
+    const url = safeResumeUrl(item.url);
 
     const head = document.createElement('div');
     head.className = 'sp-recent-head';
@@ -334,12 +346,12 @@ function renderRecent() {
     title.className = 'sp-recent-title';
     title.dir = 'auto';
     title.textContent = titleText;
-    if (resumeUrl) title.title = resumeUrl;
+    if (url) title.title = url;
     head.append(title);
     li.append(head);
 
     const metaParts = [];
-    const host = displayHost(resumeUrl);
+    const host = displayHost(url);
     if (host) metaParts.push(host);
     const rel = formatRelativeTime(item.updatedAt, now);
     if (rel) metaParts.push(rel);
@@ -376,15 +388,17 @@ function renderRecent() {
     const actions = document.createElement('div');
     actions.className = 'sp-recent-actions';
 
-    const resumeBtn = document.createElement('button');
-    resumeBtn.type = 'button';
-    resumeBtn.className = 'btn small primary';
-    resumeBtn.dataset.action = 'resume';
-    resumeBtn.textContent = 'Resume';
-    resumeBtn.setAttribute('aria-label', `Resume: ${titleText}`);
-    if (!resumeUrl) {
-      resumeBtn.disabled = true;
-      resumeBtn.title = 'Open this book or page directly to resume.';
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'btn small primary';
+    openBtn.dataset.action = 'open';
+    const resumeTab = pausedTabFor(url);
+    if (resumeTab != null) openBtn.dataset.resumeTab = String(resumeTab);
+    openBtn.textContent = resumeTab != null ? 'Resume' : 'Open page';
+    openBtn.setAttribute('aria-label', `${openBtn.textContent}: ${titleText}`);
+    if (!url) {
+      openBtn.disabled = true;
+      openBtn.title = 'Open this book or page directly to resume.';
     }
 
     const removeBtn = document.createElement('button');
@@ -394,7 +408,7 @@ function renderRecent() {
     removeBtn.textContent = 'Remove';
     removeBtn.setAttribute('aria-label', `Remove: ${titleText}`);
 
-    actions.append(resumeBtn, removeBtn);
+    actions.append(openBtn, removeBtn);
     li.append(actions);
     fragment.append(li);
   }
@@ -417,30 +431,36 @@ async function refreshRecent() {
   renderRecent();
 }
 
-async function resumeRecentItem(item) {
+async function openRecentItem(item, resumeTab) {
   setFeedback('');
   const url = safeResumeUrl(item?.url);
   if (!url) {
-    setFeedback('This item has no resumable web address.', true);
+    setFeedback('This item has no web address to open.', true);
     return;
   }
   try {
-    // Without the broad "tabs" permission, tabs.query({}) omits .url on non-granted tabs.
-    // Check the active reading tab via its session transcript first before querying open tabs.
-    const activeTranscript = transcriptMatchesState(transcript, readerState) ? transcript : null;
-    if (readerState?.tabId != null && activeTranscript?.url && findMatchingTab([{ id: readerState.tabId, url: activeTranscript.url }], url)) {
-      const updated = await chrome.tabs.update(readerState.tabId, { active: true }).catch(() => null);
-      if (updated) {
-        if (updated.windowId != null) await chrome.windows?.update?.(updated.windowId, { focused: true }).catch(() => {});
-        return;
-      }
-    }
     const tabs = await chrome.tabs.query({}).catch(() => []);
-    const match = findMatchingTab(tabs, url);
+    // A transcript may outlive a route change. Use it only where Chrome hides the tab's address.
+    let active = tabs.find((tab) => tab.id === readerState?.tabId);
+    if (active && !active.url && !active.pendingUrl && transcriptMatchesState(transcript, readerState)) {
+      const address = usesFragmentRoute(new URL(url))
+        ? (await chrome.tabs.sendMessage(active.id, { type: 'ping' }, { frameId: 0 }).catch(() => null))?.url
+        : transcript.url;
+      active = { ...active, url: address };
+    }
+    const match = (active && findMatchingTab([active], url)) || findMatchingTab(tabs, url);
     if (match) {
       const updated = await chrome.tabs.update(match.id, { active: true });
       const winId = updated?.windowId ?? match.windowId;
       if (winId != null) await chrome.windows?.update?.(winId, { focused: true }).catch(() => {});
+      // Never turn a stale click into a toggle or a fresh reading. The content
+      // script checks the live route and paused state again on delivery.
+      if (match.id === resumeTab && pausedTabFor(url) === resumeTab) {
+        const reply = await chrome.tabs.sendMessage(match.id, {
+          type: 'control', action: 'resume-recent', expectedUrl: url,
+        }, { frameId: 0 }).catch(() => null);
+        if (!reply?.ok) setFeedback('The reading changed. Use Read on the page to start again.', true);
+      }
     } else {
       await chrome.tabs.create({ url, active: true });
     }
@@ -608,8 +628,8 @@ async function init() {
     if (!button || !row) return;
     const key = row.dataset.key;
     const item = recentItems.find((entry) => entry.key === key);
-    if (button.dataset.action === 'resume' && item) {
-      await resumeRecentItem(item);
+    if (button.dataset.action === 'open' && item) {
+      await openRecentItem(item, Number(button.dataset.resumeTab));
     } else if (button.dataset.action === 'remove') {
       await removePosition(key);
       await refreshRecent();
@@ -622,6 +642,7 @@ async function init() {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'session') {
       let needsRender = false;
+      const before = pausedReading();
       if (READER_STATE_KEY in changes) {
         stateChanged = true;
         readerState = changes[READER_STATE_KEY].newValue ?? null;
@@ -637,6 +658,8 @@ async function init() {
         renderRate();
         renderHeaderAndNow();
         renderTranscript();
+        const after = pausedReading();
+        if (before?.id !== after?.id || before?.url !== after?.url) renderRecent();
       }
     } else if (area === 'local') {
       if ('settings' in changes) {

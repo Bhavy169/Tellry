@@ -438,6 +438,114 @@ test('saved servers: the popup switches between them and asks for the new addres
   assert.equal(one.$('#server-field').hidden, true, 'no list with one server');
 });
 
+const siteServers = () => {
+  const alpha = { id: 'a', name: 'Alpha', baseUrl: 'https://alpha.test/v1', model: 'a-model', voice: 'a-main', voices: '' };
+  const beta = { id: 'b', name: 'Beta', baseUrl: 'https://beta.test/v1', model: 'b-model', voice: 'b-main', voices: '', cost: 'paid' };
+  const voice = { engine: 'localServer', profile: 'b', options: { model: 'site-model', voice: 'b-pinned' } };
+  return {
+    engine: 'localServer', activeLocalProfile: 'a', localServerProfiles: [alpha, beta],
+    localServer: { baseUrl: alpha.baseUrl, model: alpha.model, voice: alpha.voice, voices: '' },
+    siteOverrides: [{ host: 'example.com', rate: 1.4, voice }],
+  };
+};
+const serverKeys = { 'profile:a': 'key-a', 'profile:b': 'key-b' };
+const serverLists = async (url) => ({
+  ok: true, json: async () => ({ voices: [url.startsWith('https://alpha.test/') ? 'a-only' : 'b-only'] }),
+});
+const listedVoices = (page) => page.$$('#voice-dialog .vp-name').map((el) => el.textContent);
+const serverRequests = (page) => page.record.requests.filter((r) => r.url.endsWith('/audio/voices'));
+
+test('a pinned server supplies the field, permission, key, voices and preview, and switching only changes the site', async () => {
+  const settings = siteServers();
+  const page = await openPage('popup.html', {
+    settings, keys: serverKeys, granted: ['https://beta.test/*'], fetch: serverLists, reply: () => ({ ok: true }),
+  });
+  assert.equal(page.$('#server').value, 'b');
+  assert.equal(page.$('#voice-name').textContent, 'b-pinned');
+  page.$('#voice').click();
+  await until(() => page.$('#voice-dialog .vp-note').hidden, 'Beta lookup');
+  assert.deepEqual(serverRequests(page), [{ url: 'https://beta.test/v1/audio/voices', auth: 'Bearer key-b' }]);
+  assert.deepEqual(page.access.requests, []);
+  assert.deepEqual(listedVoices(page), ['b-pinned', 'b-only']);
+  assert.equal(page.$('#voice-dialog input:checked').closest('.vp-voice').querySelector('.vp-name').textContent, 'b-pinned');
+  page.$$('#voice-dialog .vp-preview').at(-1).click();
+  const preview = page.record.messages.find((m) => m.type === 'preview');
+  assert.deepEqual(preview.target, { engine: 'localServer', profile: 'b', options: { model: 'site-model', voice: 'b-only' } });
+  assert.deepEqual(preview.serverTerms, { endpoint: 'https://beta.test/v1', tier: 'paid' });
+  assert.ok(!JSON.stringify(preview).includes('key-b'));
+  page.$('#voice-dialog .dialog-done').click();
+
+  const switchTo = async (id, name) => {
+    page.$('#server').value = id;
+    page.$('#server').dispatchEvent(new page.window.Event('change', { bubbles: true }));
+    await until(() => page.$('#voice-name').textContent === name && serverRequests(page).at(-1)?.auth === 'Bearer key-' + id, 'switch to ' + name);
+    const saved = await page.stored();
+    assert.equal(saved.activeLocalProfile, 'a');
+    assert.equal(saved.localServer.baseUrl, settings.localServer.baseUrl);
+    assert.equal(saved.localServer.voice, 'a-main');
+    assert.deepEqual(saved.localServerProfiles, settings.localServerProfiles);
+    assert.deepEqual(saved.siteOverrides, [{ host: 'example.com', rate: 1.4, voice: {
+      engine: 'localServer', profile: id, options: { model: id + '-model', voice: name },
+    } }]);
+    assert.equal(page.$('#server').value, id);
+  };
+  await switchTo('a', 'a-main');
+  assert.deepEqual(page.access.requests, [['https://alpha.test/*']]);
+  page.$('#voice').click();
+  await until(() => listedVoices(page).includes('a-only'), 'Alpha list');
+  assert.deepEqual(listedVoices(page), ['a-main', 'a-only']);
+  page.$('#voice-dialog .dialog-done').click();
+  await switchTo('b', 'b-main');
+});
+
+test('a pinned server without host access never borrows the global permission or fetches a list', async () => {
+  const page = await openPage('popup.html', { settings: siteServers(), keys: serverKeys, granted: ['https://alpha.test/*'], fetch: serverLists });
+  page.$('#voice').click();
+  await until(() => page.$('#voice-dialog .vp-note').hidden, 'permission check');
+  assert.deepEqual(serverRequests(page), []);
+  assert.deepEqual(listedVoices(page), ['b-pinned']);
+  assert.deepEqual(page.access.requests, []);
+  page.$('#voice-dialog .dialog-done').click();
+});
+
+test('an open chooser drops previous lists and late responses when a profile changes or moves', async () => {
+  const settings = siteServers();
+  let finishAlpha;
+  const page = await openPage('popup.html', {
+    settings, keys: serverKeys,
+    fetch: async (url) => {
+      if (url.endsWith('/audio/voices') && url.includes('alpha.test')) {
+        // Ignore abort deliberately, so a stale response reaches the caller.
+        return new Promise((resolve) => { finishAlpha = () => resolve(serverLists(url)); });
+      }
+      if (url.includes('/moved/')) return { ok: true, json: async () => ({ voices: ['moved-only'] }) };
+      return serverLists(url);
+    },
+  });
+  page.$('#voice').click();
+  await until(() => listedVoices(page).includes('b-only'), 'first Beta list');
+  const betaRadio = page.$$('#voice-dialog .vp-list input').at(-1);
+  betaRadio.click(); // a pending keyboard change must not be saved for the next profile
+  await page.profile.local.set({ settings: { ...settings, siteOverrides: [] } });
+  await until(() => finishAlpha, 'Alpha lookup');
+  assert.deepEqual(listedVoices(page), ['a-main'], 'Beta list cleared before Alpha replies');
+  await page.profile.local.set({ settings });
+  await until(() => serverRequests(page).length === 3 && listedVoices(page).includes('b-only'), 'return to Beta');
+  finishAlpha();
+  await wait();
+  assert.deepEqual(listedVoices(page), ['b-pinned', 'b-only']);
+  const moved = structuredClone(settings);
+  moved.localServerProfiles[1].baseUrl = 'https://beta.test/moved';
+  await page.profile.keyStore.writeSettingsAndKeys(() => ({ settings: moved, set: { 'profile:b': 'key-moved' } }));
+  await until(() => listedVoices(page).includes('moved-only'), 'same profile at a new endpoint');
+  assert.deepEqual(listedVoices(page), ['b-pinned', 'moved-only']);
+  assert.deepEqual(serverRequests(page).map((r) => r.auth), ['Bearer key-b', 'Bearer key-a', 'Bearer key-b', 'Bearer key-moved']);
+  page.$('#voice-dialog .dialog-done').click();
+  await wait();
+  assert.deepEqual((await page.stored()).siteOverrides, settings.siteOverrides);
+  assert.equal(page.profile.saves.some((s) => s.localServer?.voice === 'b-only'), false);
+});
+
 test('changes made elsewhere show in the popup at once', async () => {
   const profile = await browserProfile({ settings: { engine: 'kokoro', kokoro: { voice: 'af_heart' }, rate: 1 } });
   const page = await openPage('popup.html', { profile });

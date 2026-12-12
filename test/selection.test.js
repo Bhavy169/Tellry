@@ -105,7 +105,7 @@ function fixture(body = PAGE) {
     message({ type: 'tts-event', event: 'started', seq: speak.seq });
     message({ type: 'tts-event', event: 'ended', seq: speak.seq });
   };
-  return { dom, window, message, speaks, info, play, stored, shadow };
+  return { dom, window, message, messages, speaks, info, play, stored, shadow };
 }
 
 test('reading the selection reads just that, even outside the article, then stops without moving the saved position', async () => {
@@ -128,6 +128,11 @@ test('reading the selection reads just that, even outside the article, then stop
     await until(() => context.info() === 'Finished', '"Finished"');
     assert.equal(context.speaks().length, 2, 'nothing after the selection is read');
     assert.ok(!context.stored.some((value) => 'positions' in value), 'the page\'s saved position is left alone');
+    assert.ok(!context.messages.some(m => m.type === 'write-position'));
+    getSelection().removeAllRanges();
+    context.shadow().querySelector('.play').click();
+    await until(() => context.speaks().length === 3, 'deliberate replay in the floating player');
+    assert.equal(context.speaks()[2].text, first.text);
   } finally {
     context.message({ type: 'control', action: 'stop' });
     context.dom.window.close();

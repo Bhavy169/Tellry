@@ -4,6 +4,8 @@
 // page. Only text is kept: no links, images, markup or styles from the page, and the reader page
 // puts it in with textContent, so nothing in it can run or load anything.
 
+import { pageIdentity } from './page-identity.js';
+
 export const READER_DOC_PREFIX = 'readerDoc:';
 export const READER_DOCS_KEY = 'readerDocs'; // ids of the documents kept, most recent first
 export const MAX_READER_DOCS = 4; // documents kept at once; the oldest goes first
@@ -92,10 +94,30 @@ export function readerDocOf(value) {
   };
 }
 
-/** A page's reader document id: the same page (address without its #fragment) always has the same one. */
+/** The same page always has the same reader document id, even at different article anchors. */
 export async function readerDocId(url) {
-  const { origin, pathname, search } = new URL(url);
-  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${origin}${pathname}${search}`)));
+  return digestId(pageIdentity(url));
+}
+
+// File text is not a URL. Include every block and its boundaries, even after a
+// common preface or a literal "#" in the title or text.
+export function localDocId(doc) {
+  return digestId(JSON.stringify([doc.title || '', doc.blocks.map((block) => block.text)]));
+}
+
+// 3.1.0 hashed a URL made from the first six blocks or 2,000 characters.
+// Only look for an old bookmark when neither cut-off nor a fragment can
+// have shortened this document. The reader checks the saved sentence too.
+export function legacyLocalDocId(doc) {
+  if (doc.truncated || doc.blocks.length > 6) return null;
+  const body = doc.blocks.map((block) => block.text).join('\n');
+  const title = doc.title || '';
+  if (body.length > 2000 || title.includes('#') || body.includes('#')) return null;
+  return readerDocId(`local-doc:${title}\0${body}`);
+}
+
+async function digestId(value) {
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)));
   return [...bytes.slice(0, 16)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 

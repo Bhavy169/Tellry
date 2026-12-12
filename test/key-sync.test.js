@@ -6,6 +6,7 @@ import {
 import { KeyFileError } from '../src/key-export.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
 import { SYNC_STATE_KEY } from '../src/pref-sync.js';
+import { inProcessLocks } from '../src/locks.js';
 import { vaultEnv } from './vault-env.js';
 import { forbiddenArea } from './helpers/fake-storage.js';
 
@@ -46,6 +47,32 @@ test('keys go to Chrome sync encrypted, and another computer takes them with the
   await removeKeysFromSync(deps());
   assert.equal(await syncedKeys(deps()), null);
   await assert.rejects(takeKeysFromSync({ ...deps(), passphrase: PASS }), code('none'));
+});
+
+test('Remove deletes a pending upload too, with preference sync still on', async () => {
+  const vault = await env.reset(settings(), { keys: { openai: KEY } });
+  await syncOn();
+  const options = { ...deps(), locks: inProcessLocks(), passphrase: PASS, ...FAST };
+  await sendKeysToSync(options);
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const keys = {
+    async readSettingsAndKeys(ids) {
+      started.resolve();
+      await release.promise;
+      return vault.readSettingsAndKeys(ids);
+    },
+  };
+  const upload = sendKeysToSync({ ...options, keys });
+  await started.promise;
+  const removal = removeKeysFromSync(options);
+  release.resolve();
+  await Promise.all([upload, removal]);
+  assert.equal(env.sync.data.has(KEYS_SYNC_ITEM), false);
+  assert.equal(env.local.data.get(SYNC_STATE_KEY).enabled, true);
+  assert.equal(await vault.get('openai'), KEY);
+  await sendKeysToSync(options);
+  assert.ok(await syncedKeys(deps()), 'a later explicit upload still works');
 });
 
 test('with preference sync off, Chrome sync is never read or written for keys', async () => {

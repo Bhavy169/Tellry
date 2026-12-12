@@ -5,7 +5,7 @@
 // load: opening another opens another tab.
 import { getSettings, updateSettings } from './settings.js';
 import { displayOf, readerOf, readerStyle, READER_LETTERS, READER_SIZE, READER_SPACING } from './reading-display.js';
-import { READER_DOC_PREFIX, isReaderDocId, readerDocId, readerDocOf, renderDoc } from './reader-doc.js';
+import { READER_DOC_PREFIX, isReaderDocId, readerDocId, localDocId, legacyLocalDocId, readerDocOf, renderDoc } from './reader-doc.js';
 import { isOpenerSearch, parseOpenerParams } from './reader-files.js';
 import { setUpPdf } from './reader-pdf.js';
 import { READER_STATE_KEY } from './reader-state.js';
@@ -138,8 +138,9 @@ async function show(doc, { source = '', heading = true } = {}) {
   renderDoc(doc, article, { heading });
   say(doc.truncated ? 'This is very long: reader view shows its first part.' : '');
   const where = $('#reader-source');
+  delete document.documentElement.dataset.narroLegacyDocKey;
+  delete document.documentElement.dataset.narroDocKey;
   if (doc.url) {
-    delete document.documentElement.dataset.narroDocKey;
     const from = new URL(doc.url);
     where.textContent = from.protocol === 'file:' ? decodeURIComponent(from.pathname.split('/').pop()) : from.host;
     where.title = doc.url;
@@ -152,9 +153,9 @@ async function show(doc, { source = '', heading = true } = {}) {
   } else {
     // Derive a stable content-based position key so unrelated pasted or local files at ?open
     // never collide on the same saved reading position.
-    const seed = `local-doc:${doc.title || ''}\0${doc.blocks.slice(0, 6).map((b) => b.text).join('\n').slice(0, 2000)}`;
-    const contentKey = await readerDocId(seed);
+    const [contentKey, legacy] = await Promise.all([localDocId(doc), legacyLocalDocId(doc)]);
     document.documentElement.dataset.narroDocKey = `reader:${contentKey}`;
+    if (legacy) document.documentElement.dataset.narroLegacyDocKey = `reader:${legacy}`;
     where.textContent = source;
     where.title = source;
   }

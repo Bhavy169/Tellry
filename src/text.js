@@ -789,6 +789,25 @@ export function buildSentences(root, options = {}) {
   return sentencesOf(extractBlocks(root, options), options);
 }
 
+// Dropping a final fragment must not turn a balanced aside in its paragraph
+// into an unbalanced one. Keep only the number of closing delimiters that
+// match earlier openings, never the text we decided not to read.
+export function trailingClosures(sentences, keep) {
+  if (!keep || keep >= sentences.length) return 0;
+  let opened = 0, closed = 0;
+  const block = sentences[keep - 1].blockIndex;
+  for (let i = keep; i < sentences.length && sentences[i].blockIndex === block; i++) {
+    for (const c of sentences[i].text) {
+      if (c === '(') opened++;
+      if (c === ')') {
+        if (opened) opened--;
+        else closed++;
+      }
+    }
+  }
+  return closed;
+}
+
 /**
  * The sentences of `blocks` (extractBlocks). `skipIncompleteLast`: drop the trailing run without a
  * full stop; with `lastBlockOnly`, only within the last block (a chat: the end of its last message,
@@ -825,6 +844,8 @@ export function sentencesOf(blocks, { lang = 'en', skipIncompleteLast = true, la
     const lastBlock = sentences[keep - 1]?.blockIndex;
     while (keep > 0 && !isCompleteSentence(sentences[keep - 1].text) && (!lastBlockOnly || sentences[keep - 1].blockIndex === lastBlock)) keep--;
     if (keep > 0) {
+      const closed = trailingClosures(sentences, keep);
+      if (closed) sentences[keep - 1].trailingClosures = closed;
       const cut = sentences.splice(keep);
       dropped?.push(...cut);
     }

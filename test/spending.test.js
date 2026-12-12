@@ -231,13 +231,20 @@ test('a limit raised mid-month has its own warning and its own "reached"', () =>
   assert.equal(budgetNotice(budgetStatus(store(5_100_000), limit(5), NOW), first.told), null);
 });
 
-test('without a limit nothing is asked and nothing changes; free voices are never asked about', async () => {
+test('each paid prefetch checks the live policy even when the original reading had no limit', async () => {
   let asked = 0;
-  const check = async () => { asked++; return { allow: false, message: 'no' }; };
+  let made = 0;
+  let limited = false;
+  const check = async () => { asked++; return { allow: !limited, whenReached: 'fallback' }; };
+  const old = { engine: 'elevenlabs', budget: { monthlyLimit: 0 } };
+  await withinBudget(old, async () => { made++; limited = true; }, { check });
+  for (let i = 0; i < 3; i++) {
+    await assert.rejects(withinBudget(old, async () => ++made, { check }), { code: 'budget-reached', whenReached: 'fallback' });
+  }
+  assert.equal(made, 1);
   const clip = Symbol('clip');
-  assert.equal(await withinBudget({ engine: 'openai', budget: { monthlyLimit: 0 } }, async () => clip, { check }), clip);
   assert.equal(await withinBudget({ engine: 'kokoro', budget: { monthlyLimit: 5 } }, async () => clip, { check }), clip);
-  assert.equal(asked, 0);
+  assert.equal(asked, 4, 'free voices still skip the check');
 });
 
 test('a reached stop limit refuses the clip before any request and reports the notice', async () => {

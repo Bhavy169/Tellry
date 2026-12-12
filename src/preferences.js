@@ -46,6 +46,18 @@ const CONTROL_IN_TEXT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const name = (max = 200) => (value) => (typeof value === 'string' && value.length >= 1 && value.length <= max && !CONTROL.test(value) ? value : undefined);
 /** Free text, possibly empty. */
 const text = (max) => (value) => (typeof value === 'string' && value.length <= max && !CONTROL_IN_TEXT.test(value) ? value : undefined);
+// Same units as textarea.maxLength. Chrome sync also checks the complete item's UTF-8 size.
+export const MAX_STYLE_INSTRUCTIONS = 4096;
+const instructions = text(MAX_STYLE_INSTRUCTIONS);
+
+/** Older settings pages allowed longer instructions. Keep them locally and report any omission. */
+export function oversizedInstructions(settings, limit = MAX_STYLE_INSTRUCTIONS) {
+  return ['openai.instructions', 'openrouter.instructions'].filter((path) => {
+    const value = getPath(settings, path);
+    return typeof value === 'string' && value.length > limit;
+  });
+}
+
 const bool = () => (value) => (typeof value === 'boolean' ? value : undefined);
 const oneOf = (values) => (value) => (typeof value === 'string' && values.includes(value) ? value : undefined);
 const number = (min, max, step) => (value) => {
@@ -190,14 +202,14 @@ export const PREFERENCES = Object.freeze({
   modelIdleMinutes: { check: number(0, MODEL_IDLE_MAX_MINUTES, 1), sync: false },
   'openai.model': { check: name(), sync: true },
   'openai.voice': { check: name(), sync: true },
-  'openai.instructions': { check: text(4000), sync: true },
+  'openai.instructions': { check: instructions, sync: true },
   'elevenlabs.model': { check: name(), sync: true },
   'elevenlabs.voiceId': { check: name(), sync: true },
   'gemini.model': { check: name(), sync: true },
   'gemini.voice': { check: name(), sync: true },
   'openrouter.model': { check: name(), sync: true },
   'openrouter.voice': { check: name(), sync: true },
-  'openrouter.instructions': { check: text(4000), sync: true },
+  'openrouter.instructions': { check: instructions, sync: true },
   'kokoro.voice': { check: name(), sync: true },
   'kokoro.device': { check: oneOf(['auto', 'webgpu', 'wasm']), sync: false },
   'supertonic.voice': { check: name(), sync: true },

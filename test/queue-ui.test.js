@@ -104,6 +104,27 @@ test("the settings page lists the queue: each page's title, how it stands, and i
   assert.deepEqual(p.sent.at(-1), { action: 'play' });
 });
 
+test('opening has its own Pause and Resume controls, independent of another player', async () => {
+  for (const popup of [true, false]) {
+    const current = { id: 'a', phase: 'opening' };
+    const p = await page({ popup, paused: true, view: { ...VIEW, current } });
+    const button = p.$(popup ? '#queue-toggle' : '#queue-play');
+    const label = () => popup ? button.getAttribute('aria-label') : button.textContent;
+    assert.equal(label(), popup ? 'Pause the queue' : 'Pause');
+    assert.equal(p.rows()[0].status, 'Opening…');
+    button.click();
+    assert.deepEqual(p.sent.at(-1), { action: 'pause' });
+    p.changed({ ...VIEW, active: false, current: { ...current, paused: true } });
+    for (const listener of p.storageListeners) listener({ readerState: { newValue: undefined } }, 'session');
+    assert.equal(label(), popup ? 'Resume the queue' : 'Resume');
+    assert.equal(p.rows()[0].status, 'Paused');
+    if (popup) assert.match(p.$('#queue-count').textContent, /^Paused/);
+    button.click();
+    assert.deepEqual(p.sent.at(-1), { action: 'play' });
+    p.window.close();
+  }
+});
+
 test('moving and removing with the keyboard keeps your place in the list', async () => {
   const p = await page();
   await p.settle();

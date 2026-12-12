@@ -58,6 +58,7 @@ export function previewProblem(result) {
     unreadable: "Tellry can't read your API keys.",
     'no-access': 'Tellry has no access to this voice yet.',
     'unknown-voice': 'That voice is no longer available.',
+    'preview-changed': 'The server address or cost changed. Check the details and press Preview again.',
     // The spending limit (spending.js): a preview a paid voice makes is held to it like reading.
     'budget-reached': "This month's spending limit is reached, so paid voices, and servers not marked free, make no new previews. Ones you've heard before still play.",
     'budget-unavailable': "Tellry couldn't check your spending limit, so nothing was sent. Try again in a moment.",
@@ -120,7 +121,8 @@ export function createVoicePicker(host, options) {
   }
 
   function previewButton(entry) {
-    const words = COST_WORDS[entry.tier] === 'free' ? '' : `, ${COST_WORDS[entry.tier]}`;
+    const words = entry.serverTerms ? `, ${COST_WORDS[entry.tier]}, ${entry.serverTerms.endpoint || 'invalid address'}`
+      : entry.tier === 'free' ? '' : `, ${COST_WORDS[entry.tier]}`;
     const button = el(doc, 'button', {
       type: 'button', className: 'vp-preview', 'aria-pressed': String(playing === entry.key),
       'aria-label': `Preview ${entry.name} (${entry.group})${words}`, title: entry.previewNote, 'data-key': entry.key,
@@ -132,8 +134,9 @@ export function createVoicePicker(host, options) {
   function row(entry) {
     const radio = el(doc, 'input', { type: 'radio', name: `vp-${n}`, value: entry.key });
     radio.checked = entry.key === chosen;
-    const description = [entry.details, entry.costLabel].filter(Boolean).join(' · ');
-    return el(doc, 'div', { className: 'vp-voice', 'data-cost': entry.cost }, [
+    const parts = entry.serverTerms ? [entry.costLabel, entry.details] : [entry.details, entry.costLabel];
+    const description = parts.filter(Boolean).join(' · ');
+    return el(doc, 'div', { className: 'vp-voice', 'data-cost': entry.cost, 'data-server': !!entry.serverTerms }, [
       el(doc, 'label', {}, [radio, el(doc, 'span', { className: 'vp-name', text: entry.name }), el(doc, 'span', { className: 'vp-desc', text: description, title: description })]),
       previewButton(entry),
     ]);
@@ -211,7 +214,7 @@ export function createVoicePicker(host, options) {
     if (result?.ok) return; // stays pressed until the host says it ended (previewEnded)
     if (playing === entry.key) setPlaying(null);
     // An automatic preview not agreed to is no fault: the chosen line already says to press Preview.
-    if (result?.allowed === false) return;
+    if (result?.allowed === false && result.code !== 'preview-changed') return;
     status.textContent = previewProblem(result);
   }
 
@@ -252,7 +255,9 @@ export function createVoicePicker(host, options) {
     opts.onChoose?.(entry);
     if (!playsByItself(entry) || opts.prefs?.autoFree === false) return;
     dwell = setTimeout(() => {
-      if (chosen === entry.key) preview(entry, 'auto');
+      const current = byKey().get(chosen);
+      if (current?.key === entry.key && current.tier === entry.tier
+        && current.serverTerms?.endpoint === entry.serverTerms?.endpoint && playsByItself(current)) preview(entry, 'auto');
     }, DWELL_MS);
   });
   list.addEventListener('click', (event) => {
@@ -314,11 +319,9 @@ export function openVoicePickerDialog(doc, { title = 'Choose a voice', doneLabel
     el(doc, 'div', { className: 'vp-dialog-foot' }, [cancel, done]),
   ]);
   doc.body.append(dialog);
-  let pick = null;
   const picker = createVoicePicker(body, {
     ...options,
     onChoose: (entry) => {
-      pick = entry;
       done.disabled = false;
       options.onChoose?.(entry);
     },
@@ -326,7 +329,8 @@ export function openVoicePickerDialog(doc, { title = 'Choose a voice', doneLabel
   const result = new Promise((resolve) => {
     let answer = null;
     done.addEventListener('click', () => {
-      answer = pick;
+      answer = picker.chosen;
+      if (!answer) return;
       dialog.close();
     });
     cancel.addEventListener('click', () => dialog.close());

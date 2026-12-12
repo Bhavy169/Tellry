@@ -181,26 +181,33 @@ function collectRegexEdits(text, regex, buildEdit) {
   return edits;
 }
 
-/**
- * Strips matched `(...)` parenthetical spans in O(n) time (supports nested parentheses, leaves
- * unmatched `(` or `)` intact so a stray parenthesis never swallows the rest of a sentence).
- */
-function stripParenthesesMapped(state) {
-  const { text } = state;
-  if (!text.includes('(')) return state;
-  const openStack = [];
-  const edits = [];
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === '(') {
-      openStack.push(i);
-    } else if (ch === ')' && openStack.length > 0) {
-      const start = openStack.pop();
-      // Only record top-level matched pairs (nested pairs are inside them).
-      if (openStack.length === 0) edits.push({ start, end: i + 1, replace: '' });
+// Sentence lists are replaced when the text changes. Scan each snapshot once so
+// seeking into an aside or requesting one sentence at a time gives the same cuts.
+const cutsBySnapshot = new WeakMap();
+function parenthesisCuts(sentences) {
+  if (cutsBySnapshot.has(sentences)) return cutsBySnapshot.get(sentences);
+  const cuts = new Map();
+  let depth = 0, first = 0, start = 0;
+  function close(last, end) {
+    for (let k = first; k <= last; k++) {
+      if (!cuts.has(k)) cuts.set(k, []);
+      cuts.get(k).push({ start: k === first ? start : 0, end: k === last ? end : (sentences[k]?.text?.length ?? 0), replace: '' });
     }
   }
-  return applyMappedEdits(state, edits);
+  for (let i = 0; i < sentences.length; i++) {
+    if (sentences[i]?.blockIndex !== sentences[i - 1]?.blockIndex) depth = 0;
+    const text = sentences[i]?.text ?? '';
+    for (let j = 0; j < text.length; j++) {
+      if (text[j] === '(') {
+        if (depth++ === 0) { first = i; start = j; }
+      } else if (text[j] === ')' && depth > 0 && --depth === 0) {
+        close(i, j + 1);
+      }
+    }
+    if (i === sentences.length - 1 && depth > 0 && sentences[i]?.trailingClosures >= depth) close(i, text.length);
+  }
+  cutsBySnapshot.set(sentences, cuts);
+  return cuts;
 }
 
 function stripUrlsMapped(state) {
@@ -254,16 +261,19 @@ function activeRuleConfig(rules) {
  * `startMap: null, endMap: null` for an identity pass-through when no rules are active).
  */
 export function applySpeechRulesMapped(text, rules) {
+  return transform(text, activeRuleConfig(rules));
+}
+
+function transform(text, cfg, cuts) {
   if (typeof text !== 'string' || !text) return { text: '', startMap: null, endMap: null };
-  const cfg = activeRuleConfig(rules);
   if (!cfg) return { text, startMap: null, endMap: null };
 
   const hadWords = HAS_ALNUM.test(text);
   let state = makeMapped(text);
 
+  if (cfg.skipParentheses) state = applyMappedEdits(state, cuts ?? parenthesisCuts([{ text }]).get(0) ?? []);
   if (cfg.skipUrls) state = stripUrlsMapped(state);
   if (cfg.skipCitations) state = stripCitationsMapped(state);
-  if (cfg.skipParentheses) state = stripParenthesesMapped(state);
   for (const rule of cfg.active) state = applyReplacementMapped(state, rule);
 
   // Clean up whitespace & gaps before closing punctuation introduced by removals.
@@ -301,11 +311,13 @@ export function applySpeechRulesToChunkMapped(sentences, start, end, rules) {
   if (!Array.isArray(sentences) || start < 0 || end < start) return { text: '', parts: [] };
   const texts = [];
   const parts = [];
+  const cfg = activeRuleConfig(rules);
+  const cuts = cfg?.skipParentheses ? parenthesisCuts(sentences) : null;
   let cursor = 0;
   for (let i = start; i <= end && i < sentences.length; i++) {
     const raw = sentences[i]?.text;
     if (typeof raw !== 'string') continue;
-    const mapped = applySpeechRulesMapped(raw, rules);
+    const mapped = transform(raw, cfg, cuts?.get(i) ?? []);
     if (!mapped.text) continue;
     if (texts.length > 0) cursor += 1; // joining space
     const spokenStart = cursor;

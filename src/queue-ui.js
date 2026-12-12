@@ -55,11 +55,11 @@ export function itemName(item) {
 }
 
 /**
- * How `item` stands, in words. `paused`: the page being read is paused (the queue's own view
- * doesn't say; the reading state does).
+ * How `item` stands, in words. An opening page can be paused before it has a player.
  */
 export function itemStatus(item, view, paused = false) {
   if (view.current?.id === item.id) {
+    if (view.current.paused) return 'Paused';
     if (view.current.phase !== 'reading') return view.active ? 'Opening…' : 'Next';
     return !view.active ? 'Stopped here' : paused ? 'Paused' : 'Reading';
   }
@@ -74,12 +74,13 @@ export function itemStatus(item, view, paused = false) {
 }
 
 /** The summary: how many pages wait, and how many of those need access first. */
-export function queueSummary(view) {
+export function queueSummary(view, paused = false) {
   const waiting = view.items.filter((item) => item.status === 'queued' && item.id !== view.current?.id).length;
   const blocked = view.items.filter((item) => item.status === 'needs-access').length;
   if (!view.items.length) return 'The queue is empty';
   const parts = [];
-  if (view.current && view.active) parts.push('Reading');
+  if (playState(view, paused) === 'resume') parts.push('Paused');
+  else if (view.current && view.active) parts.push(view.current.phase === 'reading' ? 'Reading' : 'Opening…');
   parts.push(waiting ? `${waiting} waiting` : view.current ? 'none after this' : 'nothing waiting');
   if (blocked) parts.push(`${blocked} need${blocked === 1 ? 's' : ''} access`);
   return parts.join(' · ');
@@ -87,7 +88,8 @@ export function queueSummary(view) {
 
 // What the play button does: start, pause, or carry on.
 function playState(view, paused) {
-  if (view.active && view.current) return paused ? 'resume' : 'pause';
+  if (view.current?.paused) return 'resume';
+  if (view.active && view.current) return view.current.phase === 'reading' && paused ? 'resume' : 'pause';
   return 'play';
 }
 const playable = (view) => !!view.current || view.items.some((item) => item.status === 'queued');
@@ -203,7 +205,7 @@ export async function setUpQueue(root, {
 
   // --- The popup's row ----------------------------------------------------------------------------
   function drawRow() {
-    $('#queue-count').textContent = queueSummary(view);
+    $('#queue-count').textContent = queueSummary(view, paused);
     const toggle = $('#queue-toggle');
     const state = playState(view, paused);
     toggle.innerHTML = icon(state === 'pause' ? 'pause' : 'play');
@@ -304,7 +306,7 @@ export async function setUpQueue(root, {
     view = message.queue;
     draw();
   });
-  // Paused or reading, from the reading state (the queue's own view doesn't say).
+  // The player can also pause on the page, independently of the queue's Pause button.
   const readPaused = (state) => state?.status === 'paused';
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'session' || !(readerStateKey in changes)) return;

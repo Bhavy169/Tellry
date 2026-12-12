@@ -26,11 +26,12 @@ try {
     const listen = chrome.runtime.onMessage.addListener.bind(chrome.runtime.onMessage);
     chrome.runtime.onMessage.addListener = (handler) => {
       // The player takes commands only from the service worker: called here as from it.
-      probe.command = (cmd, fields = {}) => handler({ target: 'offscreen', cmd, ...fields }, { id: chrome.runtime.id }, () => {});
+      probe.command = (cmd, fields = {}, respond = () => {}) => handler({ target: 'offscreen', cmd, ...fields }, { id: chrome.runtime.id }, respond);
       return listen(handler);
     };
     const send = chrome.runtime.sendMessage.bind(chrome.runtime);
     chrome.runtime.sendMessage = (msg, ...args) => {
+      if (msg.type === 'budget-check') return Promise.resolve({ allow: true });
       if (msg.type === 'usage-record') {
         if (msg.record.kind === 'heard') probe.heardMs += msg.record.heardMs;
         return Promise.resolve({ ok: true });
@@ -117,6 +118,30 @@ try {
   assert.deepEqual(await page.evaluate(() => probe.events), [['error', 'playback', 'Audio playback failed.']]);
   assert.equal(server.requests.filter((entry) => entry.method === 'POST').length, 1, 'All resumes reuse the clip');
   console.log('PASS: pause during speech or silent-loop startup, interrupted resume, no duplicate speech request');
+  await page.evaluate(settings => {
+    probe.damageClip = false;
+    probe.events.length = 0;
+    probe.command('speak', { tabId: 1, seq: 5, text: 'Playback test.', settings: { ...settings, rate: 0.5 } });
+  }, settings);
+  await page.waitForFunction(() => probe.events.some(([name]) => name === 'started'));
+  const boundary = await page.evaluate(async settings => {
+    const reading = probe.speech;
+    probe.command('pause');
+    const preview = await new Promise(resolve => probe.command('preview', { settings }, resolve));
+    const sample = probe.speech;
+    const playing = !sample.paused;
+    // A resumed clip reports its own start. Check each leg separately so
+    // neither a duplicate start nor a leaked end event can pass unnoticed.
+    const beforeResume = probe.events.splice(0).map(([name]) => name);
+    probe.command('resume', { seq: 5 });
+    const stopped = sample.paused;
+    await new Promise(resolve => reading.paused ? reading.addEventListener('playing', resolve, { once: true }) : resolve());
+    const fade = await new Promise(resolve => probe.command('fade-pause', { durationMs: 5000 }, resolve));
+    return { preview: preview.ok, separate: sample !== reading, playing, stopped, fade, beforeResume, events: probe.events.map(([name]) => name) };
+  }, settings);
+  assert.deepEqual(boundary, { preview: true, separate: true, playing: true, stopped: true,
+    fade: { ended: { tabId: 1, seq: 5 } }, beforeResume: ['started'], events: ['started'] });
+  console.log('PASS: resuming stops the preview, a clip ending mid-fade hands its boundary to the timer');
 } finally {
   try { await browser?.close(); } finally { await server.close(); }
 }

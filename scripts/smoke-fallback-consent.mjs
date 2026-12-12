@@ -268,7 +268,9 @@ try {
   assert.ok(lockedRead.input.startsWith(ARTICLE[1]), 'the clip the locked voice could not read (reading resumes where it stopped)');
   await control('stop');
   await until('the reading to end', async () => !(await session()));
-  const preview = await settingsPage.evaluate((target) => chrome.runtime.sendMessage({ type: 'preview', target, trigger: 'explicit' }), garageSky);
+  const preview = await settingsPage.evaluate((target, endpoint) => chrome.runtime.sendMessage({
+    type: 'preview', target, trigger: 'explicit', serverTerms: { endpoint, tier: 'unknown' },
+  }), garageSky, garage.url);
   const previewed = await until('the keyless server preview', () => speech(garage).find((r) => r.input === PREVIEW_TEXT));
   assert.ok(previewed);
   const paidPreview = await settingsPage.evaluate((target) => chrome.runtime.sendMessage({ type: 'preview', target, trigger: 'explicit' }), elevenTarget);

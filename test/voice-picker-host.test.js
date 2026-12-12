@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { attachFallbackChain, choosable, leftNote, pickerEntries } from '../src/voice-picker-host.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
+import { setServerCost } from '../src/local-profiles.js';
 
 const models = JSON.parse(readFileSync(new URL('../src/models.json', import.meta.url), 'utf8'));
 const settings = (overrides = {}) => ({ ...structuredClone(DEFAULT_SETTINGS), ...overrides });
@@ -61,7 +62,7 @@ function chain(start) {
   proto.close ??= function close() { this.removeAttribute('open'); this.dispatchEvent(new window.Event('close')); };
   const doc = window.document;
   const state = { settings: start, saves: [] };
-  attachFallbackChain(doc.getElementById('chain'), doc.getElementById('status'), {
+  const { refresh } = attachFallbackChain(doc.getElementById('chain'), doc.getElementById('status'), {
     getSettings: () => state.settings, models: () => models,
     save: (list) => { state.saves.push(list); state.settings = { ...state.settings, fallbacks: list }; },
   });
@@ -73,8 +74,47 @@ function chain(start) {
     button(use).click();
     await wait();
   };
-  return { doc, state, rows, button, pickInDialog, status: () => doc.getElementById('status').textContent };
+  return { doc, state, rows, button, pickInDialog, refresh, status: () => doc.getElementById('status').textContent };
 }
+
+test('an open backup chooser follows address and cost changes and only sends the terms it displayed', async () => {
+  const saved = (baseUrl, cost) => {
+    const server = { id: 'desk', name: 'Desktop', baseUrl, model: 'm', voices: 'main, other', voice: 'main' };
+    setServerCost(server, cost);
+    return settings({ engine: 'localServer', activeLocalProfile: 'desk', localServerProfiles: [server], localServer: { ...server } });
+  };
+  const c = chain(saved('https://example.test/old', 'free'));
+  await c.refresh();
+  c.button('Choose the 1st fallback').click();
+  const search = c.doc.querySelector('dialog input[type=search]');
+  search.value = 'other';
+  search.dispatchEvent(new c.doc.defaultView.Event('input'));
+  const button = () => c.doc.querySelector('dialog .vp-preview');
+  const original = button();
+  assert.match(original.title, /Free preview/);
+  const start = seen.messages.length;
+  const endpoint = 'https://example.test/new';
+  c.state.settings = saved(endpoint, 'free');
+  // No refresh notification yet. A click has to redraw the terms, without requesting audio.
+  original.click();
+  await wait();
+  assert.match(c.doc.querySelector('dialog .vp-status').textContent, /address or cost changed/);
+  assert.ok(c.doc.querySelector('dialog .vp-desc').textContent.includes(endpoint));
+  assert.ok(!original.isConnected);
+  original.click();
+  c.state.settings = saved(endpoint, 'paid');
+  await c.refresh();
+  assert.equal(search.value, 'other');
+  assert.match(button().title, /paid/i);
+  assert.ok(button().getAttribute('aria-label').includes(endpoint));
+  const requests = () => seen.messages.slice(start).filter((m) => m.type === 'preview');
+  assert.deepEqual(requests(), [], 'a refresh never accepts an old click or plays a new preview');
+  button().click();
+  assert.equal(requests().length, 1);
+  assert.deepEqual(requests()[0].target, { engine: 'localServer', profile: 'desk', options: { model: 'm', voice: 'other' } });
+  assert.deepEqual(requests()[0].serverTerms, { endpoint, tier: 'paid' });
+  c.button('Cancel').click();
+});
 
 test('Chain: choose fallbacks in order; the main voice or a repeat is turned down with a reason', async () => {
   const c = chain(settings({ engine: 'kokoro' }));

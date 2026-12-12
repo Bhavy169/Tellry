@@ -10,6 +10,8 @@
 // Kept free of Chrome: `env` does the browser's part (see background.js), so this can be tested
 // with a simulated browser, restarts included.
 
+import { pageIdentity, usesFragmentRoute } from './page-identity.js';
+
 export const MAX_ITEMS = 200;
 const MAX_TITLE = 300;
 // queued: waiting (the one being read is also `current`); done; skipped; failed: it couldn't be
@@ -39,7 +41,6 @@ export function originPattern(url) {
   }
 }
 
-const withoutHash = (url) => url.replace(/#.*$/, '');
 const cleanTitle = (title) => (typeof title === 'string' ? title.replace(/\s+/g, ' ').trim().slice(0, MAX_TITLE) : '');
 
 function emptyState() {
@@ -58,7 +59,7 @@ function loadState(raw) {
 export function queueView(state) {
   return {
     active: state.active,
-    current: state.current ? { id: state.current.id, phase: state.current.phase } : null,
+    current: state.current ? { id: state.current.id, phase: state.current.phase, ...(state.current.paused ? { paused: true } : {}) } : null,
     items: state.items.map(({ id, url, title, status, error, addedAt, pdf }) => ({ id, url, title, status, ...(error ? { error } : {}), ...(pdf ? { pdf } : {}), addedAt })),
   };
 }
@@ -75,10 +76,11 @@ export function chainLock() {
 
 /**
  * `store`: { get(), set(state) }. `env`:
- *   getTab(tabId) -> { id, status, active, windowId } | null
+ *   getTab(tabId) -> { id, status, active, windowId, url, pendingUrl } | null
+ *   readerUrl(url) -> the address of the reader view for a queued PDF
  *   openTab(url, { active, windowId, pdf }) -> { id, status }; `pdf`: open the PDF at `url` in
  *     Tellry's reader view
- *   startReading(tabId) -> { ok: true } | { code: 'needs-access' | 'unreadable' | 'pdf' }, 'pdf'
+ *   startReading(tabId, matches) -> { ok: true, documentId } | { code: 'needs-access' | 'unreadable' | 'page-changed' | 'pdf' }, 'pdf'
  *     when the tab shows a PDF in Chrome's viewer (read in reader view instead); must be safe to repeat
  *   stopReading(tabId), pauseReading(tabId)
  *   pageAlive(tabId, documentId?) -> whether Tellry's page script still runs there (in that document)
@@ -92,12 +94,17 @@ export function createReadingQueue({ store, env, lock = chainLock(), now = () =>
     return lock(async () => {
       const state = loadState(await store.get());
       const before = JSON.stringify(state);
-      const save = async () => store.set(state);
+      // Opening a tab can save an intermediate state, then return to the original
+      // state if the page changed. The last write must also undo that checkpoint.
+      let saved = before;
+      const save = async () => {
+        await store.set(state);
+        saved = JSON.stringify(state);
+      };
       const result = await change(state, save);
-      if (JSON.stringify(state) !== before) {
-        await save();
-        env.broadcast?.(queueView(state));
-      }
+      const after = JSON.stringify(state);
+      if (after !== saved) await store.set(state);
+      if (after !== before) env.broadcast?.(queueView(state));
       return result;
     });
   }
@@ -110,13 +117,44 @@ export function createReadingQueue({ store, env, lock = chainLock(), now = () =>
     return tab ? { active: !!tab.active, windowId: tab.windowId } : { active: true };
   }
 
-  // Asks the page in the current tab to read; marks the item if it can't.
-  async function begin(state, item) {
+  // A tab id survives navigation. Check the requested address both here and in
+  // the worker just before Start, after the content script has answered.
+  function matchesPage(item, address) {
+    if (item.pdf) return address === env.readerUrl(item.url);
+    const url = queueUrl(address);
+    return !!url && pageIdentity(url) === pageIdentity(item.url);
+  }
+
+  const matchesTab = (item, tab) => tab && matchesPage(item, tab.url)
+    && (!tab.pendingUrl || matchesPage(item, tab.pendingUrl));
+
+  // Leave a displaced item queued. Automatically reopening it here could loop on a redirect.
+  function waitForPlay(state) {
+    state.current = null;
+    state.active = false;
+  }
+
+  async function begin(state, item, tab) {
     const current = state.current;
-    const result = await env.startReading(current.tabId);
+    let result;
+    if (!matchesTab(item, tab)) {
+      // Keep the existing error for a redirect to a site outside Tellry's access.
+      if (queueUrl(tab?.url) && originPattern(tab.url) !== originPattern(item.url) && !(await env.hasAccess(tab.url))) {
+        result = { code: 'other-site' };
+      } else {
+        return waitForPlay(state);
+      }
+    } else if (tab.status === 'loading') {
+      current.phase = 'opening';
+      return;
+    } else {
+      result = await env.startReading(current.tabId, (address) => matchesPage(item, address));
+    }
+    if (result?.code === 'page-changed') return waitForPlay(state);
     if (result?.ok) {
+      if (result.documentId) current.documentId = result.documentId;
       if (current.phase !== 'reading') current.phase = 'starting';
-      return true;
+      return;
     }
     let code = result?.code || 'unreadable';
     // A PDF after all (an address that didn't say so): read in reader view, opened next.
@@ -124,25 +162,23 @@ export function createReadingQueue({ store, env, lock = chainLock(), now = () =>
       item.pdf = true;
       delete item.tabHint;
       state.current = null;
-      return false;
+      return;
     }
     // Refused on a site Tellry may read: the address led somewhere else (a redirect to another site).
     if (code === 'needs-access' && (await env.hasAccess(item.url))) code = 'other-site';
     item.status = code === 'needs-access' ? 'needs-access' : 'failed';
     item.error = code;
     state.current = null;
-    return false;
   }
 
   async function open(state, item, placement, save) {
-    let hint = item.tabHint == null ? null : await env.getTab(item.tabHint);
+    const hint = item.tabHint == null ? null : await env.getTab(item.tabHint);
     delete item.tabHint;
     // Only while that tab still shows the page (Chrome hides the address of a tab Tellry can't read).
-    if (hint && (!hint.url || withoutHash(hint.url) !== withoutHash(item.url))) hint = null;
-    if (hint) {
+    if (matchesTab(item, hint)) {
       // The tab it was added from: read it there (Chrome may allow that tab even without site access).
       state.current = { id: item.id, tabId: hint.id, phase: 'starting' };
-      await begin(state, item);
+      await begin(state, item, hint);
       return;
     }
     if (!(await env.hasAccess(item.url))) {
@@ -156,7 +192,7 @@ export function createReadingQueue({ store, env, lock = chainLock(), now = () =>
     await save();
     const tab = await env.openTab(item.url, { ...placement, pdf: !!item.pdf });
     state.current.tabId = tab.id;
-    if (tab.status === 'complete') await begin(state, item);
+    if (tab.status === 'complete') await begin(state, item, await env.getTab(tab.id));
   }
 
   // Moves on to the next queued page, or ends the queue. The lock is held and nothing is current.
@@ -169,8 +205,14 @@ export function createReadingQueue({ store, env, lock = chainLock(), now = () =>
         return;
       }
       await open(state, item, placement, save);
-      if (state.current) return;
+      if (state.current || !state.active) return;
     }
+  }
+
+  async function beginOrAdvance(state, save, tab) {
+    const { id, tabId } = state.current;
+    await begin(state, itemOf(state, id), tab);
+    if (state.active && !state.current) await advance(state, save, await placementAfter(tabId));
   }
 
   // The current page is finished with (done, skipped, failed): on to the next while playing.
@@ -189,8 +231,8 @@ export function createReadingQueue({ store, env, lock = chainLock(), now = () =>
 
   const fromCurrentPage = (state, { tabId, documentId }) => {
     const { current } = state;
-    if (!current || current.tabId == null || current.tabId !== tabId) return false;
-    return !current.documentId || !documentId || current.documentId === documentId;
+    if (!state.active || !current || current.phase === 'opening' || current.tabId !== tabId) return false;
+    return !current.documentId || current.documentId === documentId;
   };
 
   const api = {
@@ -203,7 +245,8 @@ export function createReadingQueue({ store, env, lock = chainLock(), now = () =>
     add: ({ url, title, tabId, pdf = false } = {}) => transact((state) => {
       const href = queueUrl(url);
       if (!href) return { code: 'invalid-url' };
-      const duplicate = state.items.find((item) => item.status === 'queued' && withoutHash(item.url) === withoutHash(href));
+      const identity = pageIdentity(href);
+      const duplicate = state.items.find((item) => item.status === 'queued' && pageIdentity(item.url) === identity);
       if (duplicate) return { code: 'duplicate', id: duplicate.id };
       // A full queue makes room by dropping the oldest finished pages.
       while (state.items.length >= MAX_ITEMS) {
@@ -271,26 +314,35 @@ export function createReadingQueue({ store, env, lock = chainLock(), now = () =>
         await advance(state, save);
         return { ok: true };
       }
+      delete current.paused;
       const tab = current.tabId == null ? null : await env.getTab(current.tabId);
-      if (!tab) {
-        // Its tab was closed: open the page again (reading resumes where it stopped there).
+      // The address may still be pending. The completion event will verify it before Start.
+      if (current.phase === 'opening' && tab?.status === 'loading') return { ok: true };
+      if (!matchesTab(itemOf(state, current.id), tab)) {
+        // The tab closed or moved on, including a route change in the same document.
         state.current = null;
         await advance(state, save);
-      } else if (current.phase !== 'opening' || tab.status === 'complete') {
-        const item = itemOf(state, current.id);
-        if (!(await begin(state, item))) await advance(state, save, await placementAfter(tab.id));
+      } else {
+        await beginOrAdvance(state, save, tab);
       }
       return { ok: true };
     }),
 
-    pause: () => transact(async (state) => {
-      if (state.current?.tabId != null) await env.pauseReading(state.current.tabId);
+    pause: () => transact(async (state, save) => {
+      const { current } = state;
+      if (!state.active || !current) return { ok: true };
+      current.paused = true;
+      // While opening there is no player to pause. Only an explicit Play may start it.
+      if (current.phase === 'opening') state.active = false;
+      await save();
+      if (current.phase !== 'opening' && current.tabId != null) await env.pauseReading(current.tabId);
       return { ok: true };
     }),
 
     /** Stops reading; the page being read stays first in the queue. */
     stop: () => transact(async (state) => {
       state.active = false;
+      if (state.current) delete state.current.paused;
       if (state.current?.tabId != null) await env.stopReading(state.current.tabId);
       return { ok: true };
     }),
@@ -323,7 +375,11 @@ export function createReadingQueue({ store, env, lock = chainLock(), now = () =>
 
     /** The page reports it read to the end (`outcome` 'finished') or found nothing to read ('no-text'). */
     finished: (sender, { outcome = 'finished', selection = false } = {}) => transact(async (state, save) => {
-      if (selection || !fromCurrentPage(state, sender)) return;
+      if (selection || !fromCurrentPage(state, sender) || state.current.paused) return;
+      // A Gmail document can stay alive across conversations. Ordinary articles
+      // may update their address as the same reading continues.
+      const item = itemOf(state, state.current.id);
+      if (usesFragmentRoute(new URL(item.url)) && !matchesTab(item, await env.getTab(sender.tabId))) return waitForPlay(state);
       if (outcome === 'no-text') await moveOn(state, save, 'failed', 'no-text');
       else await moveOn(state, save, 'done');
     }),
@@ -333,11 +389,13 @@ export function createReadingQueue({ store, env, lock = chainLock(), now = () =>
       if (!fromCurrentPage(state, sender)) return;
       const { current } = state;
       if (status !== 'idle') {
+        if (status === 'playing') delete current.paused;
         if (current.phase !== 'reading') Object.assign(current, { phase: 'reading', documentId: sender.documentId || null });
         const item = itemOf(state, current.id);
         if (item && !item.title && title) item.title = cleanTitle(title);
-      } else if (current.phase !== 'opening') {
+      } else {
         // Stopped on the page, or another tab started reading: the queue waits for Play.
+        delete current.paused;
         state.active = false;
       }
     }),
@@ -359,13 +417,11 @@ export function createReadingQueue({ store, env, lock = chainLock(), now = () =>
       if (current.phase === 'opening') {
         // Stopped while the page opened: it waits, first in the queue, for Play.
         if (!state.active) return;
-        const item = itemOf(state, current.id);
-        if (!(await begin(state, item)) && state.active) await advance(state, save, await placementAfter(tabId));
+        await beginOrAdvance(state, save, await env.getTab(tabId));
       } else if (!(await env.pageAlive(tabId, current.documentId))) {
         // Navigated away or reloaded: this page is no longer the queue's to drive. (Sites that
         // change their address as you read report loading too, but keep their page: not this.)
-        state.current = null;
-        state.active = false;
+        waitForPlay(state);
       }
     }),
 
@@ -400,8 +456,8 @@ export function createReadingQueue({ store, env, lock = chainLock(), now = () =>
         return;
       }
       // Only a queue that's playing starts its page: a stopped one waits for Play.
-      if (state.active && (current.phase === 'starting' || (current.phase === 'opening' && tab.status === 'complete'))) {
-        if (!(await begin(state, itemOf(state, current.id))) && state.active) await advance(state, save, await placementAfter(tab.id));
+      if (state.active && !current.paused && (current.phase === 'starting' || (current.phase === 'opening' && tab.status === 'complete'))) {
+        await beginOrAdvance(state, save, tab);
       }
     }),
   };

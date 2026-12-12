@@ -216,13 +216,15 @@ try {
   await stopped();
 
   // 4. Previews of a paid voice: refused at the limit before any request, made under it.
-  const preview = (voice) => settingsPage.evaluate((target) => chrome.runtime.sendMessage({ type: 'preview', trigger: 'explicit', target }),
-    { engine: 'localServer', profile: 'paidb', options: { model: 'kokoro', voice } });
+  const preview = (voice, tier) => settingsPage.evaluate(({ target, serverTerms }) =>
+    chrome.runtime.sendMessage({ type: 'preview', trigger: 'explicit', target, serverTerms }),
+    { target: { engine: 'localServer', profile: 'paidb', options: { model: 'kokoro', voice } },
+      serverTerms: { endpoint: paidBackup.url, tier } });
   await save(settingsWith({ whenReached: 'warn' }));
   await settingsPage.evaluate(() => chrome.storage.session.remove('budgetTold'));
   await save(settingsWith({ whenReached: 'stop' }));
   const before4 = counts();
-  const refused = await preview('am_adam');
+  const refused = await preview('am_adam', 'paid');
   console.log('preview at the limit:', JSON.stringify(refused));
   assert.equal(refused.code, 'budget-reached');
   assert.deepEqual(counts(), before4, 'no request for the preview');
@@ -231,11 +233,11 @@ try {
   const unclassified = settingsWith({ whenReached: 'stop' });
   delete unclassified.localServerProfiles.find((profile) => profile.id === 'paidb').cost;
   await save(unclassified);
-  const unknown = await preview('am_adam');
+  const unknown = await preview('am_adam', 'unknown');
   assert.equal(unknown.code, 'budget-reached', 'a server with no price declaration is held at the limit');
   assert.deepEqual(counts(), before4, 'an unknown-cost preview sends zero speech requests');
   await spend(0);
-  const made = await preview('am_adam');
+  const made = await preview('am_adam', 'unknown');
   console.log('preview under the limit:', JSON.stringify(made));
   assert.equal(posts(paidBackup).length, before4.paid + 1, 'the preview was made');
   assert.ok(!made.error, 'and played');

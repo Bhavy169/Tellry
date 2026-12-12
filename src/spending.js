@@ -195,22 +195,23 @@ export function budgetNotice(status, told) {
 
 /**
  * Runs `synthesize()` if the limit allows the voice. `check({ engine })` asks the service
- * worker and answers { allow, message?, notice? }; it is asked only when a limit is set and the voice
- * may cost money (requiresBudgetCheck): reading, prefetching, a backup voice and a preview alike. When the limit
+ * worker for the current limit whenever the voice may cost money. The settings captured
+ * at the start of a clip may predate a new limit or a change of policy. When the limit
  * stops paid voices ('stop' or 'fallback'), a new paid request needs the worker's yes: no answer, or
  * one that isn't a yes, raises `budget-unavailable` and nothing is sent.
  */
 export async function withinBudget(settings, synthesize, { check, onNotice } = {}) {
   const budget = budgetSettings(settings);
-  if (budget.monthlyLimit > 0 && requiresBudgetCheck(settings)) {
+  if (requiresBudgetCheck(settings)) {
     let answer = null;
     try {
       answer = await check({ engine: settings.engine });
     } catch {}
     if (answer?.notice) onNotice?.(answer.notice);
-    if (answer?.allow === false) throw Object.assign(new Error(answer.message || 'The spending limit is reached.'), { code: 'budget-reached' });
-    if (stopsAtLimit(budget.whenReached) && answer?.allow !== true) {
-      throw Object.assign(new Error("Tellry couldn't check this month's spending limit, so nothing was sent to the paid voice."), { code: 'budget-unavailable' });
+    const whenReached = answer?.whenReached ?? budget.whenReached;
+    if (answer?.allow === false) throw Object.assign(new Error(answer.message || 'The spending limit is reached.'), { code: 'budget-reached', whenReached });
+    if (stopsAtLimit(whenReached) && answer?.allow !== true) {
+      throw Object.assign(new Error("Tellry couldn't check this month's spending limit, so nothing was sent to the paid voice."), { code: 'budget-unavailable', whenReached });
     }
   }
   return synthesize();

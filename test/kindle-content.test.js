@@ -29,6 +29,12 @@ function fixture({ store = { settings: { engine: 'system' } } } = {}) {
       onMessage: { addListener: (listener) => listeners.add(listener), removeListener: (listener) => listeners.delete(listener) },
       sendMessage: async (message) => {
         messages.push(message);
+        if (message.type === 'write-position') {
+          store.positions ??= {};
+          if (message.entry === null) delete store.positions[message.key];
+          else store.positions[message.key] = structuredClone(message.entry);
+          return { ok: true };
+        }
         if (message.type === 'kindle-extract') return new Promise((resolve) => { completeExtraction = resolve; });
         return { ok: true };
       },
@@ -205,6 +211,83 @@ const line = (...texts) => {
 };
 const speaks = (context) => context.messages.filter((message) => message.type === 'speak');
 const extracts = (context) => context.messages.filter((message) => message.type === 'kindle-extract');
+
+for (const [method, earlyPageTurn, goBack] of [
+  ['keyboard', true, 'paragraph'], ['keyboard', false, 'page'],
+  ['button', true, 'page'], ['button', false, 'manual'],
+]) {
+  test(`Kindle ${method} turn (early ${earlyPageTurn}, return ${goBack}) keeps both pages in order and respects the backup boundary`, async (t) => {
+    const settings = { engine: 'kokoro', earlyPageTurn, autoTurnPages: true, fallbackPrefs: { goBack } };
+    const context = fixture({ store: { settings } });
+    const { window, message, messages } = context;
+    const { document } = window;
+    const backup = { voice: { engine: 'elevenlabs', options: { voiceId: 'fixture' } }, sticky: goBack === 'manual', from: 'Kokoro', to: 'ElevenLabs' };
+    const send = window.chrome.runtime.sendMessage;
+    let active = false;
+    window.chrome.runtime.sendMessage = async (m) => {
+      const answer = await send(m);
+      if (m.type === 'speak' && m.main) active = false;
+      return m.type === 'speak' && active ? { ...answer, backup } : answer;
+    };
+    let turns = 0;
+    const turn = () => {
+      turns++;
+      context.page.src = 'blob:https://read.amazon.in/second-page';
+    };
+    if (method === 'button') {
+      const next = document.createElement('button');
+      next.id = 'kr-chevron-right';
+      next.addEventListener('click', turn);
+      document.body.append(next);
+    } else {
+      document.addEventListener('keydown', e => { if (e.key === 'ArrowRight') turn(); });
+    }
+    const event = (event) => message({ type: 'tts-event', event, seq: speaks(context).at(-1).seq });
+    const count = async (list, n) => t.waitFor(() => assert.equal(list(context).length, n));
+    try {
+      message({ type: 'control', action: 'toggle' });
+      await count(extracts, 1);
+      context.complete(line('Boats', 'left.', 'Gulls', 'stayed.'));
+      await count(speaks, 1);
+      active = true;
+      message({ type: 'tts-event', event: 'fallback', seq: speaks(context)[0].seq, ...backup });
+      await count(speaks, 2);
+      assert.deepEqual(Array.from(speaks(context)[1].prefetch), ['Gulls stayed.'], 'still within the first paragraph');
+      event('started');
+      event('nearly-ended');
+      if (!earlyPageTurn) {
+        assert.equal(turns, 0);
+        event('ended');
+        await count(speaks, 3);
+        event('started');
+        event('nearly-ended');
+        assert.equal(turns, 0);
+        event('ended');
+      }
+      await count(extracts, 2);
+      context.complete(line('Rain', 'came.'));
+      await flush();
+      if (earlyPageTurn) {
+        assert.equal(speaks(context).length, 2);
+        event('ended');
+        await count(speaks, 3);
+        event('started');
+        event('ended');
+      }
+      await count(speaks, 4);
+      assert.equal(turns, 1);
+      assert.deepEqual(speaks(context).slice(1).map(m => m.text), ['Boats left.', 'Gulls stayed.', 'Rain came.']);
+      assert.equal(speaks(context)[3].main, goBack !== 'manual');
+      assert.deepEqual(messages.filter(m => m.type === 'prefetch').flatMap(m => [...m.texts]), goBack === 'manual' ? ['Rain came.'] : []);
+      assert.ok(!messages.some(m => m.type === 'stop'));
+      document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+      assert.ok(messages.some(m => m.type === 'stop'), 'manual navigation still stops speech');
+    } finally {
+      message({ type: 'control', action: 'stop' });
+      window.close();
+    }
+  });
+}
 
 test('at the end of a Kindle page the reader turns the page and continues the cut-off sentence', async () => {
   const context = fixture();

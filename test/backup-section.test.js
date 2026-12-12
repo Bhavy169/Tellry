@@ -5,8 +5,10 @@ import { vaultEnv, PASS as VAULT_PASS } from './vault-env.js';
 import { DEFAULT_SETTINGS, getSettings, updateSettings, PENDING_ENGINE_KEY } from '../src/settings.js';
 import { profileSecretId } from '../src/secrets.js';
 import { mountBackups, backupsSection } from '../src/backup-section.js';
-import { createBackup, backupText } from '../src/backup.js';
+import { createBackup, backupText, MAX_BACKUP_BYTES } from '../src/backup.js';
 import { SYNC_ITEM, SYNC_STATE_KEY } from '../src/pref-sync.js';
+import { KEYS_SYNC_ITEM } from '../src/key-sync.js';
+import { inProcessLocks } from '../src/locks.js';
 
 // The backups section mounted into a bare panel, given only what a settings page gives a section
 // (settings-sections.js), over the real settings and key vault. Every key here is made up.
@@ -48,7 +50,7 @@ function countedSync() {
   return { area, calls };
 }
 
-async function fixture({ permissions } = {}) {
+async function fixture({ permissions, version = '1.9.0', locks } = {}) {
   const { window } = new JSDOM('<!doctype html><html><head></head><body><main><section id="section-backups"></section></main></body></html>', {
     url: 'chrome-extension://narro-test/options.html', pretendToBeVisual: true,
   });
@@ -67,7 +69,7 @@ async function fixture({ permissions } = {}) {
   };
   const context = { getSettings, updateSettings, setStatus: (text, isError) => statuses.push({ text, isError }) };
   const section = mountBackups(panel, context, {
-    sync: sync.area, permissions: access, now: () => NOW, version: '1.9.0', keyFileIterations: 1_000,
+    sync: sync.area, permissions: access, now: () => NOW, version, locks, keyFileIterations: 1_000,
     download: (name, text, type) => downloads.push({ name, text, type }),
   });
   await section.ready;
@@ -123,6 +125,36 @@ test('a backup holds preferences only unless servers are chosen, and never a key
   const withServers = JSON.parse(downloads[1].text);
   assert.equal(withServers.servers.profiles[0].baseUrl, 'http://192.168.1.20:8880/v1');
   assert.doesNotMatch(downloads[1].text, /CANARY|apiKey/);
+});
+
+test('44 sites with 4,000 Japanese characters each round-trip through download and the restore picker', async () => {
+  const siteOverrides = Array.from({ length: 44 }, (_, i) => ({
+    host: `site${i}.example.com`,
+    voice: { engine: 'openai', options: { ...DEFAULT_SETTINGS.openai, instructions: '声'.repeat(4000) } },
+  }));
+  await updateSettings((s) => { s.siteOverrides = siteOverrides; });
+  const { byId, click, choose, downloads } = await fixture();
+  await click('[data-action="backup"]');
+  assert.equal(downloads.length, 1);
+  const { name, text } = downloads[0];
+  assert.ok(Buffer.byteLength(text) > 512 * 1024);
+  await updateSettings((s) => { s.siteOverrides = []; });
+  await choose(byId('restore-file'), text, name);
+  assert.equal(byId('restoreError').textContent, '');
+  assert.equal(byId('restore-looser').closest('label').hidden, false);
+  byId('restore-looser').checked = true;
+  await click('[data-action="restore"]');
+  assert.equal(env.settings().siteOverrides.length, 44);
+  assert.deepEqual(env.settings().siteOverrides, siteOverrides);
+});
+
+test('an over-limit export explains the limit without starting a download', async () => {
+  // Simulate future metadata large enough to exceed the limit even with ordinary settings.
+  const { byId, click, downloads } = await fixture({ version: '声'.repeat(Math.ceil(MAX_BACKUP_BYTES / 3)) });
+  await click('[data-action="backup"]');
+  assert.equal(downloads.length, 0);
+  assert.match(byId('backupStatus').textContent, /limit/i);
+  assert.ok(byId('backupStatus').classList.contains('error'));
 });
 
 test('restore: shows what a file holds, changes nothing until Restore, then only what it restores', async () => {
@@ -305,6 +337,16 @@ test('sync: saved servers that sync can\'t carry are counted in the status', asy
   assert.match(byId('syncStatus').textContent, /1 saved server isn't synced: Tellry can't send it as it's saved \(an address without http:\/\/ or https:\/\/, say\)\. It stays on this computer\./);
 });
 
+test('sync reports quota omissions as unsent even after an earlier successful sync', async () => {
+  await env.local.set({ [SYNC_STATE_KEY]: { enabled: true, servers: true, syncedAt: NOW, left: ['servers', 'speechRules.replacements'] } });
+  const { byId } = await fixture();
+  const message = byId('syncStatus').textContent;
+  assert.doesNotMatch(message, /in step/i);
+  assert.match(message, /unsent|not sent/i);
+  assert.match(message, /saved servers/);
+  assert.match(message, /1 preference/);
+});
+
 test('sync: preferences already synced from another computer ask which to keep', async () => {
   // Another computer's copy, with a different speed.
   env.sync.data.set(SYNC_ITEM, { v: 1, at: NOW - 60_000, prefs: { rate: 2.5 } });
@@ -453,7 +495,6 @@ test('restore: settings changed elsewhere while a backup is shown are judged ane
 });
 
 test('sync: usage and encrypted keys go to Chrome sync only when chosen, and leave it when sync is turned off', async () => {
-  const { KEYS_SYNC_ITEM } = await import('../src/key-sync.js');
   const { SYNC_PREFIX, SHARE_STATE_KEY } = await import('../src/usage-share.js');
   const { byId, click, type } = await fixture();
   assert.equal(byId('sync-usage').closest('label').hidden, true, 'nothing to choose while sync is off');
@@ -511,6 +552,25 @@ test('sync: usage and encrypted keys go to Chrome sync only when chosen, and lea
   assert.equal(env.sync.data.get(KEYS_SYNC_ITEM), undefined);
   assert.deepEqual(usageItems(), []);
   assert.equal(env.local.data.get(SHARE_STATE_KEY).enabled, false);
+});
+
+test('the separate Remove action follows a Put click even while the computer name is being looked up', async () => {
+  await env.local.set({ [SYNC_STATE_KEY]: { enabled: true } });
+  const { byId, click, type, sync } = await fixture({ locks: inProcessLocks() });
+  const put = () => {
+    type(byId('sync-keys-pass'), FILE_PASS);
+    type(byId('sync-keys-pass2'), FILE_PASS);
+    return click('[data-action="keys-sync-send"]');
+  };
+  await put();
+  assert.ok(env.sync.data.has(KEYS_SYNC_ITEM));
+  sync.calls.length = 0;
+  await Promise.all([put(), click('[data-action="keys-sync-remove"]')]);
+  assert.deepEqual(sync.calls.filter((call) => call !== 'get'), ['set', 'remove']);
+  assert.equal(env.sync.data.has(KEYS_SYNC_ITEM), false);
+  assert.equal(byId('sync-on').checked, true);
+  assert.match(byId('takeKeysStatus').textContent, /deleted/);
+  assert.equal(byId('syncKeysStatus').textContent, '');
 });
 
 test('sync: turning it off when Chrome won\'t delete this computer\'s usage says so; a stale "Turn off" panel changes nothing', async () => {

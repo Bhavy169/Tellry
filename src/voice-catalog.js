@@ -13,7 +13,7 @@
 //   tier:       hearing its preview: 'free' | 'paid' | 'unknown' (previews.js). An ElevenLabs voice
 //               with a sample recording is paid to read but free to preview.
 //   previewNote what a preview costs, in words; download: MB fetched before first use, or 0.
-//   sampleUrl?, target
+//   sampleUrl?, serverTerms? (the displayed endpoint and tier, never part of the saved target), target
 // }
 
 import { DEFAULT_SETTINGS, ENGINES, GEMINI_VOICES, KITTEN_MODEL_NAMES, KITTEN_VOICES, KOKORO_VOICES, SUPERTONIC_VOICES, openaiVoicesFor, isRealtimeModel } from './settings.js';
@@ -22,7 +22,7 @@ import { normaliseTarget, voiceTarget } from './voice-targets.js';
 import { PREVIEW_TEXT, previewTier, previewEstimate, safeSampleUrl } from './previews.js';
 import { priceInForce } from './cost.js';
 import { parseVoiceList, voiceChoices } from './local-server.js';
-import { profileLabel, hostName, serverCost } from './local-profiles.js';
+import { profileLabel, hostName, serverCost, serverEndpoint } from './local-profiles.js';
 
 // The setting that holds each engine's voice.
 export const VOICE_FIELD = {
@@ -263,9 +263,13 @@ const ENGINE_VOICES = {
     return servers.flatMap((server) => {
       const fetched = Array.isArray(lists.serverVoices?.[server.id]) ? lists.serverVoices[server.id] : [];
       const label = profileLabel({ name: typeof server.name === 'string' ? server.name : '', baseUrl: server.baseUrl });
-      return voiceChoices(server.voice, parseVoiceList(server.voices), fetched).map((voice) => ({
-        voice, name: voice, group: `Your server · ${label}`, details: join(label, server.model), server,
-        target: normaliseTarget({ engine: 'localServer', profile: server.id, options: { model: server.model, voice } }),
+      // A site may pin its own voice and model on this profile. Its address and cost still belong to the profile.
+      const endpoint = serverEndpoint(server.baseUrl);
+      const selected = settings.engine === 'localServer' && server.id === settings.activeLocalProfile
+        && endpoint && endpoint === serverEndpoint(settings.localServer?.baseUrl) ? settings.localServer : server;
+      return voiceChoices(selected.voice, parseVoiceList(server.voices), fetched).map((voice) => ({
+        voice, name: voice, group: `Your server · ${label}`, details: join(endpoint, selected.model), server, endpoint,
+        target: normaliseTarget({ engine: 'localServer', profile: server.id, options: { model: selected.model, voice } }),
       }));
     });
   },
@@ -305,6 +309,7 @@ export function catalogFor(settings, { engines = CATALOG_ENGINES, models = {}, l
         key, engine, group: v.group || engineName(engine), name: v.name, details: v.details || '',
         language: v.language || '', accent: v.accent || '', gender: v.gender || '',
         cost, costLabel, tier, previewNote: previewNote(engine, tier, settings, models.cost, today, download, sampleUrl),
+        ...(v.server ? { serverTerms: { endpoint: v.endpoint, tier } } : {}),
         download, ...(sampleUrl ? { sampleUrl } : {}), target: normaliseTarget(target),
       });
     }
