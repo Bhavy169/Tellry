@@ -18,7 +18,7 @@ import { setUpPdf } from '../src/reader-pdf.js';
 import { readerDocOf, renderDoc } from '../src/reader-doc.js';
 import { makeZip } from './helpers/zip-fixture.js';
 import { makePdf } from './pdf-fixture.js';
-import { openPage, wait } from './page-fixture.js';
+import { openPage, until, wait } from './page-fixture.js';
 
 const { DOMParser } = new JSDOM().window;
 
@@ -27,6 +27,7 @@ const { DOMParser } = new JSDOM().window;
 function makeEpub({
   title = 'The Northern River',
   lang = 'en-US',
+  version = '3.0',
   opfPath = 'OEBPS/content.opf',
   chapters = [],
   extraEntries = [],
@@ -55,7 +56,7 @@ function makeEpub({
 </container>`;
 
   const opfXml = `<?xml version="1.0" encoding="UTF-8"?>
-<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+<package xmlns="http://www.idpf.org/2007/opf" version="${version}">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
     ${title ? `<dc:title>${title}</dc:title>` : ''}
     ${lang ? `<dc:language>${lang}</dc:language>` : ''}
@@ -171,6 +172,137 @@ test('EPUB: extracts metadata, spine reading order, headings/lists/quotes, skips
     { kind: 'li', text: 'Second stone' },
     { kind: 'h2', text: 'Chapter Two' },
     { kind: 'p', text: 'In spring the snow melts.' },
+  ]);
+});
+
+for (const { version, properties, guide, index } of [
+  {
+    version: '3.0', properties: 'nav',
+    index: '<h1>Table of Contents</h1><nav epub:type="toc"><ol><li><a href="#one">Start here</a></li></ol></nav>',
+  },
+  {
+    version: '2.0', guide: '<reference type="toc" href="opening.xhtml#toc"/>',
+    index: '<div id="toc"><h2>In this book</h2><p><a href="#one">Start here</a></p></div>',
+  },
+  {
+    version: '2.0', guide: '<reference type="toc" href="opening.xhtml"/>',
+    index: '<h1>Contents</h1><ul><li><a href="#one">Start here</a></li></ul>',
+  },
+]) {
+  const opening = (prose) => makeEpub({
+    version, guide,
+    chapters: [
+      {
+        id: 'opening', href: 'opening.xhtml', properties,
+        data: `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+          <body>${index}${prose}</body></html>`,
+      },
+      { id: 'two', href: 'second.xhtml', data: '<html><body><p>Second chapter.</p></body></html>' },
+    ],
+  });
+  const kind = properties || (guide.includes('#') ? 'guide fragment' : 'guide document');
+  test(`EPUB ${version}: ${kind} retains chapter one alongside the index, in spine order`, async () => {
+    const prose = '<h1 id="one"><a href="#one">Chapter One</a></h1><p>Read <a href="second.xhtml">on</a> with me.</p>';
+    const doc = await extractEpub(opening(prose), { DOMParser, maxBlocks: 3 });
+    assert.deepEqual(doc.blocks, [
+      { kind: 'h1', text: 'Chapter One' },
+      { kind: 'p', text: 'Read on with me.' },
+      { kind: 'p', text: 'Second chapter.' },
+    ]);
+    assert.equal(doc.truncated, false);
+  });
+
+  test(`EPUB ${version}: ${kind} index alone takes no reading budget`, async () => {
+    const doc = await extractEpub(opening(''), { DOMParser, maxBlocks: 1, maxChars: 'Second chapter.'.length });
+    assert.deepEqual(doc.blocks, [{ kind: 'p', text: 'Second chapter.' }]);
+    assert.equal(doc.truncated, false);
+  });
+}
+
+test('EPUB 2.0: a plain guide div can contain both index links and the only chapter', async () => {
+  const epub = makeEpub({
+    version: '2.0', guide: '<reference type="toc" href="opening.xhtml#toc"/>',
+    chapters: [{
+      id: 'opening', href: 'opening.xhtml',
+      data: `<html xmlns="http://www.w3.org/1999/xhtml"><body><div id="toc">
+        <p><a href="#one">Start here</a></p><p><a href="#end">Jump to the end</a></p>
+        <h1 id="one"><a href="#one">Chapter One</a></h1>
+        <p>Read <a href="#end">on</a> with me.</p>
+        <p id="end"><a href="#one">Back to the river.</a></p>
+      </div></body></html>`,
+    }],
+  });
+  const expected = [
+    { kind: 'h1', text: 'Chapter One' },
+    { kind: 'p', text: 'Read on with me.' },
+    { kind: 'p', text: 'Back to the river.' },
+  ];
+  const maxChars = expected.reduce((sum, block) => sum + block.text.length, 0);
+  const doc = await extractEpub(epub, { DOMParser, maxBlocks: expected.length, maxChars });
+  assert.deepEqual(doc.blocks, expected);
+  assert.equal(doc.truncated, false);
+});
+
+test('EPUB 2.0: a guide div after front matter strips its labeled index and keeps the chapter in order', async () => {
+  const epub = makeEpub({
+    version: '2.0', guide: '<reference type="toc" href="opening.xhtml#toc"/>',
+    chapters: [
+      {
+        id: 'opening', href: 'opening.xhtml',
+        data: `<html><body><p>Dedication.</p><div id="toc">
+          <h2>In this volume</h2><ol><li><a href="#one">Start here</a></li></ol>
+          <h2 id="one">The crossing</h2><p>The river rose.</p>
+        </div></body></html>`,
+      },
+      { id: 'two', href: 'second.xhtml', data: '<html><body><p>Second chapter.</p></body></html>' },
+    ],
+  });
+  const doc = await extractEpub(epub, { DOMParser, maxBlocks: 4 });
+  assert.deepEqual(doc.blocks, [
+    { kind: 'p', text: 'Dedication.' },
+    { kind: 'h2', text: 'The crossing' },
+    { kind: 'p', text: 'The river rose.' },
+    { kind: 'p', text: 'Second chapter.' },
+  ]);
+  assert.equal(doc.truncated, false);
+});
+
+for (const [description, body] of [
+  ['skips a guide heading followed by sibling links',
+    '<h2 id="toc">In this volume</h2><p><a href="#one">Start here</a></p><h1 id="one">The crossing</h1><p>The river rose.</p>'],
+  ['keeps a guide heading followed by prose',
+    '<div id="toc"><h1>The crossing</h1><p>The river rose.</p></div>'],
+  ['keeps an article heading followed by a fully linked paragraph',
+    '<div id="toc"><article><h1>The crossing</h1><p><a href="notes.xhtml">The river rose.</a></p></article></div>'],
+]) {
+  test(`EPUB 2.0: ${description}`, async () => {
+    const epub = makeEpub({
+      version: '2.0', guide: '<reference type="toc" href="opening.xhtml#toc"/>',
+      chapters: [{ id: 'opening', href: 'opening.xhtml', data: `<html><body>${body}</body></html>` }],
+    });
+    const doc = await extractEpub(epub, { DOMParser });
+    assert.deepEqual(doc.blocks, [
+      { kind: 'h1', text: 'The crossing' },
+      { kind: 'p', text: 'The river rose.' },
+    ]);
+  });
+}
+
+test('EPUB: a guide anchor around both a navigation section and a chapter keeps the chapter', async () => {
+  const epub = makeEpub({
+    version: '2.0', guide: '<reference type="toc" href="opening.xhtml#book%2Dstart"/>',
+    chapters: [{
+      id: 'opening', href: 'opening.xhtml',
+      data: `<html><body><div id="book-start">
+        <div role="navigation"><p>Skip this index.</p></div>
+        <h1>Opening</h1><p><a href="notes.xhtml">The whole sentence is a link.</a></p>
+      </div></body></html>`,
+    }],
+  });
+  const doc = await extractEpub(epub, { DOMParser });
+  assert.deepEqual(doc.blocks, [
+    { kind: 'h1', text: 'Opening' },
+    { kind: 'p', text: 'The whole sentence is a link.' },
   ]);
 });
 
@@ -499,6 +631,9 @@ test('Unified dispatcher: detects formats by extension, MIME, and magic bytes, e
   assert.equal(pdfDoc.format, 'pdf');
   assert.equal(pdfDoc.title, 'report');
   assert.match(pdfDoc.blocks[0].text, /Hello from synthetic PDF/);
+  const mixed = await extractDocument({ bytes: makePdf([[], [[72, 700, 12, 'After a scan.']]]), name: 'mixed.pdf' });
+  assert.deepEqual(mixed.emptyPageNumbers, [1]);
+  assert.deepEqual(mixed.blocks, [{ kind: 'p', page: 2, text: 'After a scan.' }]);
 
   const epubDoc = await extractDocument({ bytes: epubBytes, name: 'story.epub' }, { DOMParser });
   assert.equal(epubDoc.format, 'epub');
@@ -568,6 +703,21 @@ function readerOpenerPage(search = '?open') {
   return { window, $: (s) => window.document.querySelector(s), record, ready };
 }
 
+async function waitForReader(page, what, { expectError = false } = {}) {
+  const { record, window } = page;
+  const panel = page.$('#reader-pdf');
+  try {
+    await until(() => record.loading.at(-1) === false && (
+      expectError ? record.said.at(-1) : record.shown.length && panel.hidden
+    ), what);
+  } catch (error) {
+    assert.fail(`${error.message} ${JSON.stringify({
+      url: window.location.search, shown: record.shown.length, panelHidden: panel.hidden,
+      loading: record.loading, status: record.said,
+    })}`);
+  }
+}
+
 test('Reader view: opens local EPUB, DOCX, Markdown, HTML via picker/drop and pasted text with safe textContent rendering', async () => {
   const page = readerOpenerPage('?open');
   await page.ready;
@@ -581,7 +731,7 @@ test('Reader view: opens local EPUB, DOCX, Markdown, HTML via picker/drop and pa
   page.$('#paste-title').value = 'My Notes';
   page.$('#paste-text').value = '## Summary\n\nRead **carefully** and check `<img src=x onerror=alert(1)>`.\n\n- Item A\n- Item B';
   page.$('#reader-paste').dispatchEvent(new page.window.Event('submit', { bubbles: true, cancelable: true }));
-  await wait(10);
+  await waitForReader(page, 'the pasted Markdown to render');
 
   assert.equal(page.$('#reader-pdf').hidden, true, 'opener hides once pasted text is shown');
   assert.equal(page.record.shown.at(-1).how.source, 'Pasted text');
@@ -609,10 +759,11 @@ test('Reader view: opens local EPUB, DOCX, Markdown, HTML via picker/drop and pa
   const input = epubPage.$('#pdf-file');
   Object.defineProperty(input, 'files', { value: [epubFile], configurable: true });
   input.dispatchEvent(new epubPage.window.Event('change'));
-  await wait(30);
+  await waitForReader(epubPage, 'Pocket Book.epub to render');
   assert.equal(epubPage.$('#reader-pdf').hidden, true);
   assert.equal(epubPage.record.shown.at(-1).how.source, 'Pocket Book.epub');
   assert.equal(epubPage.record.shown.at(-1).doc.title, 'Pocket Book');
+  assert.deepEqual([...epubPage.$('#reader-article').children].map((el) => el.textContent), ['Start', 'First chapter text.']);
   assert.equal(epubPage.window.location.search, `?open-file=${encodeURIComponent('Pocket Book.epub')}`);
 
   // 4. Reloading ?open-file=<name> prompts user cleanly.
@@ -634,7 +785,7 @@ test('Reader view: opens local EPUB, DOCX, Markdown, HTML via picker/drop and pa
   const dropEvent = new drmPage.window.Event('drop', { bubbles: true, cancelable: true });
   Object.defineProperty(dropEvent, 'dataTransfer', { value: { files: [drmFile] } });
   drmPage.window.document.dispatchEvent(dropEvent);
-  await wait(30);
+  await waitForReader(drmPage, 'the protected EPUB error', { expectError: true });
   assert.equal(drmPage.$('#reader-pdf').hidden, false);
   assert.equal(drmPage.record.said.at(-1), "This EPUB is DRM-protected and can't be opened.");
 
@@ -651,7 +802,7 @@ test('Reader view: opens local EPUB, DOCX, Markdown, HTML via picker/drop and pa
   const docxInput = docxPage.$('#pdf-file');
   Object.defineProperty(docxInput, 'files', { value: [docxFile], configurable: true });
   docxInput.dispatchEvent(new docxPage.window.Event('change'));
-  await wait(30);
+  await waitForReader(docxPage, 'Design Doc.docx to render');
   assert.equal(docxPage.$('#reader-pdf').hidden, true);
   assert.equal(docxPage.record.shown.at(-1).how.source, 'Design Doc.docx');
   assert.equal(docxPage.$('#reader-article').querySelectorAll('script').length, 0);
@@ -667,7 +818,7 @@ test('Reader view: opens local EPUB, DOCX, Markdown, HTML via picker/drop and pa
   const htmlInput = htmlPage.$('#pdf-file');
   Object.defineProperty(htmlInput, 'files', { value: [htmlFile], configurable: true });
   htmlInput.dispatchEvent(new htmlPage.window.Event('change'));
-  await wait(30);
+  await waitForReader(htmlPage, 'saved.html to render');
   assert.equal(globalThis.__readerHtmlXss, undefined);
   assert.equal(htmlPage.$('#reader-pdf').hidden, true);
   assert.equal(htmlPage.$('#reader-article').querySelectorAll('script').length, 0);

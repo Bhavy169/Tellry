@@ -9,14 +9,14 @@
 //   OpenAI-compatible address; Tellry can't tell, so it is never called free unless the reader
 //   marked the saved server free (or paid: local-profiles.js serverCost).
 //
-// A preview someone asks for (the Preview button) always plays; the picker shows what it costs. A
+// The Preview button approves the address and cost shown by the picker for a saved server. A
 // preview that plays by itself on switching voice (settings.previews): `autoFree` turns that on or
 // off altogether, and plays free voices; paid voices also play only with `autoPaid`, and local
 // servers (cost unknown) only with `autoUnknown`. Both are off until the user turns them on.
 // A paid or unknown-cost preview is made once and kept (offscreen.js), so playing it again is free.
 
 import { speechFields, KITTEN2_MODEL_IDS } from './settings.js';
-import { serverCost } from './local-profiles.js';
+import { serverCost, serverEndpoint } from './local-profiles.js';
 import { priceEntryInForce } from './cost.js';
 
 export const PREVIEW_TEXT = 'Hello! This is how I sound reading an article aloud.';
@@ -123,13 +123,21 @@ export function previewPrefs(settings) {
   return prefs;
 }
 
+/** Match the terms on a server's Preview button against the resolved destination. */
+export function matchesServerTerms(voice, serverTerms) {
+  const endpoint = serverEndpoint(voice?.localServer?.baseUrl);
+  return voice?.engine === 'localServer' && !!endpoint && serverTerms?.endpoint === endpoint && serverTerms.tier === previewTier(voice);
+}
+
 /**
  * Whether a preview may play. `trigger` is 'explicit' (asked for) or 'auto' (on switching voice).
- * `prefs` must come from the saved settings, never from the request. Resolves { allowed, code? }:
- * code 'auto-off' (previews on switching voice turned off) or 'needs-opt-in' (a paid or
- * unknown-cost voice whose own switch is off).
+ * For a request the worker supplies the resolved voice and the serverTerms shown by the picker.
+ * Only the saved settings decide the destination, tier and preferences. A changed or missing
+ * address or cost requires a new click, even when automatic previews are enabled.
+ * The picker itself only checks the automatic preview preferences.
  */
-export function previewDecision(tier, trigger, prefs) {
+export function previewDecision(tier, trigger, prefs, { voice, serverTerms } = {}) {
+  if (voice?.engine === 'localServer' && !matchesServerTerms(voice, serverTerms)) return { allowed: false, code: 'preview-changed' };
   if (trigger !== 'auto') return { allowed: true };
   if (!prefs.autoFree) return { allowed: false, code: 'auto-off' };
   if (tier === 'free') return { allowed: true };

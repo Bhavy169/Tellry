@@ -30,6 +30,7 @@
 //
 // The parts it needs are passed in (see background.js), so the tests can check it without Chrome.
 import { chunkLimits, readingClips } from './chunks.js';
+import { applySpeechRulesToChunk } from './speech-rules.js';
 import { quoteExport, checkQuote, quoteTerms } from './export-quote.js';
 import { exportReceipt } from './export-authority.js';
 
@@ -122,9 +123,11 @@ export function createExportHandler({
     };
     checkStart();
     const settings = await getSettings();
+    checkStart();
     const texts = kept.clips.map((clip) => clip.text);
     checkQuote(settings, texts, kept.contentId); // 'stale-quote': the voice changed; the quote stays
     const table = await priceTable();
+    checkStart();
     const pricedOn = new Date(now()).toDateString();
     const fresh = priced(settings, texts, table);
     const revised = async (changed) => {
@@ -148,6 +151,7 @@ export function createExportHandler({
       const speech = await hydrate(settings);
       checkStart();
       receipt = await exportReceipt(speech, fresh, kept.id);
+      checkStart();
     } catch (error) {
       if (error?.code === 'locked' || error?.name === 'SecretsLockedError') {
         throw exportError('keys-locked', 'Your API keys are locked: unlock them, then start the export again.');
@@ -187,10 +191,16 @@ export function createExportHandler({
           }
           clips = remaining.clips.map(({ text, newBlock }, i) => ({ text, newBlock: i > 0 && !!newBlock }));
         } else {
+          // Give the reader's rules the full context, then group and price only what will be
+          // spoken. Start and remainder quotes already have these clips, so never reapply rules.
           const sentences = (await sentencesFrom(msg))
             .filter((s) => typeof s?.text === 'string' && s.text.trim())
-            .map((s) => ({ text: s.text, blockIndex: Number.isInteger(s.blockIndex) ? s.blockIndex : 0 }));
-          clips = readingClips(sentences, chunkLimits(settings)).map(({ text, newBlock }) => ({ text, newBlock }));
+            .map((s) => ({ text: s.text, blockIndex: Number.isInteger(s.blockIndex) ? s.blockIndex : 0,
+              trailingClosures: Number.isSafeInteger(s.trailingClosures) ? s.trailingClosures : 0 }));
+          const spoken = sentences.map(({ blockIndex }, i) => ({
+            text: applySpeechRulesToChunk(sentences, i, i, settings.speechRules), blockIndex,
+          })).filter(({ text }) => text.trim());
+          clips = readingClips(spoken, chunkLimits(settings)).map(({ text, newBlock }) => ({ text, newBlock }));
         }
         const quote = priced(settings, clips.map((clip) => clip.text), await priceTable());
         return { quote: await serially(() => offer(quote, clips)) };
@@ -228,10 +238,17 @@ export function createExportHandler({
         return (await toOffscreen({ cmd: msg.type, exportId: msg.exportId }, { create: false })) ?? { unknown: true };
       }
       case 'export-status':
-      case 'export-release':
+      case 'export-release': {
         // Quote housekeeping doesn't hold up status or releasing a completed file.
         serially(current).catch(() => {});
-        return (await toOffscreen({ cmd: msg.type, exportId: msg.exportId }, { create: false })) ?? { unknown: true };
+        const reply = await toOffscreen({ cmd: msg.type, exportId: msg.exportId }, { create: false });
+        // The runner cannot see a job still being prepared. A missing message reply is also
+        // inconclusive, unlike a confirmed absence of the offscreen document (null).
+        if (reply === undefined || (pendingStarts.has(msg.exportId) && (!reply || reply.unknown))) {
+          return { error: 'The export status is not available yet.' };
+        }
+        return reply ?? { unknown: true };
+      }
     }
     return { error: 'Unknown export request.' };
   }

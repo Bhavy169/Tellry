@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
+import { fingerprint } from '../src/positions.js';
 
 // A Google Doc open in Docs' editor: the page holds Docs' menus and outline, the document itself is
 // drawn on a canvas. Tellry reads Docs' own plain-text download of it instead (google-docs.js).
@@ -56,6 +57,12 @@ function fixture({ url = DOC_URL, store = { settings: { engine: 'gemini' } }, an
       onMessage: { addListener: (listener) => listeners.add(listener), removeListener: (listener) => listeners.delete(listener) },
       sendMessage: async (message) => {
         messages.push(message);
+        if (message.type === 'write-position') {
+          store.positions ??= {};
+          if (message.entry === null) delete store.positions[message.key];
+          else store.positions[message.key] = structuredClone(message.entry);
+          return { changed: true };
+        }
         if (message.type === 'cached') return { index: -1 };
         if (message.type === 'resume') return { resumed: true };
         return { ok: true };
@@ -313,6 +320,41 @@ test("reader view and export say why when Docs won't send the text", async () =>
     assert.match(sentences.error, /couldn't find this document/);
   } finally { close(context); }
 });
+
+for (const address of ['explicit', 'implicit', 'added while fetching', 'legacy', 'second']) {
+  test(`Docs resumes the correct tab at the saved sentence (${address})`, async () => {
+    const first = `gdoc:${ID}:t.0`;
+    const legacy = `gdoc:${ID}`;
+    const second = `gdoc:${ID}:t.second`;
+    const saved = { index: 3, sentence: fingerprint('Bring a coat'), time: 200 };
+    const other = { index: 1, sentence: fingerprint('We left at dawn.'), time: 100 };
+    const positions = { [address === 'legacy' ? legacy : first]: saved, [second]: other };
+    if (address === 'added while fetching') positions[legacy] = other;
+    const store = { settings: { engine: 'system' }, positions };
+    const url = address === 'second' ? DOC_URL.replace('t.0', 't.second')
+      : address === 'implicit' || address === 'added while fetching' ? DOC_URL.split('?')[0] : DOC_URL;
+    let resolve;
+    const context = fixture({ url, store, answer: () => new Promise(done => { resolve = done; }) });
+    try {
+      context.message({ type: 'control', action: 'toggle' });
+      await until(() => resolve, 'the pending text download');
+      if (address === 'added while fetching') context.openTab('t.0');
+      resolve(textAnswer(TEXT));
+      await until(() => context.speaks().length === 1, 'the saved sentence');
+      assert.equal(context.speaks()[0].text, address === 'second' ? 'We left at dawn.' : 'Bring a coat');
+      assert.equal(store.positions[first].index, 3);
+      assert.equal(store.positions[second].index, 1);
+      assert.ok(!(legacy in positions), 'one entry for the first tab after saving');
+      if (address === 'legacy') {
+        context.play(context.speaks()[0]);
+        await until(() => context.speaks().length === 2, 'the final paragraph');
+        context.play(context.speaks()[1]);
+        await until(() => !(first in positions) && !(legacy in positions), 'both first-tab keys cleared');
+        assert.deepEqual(store.positions[second], other);
+      }
+    } finally { close(context); }
+  });
+}
 
 test('reading resumes where it stopped in the document, whichever address it is open at', async () => {
   const store = { settings: { engine: 'gemini' } };

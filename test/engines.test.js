@@ -100,6 +100,29 @@ test('Cloud requests: a request that never responds is retried, then fails inste
   assert.deepEqual(statuses, ["OpenAI didn't respond, retrying…", "OpenAI didn't respond, retrying…"]);
 });
 
+test('ElevenLabs: refusing a retry after a 429 is neither billed nor counted as another attempt', async (t) => {
+  const calls = fakeFetch(() => new Response('Busy', { status: 429 }));
+  const settings = { engine: 'elevenlabs', elevenlabs: { apiKey: 'test', voiceId: 'sample' } };
+  const failures = [];
+  const refusal = Object.assign(new Error('Limit reached'), { code: 'budget-reached' });
+  await assert.rejects(withClock(t, () => synthesize(settings, 'Hello.', {
+    beforeRetry: async () => { throw refusal; },
+    onAttemptFailed: (error) => failures.push(error.status),
+  })), (error) => error === refusal && !error.mayHaveBeenBilled);
+  assert.deepEqual(failures, [429]);
+  assert.equal(calls.length, 1);
+});
+
+test('a stop while retry permission is pending wins over a later approval', async (t) => {
+  const calls = fakeFetch(() => new Response('Busy', { status: 503 }));
+  const controller = new AbortController();
+  await assert.rejects(withClock(t, () => synthesize(openai, 'Hello.', {
+    signal: controller.signal,
+    beforeRetry: async () => { await tick(); controller.abort(); },
+  })), { cancelled: true });
+  assert.equal(calls.length, 1);
+});
+
 test('Cloud requests: audio that stops arriving is retried, and the retry succeeds', async (t) => {
   let n = 0;
   const calls = fakeFetch((url, init) => (n++ === 0 ? stallMidBody(url, init) : mp3()));
@@ -315,6 +338,26 @@ test('OpenAI Realtime: each session buys a temporary key of its own, and a key r
       'openai-insecure-api-key.ek_1', 'openai-insecure-api-key.ek_2', 'openai-insecure-api-key.ek_3', 'openai-insecure-api-key.ek_4',
     ]);
     assert.deepEqual(statuses, ['OpenAI had a problem, retrying…']);
+  } finally {
+    ws.restore();
+  }
+});
+
+test('OpenAI Realtime: both a key retry and a session retry need renewed permission', async (t) => {
+  const calls = fakeFetch(() => calls.length === 1
+    ? new Response('Busy', { status: 503 })
+    : Response.json({ value: 'ek_test' }));
+  const ws = fakeWebSocket((socket) => socket.receive({ type: 'error', error: { type: 'rate_limit_error' } }));
+  try {
+    const checks = [];
+    const beforeRetry = async () => {
+      checks.push([calls.length, ws.sockets.length]);
+      if (checks.length === 2) throw Object.assign(new Error('Limit reached'), { code: 'budget-reached' });
+    };
+    await assert.rejects(withClock(t, () => synthesize(realtime(), 'Hello.', { beforeRetry })), { code: 'budget-reached' });
+    assert.deepEqual(checks, [[1, 0], [2, 1]]);
+    assert.equal(calls.length, 2, 'no new key after the session retry was refused');
+    assert.equal(ws.sockets.length, 1);
   } finally {
     ws.restore();
   }

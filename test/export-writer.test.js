@@ -528,5 +528,56 @@ test('an export the runner could not finish for an unexpected reason still repor
   assert.deepEqual([report.type, report.code, report.detail], ['export-failed', 'failed', 'URL.createObjectURL failed']);
   assert.equal(r.exports.status('e1').failed, true, 'a status, not unknown');
   assert.equal(r.exports.running, null);
+  assert.deepEqual(r.exports.remaining('e1').clips, clipsOf('a'));
   assert.deepEqual(await r.exports.release('e1'), { released: true });
+  assert.equal(r.folder.files.size + r.folder.swaps.size, 0);
+});
+
+test('a partial MP3 with no URL keeps all unsaved clips and is deleted on release or expiry', async () => {
+  for (const expire of [false, true]) {
+    const r = runner({
+      getClip: async (_job, text) => {
+        if (text === 'c') throw new Error('Voice failed');
+        return new Blob([text]);
+      },
+      createUrl: () => { throw new Error('URL.createObjectURL failed'); },
+    });
+    const remove = r.folder.removeEntry;
+    let attempts = 0;
+    r.folder.removeEntry = async (name) => {
+      if (++attempts === 1) throw new Error('File temporarily in use');
+      return remove(name);
+    };
+    const clips = clipsOf('a', 'b', 'c', 'd');
+    r.exports.start({ exportId: 'e1', clips, receipt });
+    const report = await r.finished('e1');
+    assert.deepEqual([report.type, report.completedClips, report.partial], ['export-failed', 2, null]);
+    const rest = r.exports.remaining('e1');
+    assert.equal(rest.savedClips, 0);
+    assert.deepEqual(rest.clips, clips);
+    if (expire) await [...r.timers.values()][0].fn();
+    else assert.deepEqual(await r.exports.release('e1'), { released: true });
+    assert.equal(attempts, 2);
+    assert.equal(r.folder.files.size + r.folder.swaps.size + r.urls.size + r.timers.size, 0);
+    assert.equal(r.exports.remaining('e1'), null);
+  }
+});
+
+test('a persistent removal failure is reported and retried without retaining the URL or text', async () => {
+  const r = runner();
+  r.exports.start({ exportId: 'e1', clips: clipsOf('a'), receipt });
+  await r.finished('e1');
+  const remove = r.folder.removeEntry;
+  r.folder.removeEntry = async () => { throw new Error('File in use'); };
+  const reply = await r.exports.release('e1');
+  assert.equal(reply.released, false);
+  assert.equal(r.exports.status('e1').code, 'cleanup-pending', 'a lost reply must not look like successful removal');
+  assert.ok(reply.error);
+  assert.equal(r.urls.size, 0);
+  assert.equal(r.exports.remaining('e1'), null);
+  assert.equal(r.timers.size, 1);
+  r.folder.removeEntry = remove;
+  await [...r.timers.values()][0].fn();
+  assert.equal(r.folder.files.size + r.timers.size, 0);
+  assert.deepEqual(r.exports.status('e1'), { unknown: true });
 });

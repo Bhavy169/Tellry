@@ -5,8 +5,10 @@ import { JSDOM } from 'jsdom';
 import { GlobalWorkerOptions } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { extractPdfText } from '../src/pdf-extract.js';
 import { ocrPdfPages, pageRenderScale } from '../src/pdf-ocr.js';
+import { MAX_READER_CHARS } from '../src/reader-doc.js';
 import { setUpPdf } from '../src/reader-pdf.js';
 import { makePdf } from './pdf-fixture.js';
+import { until } from './page-fixture.js';
 
 const wait = (ms = 10) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -126,6 +128,7 @@ test('extractPdfText flags mostly image-only PDFs while keeping text-only PDFs u
   ]);
   const mixedResult = await extractPdfText(mixed);
   assert.equal(mixedResult.emptyPages, 2);
+  assert.deepEqual(mixedResult.emptyPageNumbers, [2, 3]);
   assert.equal(mixedResult.mostlyImages, true);
 
   const normal = makePdf([
@@ -134,6 +137,7 @@ test('extractPdfText flags mostly image-only PDFs while keeping text-only PDFs u
   ]);
   const normalResult = await extractPdfText(normal);
   assert.equal(normalResult.emptyPages, 0);
+  assert.deepEqual(normalResult.emptyPageNumbers, []);
   assert.equal(normalResult.mostlyImages, false);
 });
 
@@ -371,33 +375,136 @@ test('Reader view Cancel aborts in-flight PDF OCR and keeps Run offline OCR avai
   assert.equal(page.record.shown.length, 0);
 });
 
-test('Reader view reveals toolbar Run offline OCR button for mostly image-only PDFs', async () => {
+test('Reader view offers OCR for one scan between native pages and inserts only that page in order', async () => {
+  const native = await extractPdfText(makePdf([
+    [[72, 700, 12, 'An unfinished paragraph']],
+    // Monochrome bitmap of "HI", with no text operators or accessibility text.
+    'q 80 0 0 50 72 650 cm BI /W 8 /H 5 /BPC 1 /CS /G /F /AHx ID 686D0D6D68> EI Q',
+    [[72, 700, 12, 'continues on page three.']],
+  ]));
+  assert.equal(native.mostlyImages, false);
+  assert.deepEqual(native.sentences.map(({ page }) => page), [1, 3], 'never join native text across a scan');
+  const pdf = fakePdfOpenDocument(3);
+  const progress = [];
   const page = readerPanel({
-    search: `?pdf=${encodeURIComponent('https://example.com/mixed.pdf')}`,
-    answer: () => ({
-      sentences: [{ text: 'Cover page only.', blockIndex: 0, page: 1 }],
-      emptyPages: 4,
-      mostlyImages: true,
-    }),
+    search: '?pdf=file:///books/Mixed.pdf',
+    answer: (msg) => msg.type === 'pdf-read' ? native : { text: 'HI\n\nSecond paragraph.' },
     loadPdfOcr: async () => ({
-      ocrPdfPages: async () => ({
-        blocks: [
-          { kind: 'p', text: 'Cover page only.', page: 1 },
-          { kind: 'p', text: 'Recognised page two.', page: 2 },
-        ],
-        truncated: false,
-        pagesProcessed: 2,
-        totalPages: 2,
+      ocrPdfPages: (_source, options) => ocrPdfPages(new Uint8Array([1]), {
+        ...options, base: undefined, openDocument: pdf.openDocument, createCanvas: fakeRenderCanvasFactory().createCanvas,
+        onProgress: (state) => { options.onProgress(state); progress.push(page.$('#pdf-progress-text').textContent); },
       }),
     }),
   });
   assert.equal(await page.ready, 'shown');
   assert.equal(page.$('#reader-ocr').hidden, false);
+  assert.match(page.record.said.at(-1), /page 2.*blank.*Run offline OCR/i);
+  assert.deepEqual(page.record.sent.map((m) => m.type), ['pdf-read'], 'OCR requires an explicit click');
+  page.$('#reader-ocr').click();
+  await until(() => page.record.loading.at(-1) === false, 'OCR of the middle page');
+  assert.deepEqual(pdf.renderedPages.map((p) => p.pageNumber), [2]);
+  assert.match(progress[0], /page 2\b/i);
+  assert.deepEqual(page.record.shown[1].doc, {
+    title: 'Mixed', url: 'file:///books/Mixed.pdf', truncated: false,
+    blocks: [
+      { kind: 'p', page: 1, text: 'An unfinished paragraph' },
+      { kind: 'p', page: 2, text: 'HI' },
+      { kind: 'p', page: 2, text: 'Second paragraph.' },
+      { kind: 'p', page: 3, text: 'continues on page three.' },
+    ],
+  });
+  assert.equal(page.$('#reader-ocr').hidden, true);
+});
+
+test('Reader view keeps native text when the only page offered for OCR is genuinely blank', async () => {
+  const native = await extractPdfText(makePdf([[], [[72, 700, 12, 'After a blank.']]]));
+  const page = readerPanel({
+    search: '?pdf=file:///books/Blank.pdf',
+    answer: () => native,
+    loadPdfOcr: async () => ({
+      ocrPdfPages: async () => { throw Object.assign(new Error('No text'), { code: 'ocr-no-text' }); },
+    }),
+  });
+  assert.equal(await page.ready, 'shown');
+  assert.match(page.record.said.at(-1), /page 1\b/i);
+  page.$('#reader-ocr').click();
+  await until(() => page.record.loading.at(-1) === false, 'OCR of a blank page');
+  assert.equal(page.$('#reader-pdf').hidden, true);
+  assert.equal(page.$('#pdf-ocr').hidden, true);
+  assert.deepEqual(page.record.shown.at(-1).doc.blocks, [{ kind: 'p', page: 2, text: 'After a blank.' }]);
+  assert.match(page.record.said.at(-1), /Offline OCR found no text on page 1.*blank/i);
+});
+
+test('Mixed PDF OCR can be cancelled and retried, with one reading budget across both sources', async () => {
+  const selections = [];
+  const page = readerPanel({
+    search: '?pdf=file:///books/Large.pdf',
+    answer: () => ({
+      sentences: [
+        { text: 'First.', blockIndex: 0, page: 1 },
+        { text: 'x'.repeat(MAX_READER_CHARS - 6), blockIndex: 1, page: 3 },
+      ],
+      emptyPageNumbers: [2],
+    }),
+    loadPdfOcr: async () => ({
+      ocrPdfPages: async (_source, { pages, signal }) => {
+        selections.push(pages);
+        if (selections.length === 1) {
+          await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+        }
+        return { blocks: [{ kind: 'p', page: 2, text: 'Inserted.' }], truncated: false };
+      },
+    }),
+  });
+  assert.equal(await page.ready, 'shown');
+  assert.equal(page.record.shown[0].doc.truncated, false);
+  page.$('#reader-ocr').click();
+  await until(() => selections.length, 'the first OCR request');
+  page.$('#pdf-cancel').click();
+  assert.equal(page.$('#reader-pdf').hidden, true);
+  assert.equal(page.$('#reader-ocr').hidden, false);
+  assert.equal(page.$('#pdf-ocr').hidden, true);
+  page.$('#reader-ocr').click();
+  await until(() => page.record.loading.at(-1) === false, 'the OCR retry to finish');
+  assert.deepEqual(selections, ['2', '2']);
+  assert.equal(page.record.shown.length, 2, 'ignore the cancelled result');
+  assert.equal(page.record.shown[1].doc.truncated, true);
+  assert.deepEqual(page.record.shown[1].doc.blocks.map((b) => b.text), ['First.', 'Inserted.']);
+});
+
+test('Reader view reveals toolbar Run offline OCR button for mostly image-only PDFs', async () => {
+  const page = readerPanel({
+    search: `?pdf=${encodeURIComponent('https://example.com/mixed.pdf')}`,
+    answer: () => ({
+      sentences: [{ text: 'Cover page only.', blockIndex: 0, page: 1 }],
+      emptyPages: 2,
+      emptyPageNumbers: [2, 3],
+      mostlyImages: true,
+    }),
+    loadPdfOcr: async () => ({
+      ocrPdfPages: async () => ({
+        blocks: [
+          { kind: 'p', text: 'OCR duplicate of native cover.', page: 1 },
+          { kind: 'p', text: 'Recognised page two.', page: 2 },
+        ],
+        truncated: false,
+        pagesProcessed: 2,
+        totalPages: 3,
+      }),
+    }),
+  });
+  assert.equal(await page.ready, 'shown');
+  assert.equal(page.$('#reader-ocr').hidden, false);
+  assert.match(page.record.said.at(-1), /pages 2, 3/i);
   assert.match(page.record.said.at(-1), /Run offline OCR/);
 
   page.$('#reader-ocr').click();
-  await wait(25);
+  await until(() => page.record.loading.at(-1) === false, 'OCR of the remaining pages');
   assert.equal(page.record.shown.length, 2);
-  assert.equal(page.record.shown[1].doc.blocks[1].text, 'Recognised page two.');
+  assert.deepEqual(page.record.shown[1].doc.blocks, [
+    { kind: 'p', page: 1, text: 'Cover page only.' },
+    { kind: 'p', page: 2, text: 'Recognised page two.' },
+  ]);
+  assert.match(page.record.said.at(-1), /Offline OCR found no text on page 3.*blank/i);
   assert.equal(page.$('#reader-ocr').hidden, true);
 });

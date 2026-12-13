@@ -4,6 +4,8 @@ import {
   enableSync, disableSync, reconcile, reconciler, syncStatus, mergePreferences, retryAfter, SyncError, SYNC_ITEM, SYNC_STATE_KEY, SYNC_VERSION,
 } from '../src/pref-sync.js';
 import { DEFAULT_SETTINGS, getSettings, updateSettings, saveSettingsChanges } from '../src/settings.js';
+import { MAX_STYLE_INSTRUCTIONS } from '../src/preferences.js';
+import { addProfile } from '../src/local-profiles.js';
 import { createSecretStore, indexedDbDeviceKeys, profileSecretId, STORE_KEY, SecretsLockedError } from '../src/secrets.js';
 import { storageArea, fakeIndexedDB } from './fake-chrome.js';
 import { fakeArea, forbiddenArea } from './helpers/fake-storage.js';
@@ -298,7 +300,7 @@ test('a reconcile and a page saving at once lose neither change', async () => {
 
 // --- Limits and versions ---------------------------------------------------------------------------
 
-test('a copy too large for one item leaves out the longest text, says so, and stays in step', async () => {
+test('a copy too large for one item leaves out the longest text and reports it without repeated writes', async () => {
   const sync = sharedSync({}, 2048);
   const pc = await computer({ openai: { ...DEFAULT_SETTINGS.openai, instructions: 'x'.repeat(1800) } });
   const result = await on(pc, sync);
@@ -306,11 +308,91 @@ test('a copy too large for one item leaves out the longest text, says so, and st
   assert.deepEqual(result.left, ['openai.instructions']);
   assert.equal(sync.peek(SYNC_ITEM).prefs['openai.instructions'], undefined);
   assert.deepEqual((await status(pc)).left, ['openai.instructions']);
+  assert.equal(Object.hasOwn(pc.local.data.get(SYNC_STATE_KEY).base, 'openai.instructions'), false);
   const writes = sync.writes();
   await step(pc, sync);
   await step(pc, sync);
   assert.equal(sync.writes(), writes, 'what was left out is not tried again and again');
   assert.equal(pc.settings().openai.instructions.length, 1800, 'and is kept here');
+});
+
+test('sync measures the item and ranks text by UTF-8 bytes, including on first enable', async () => {
+  const sync = sharedSync();
+  const pc = await computer({
+    openai: { ...DEFAULT_SETTINGS.openai, instructions: '声'.repeat(2000) },
+    openrouter: { ...DEFAULT_SETTINGS.openrouter, instructions: 'x'.repeat(3000) },
+  });
+  const result = await on(pc, sync);
+  const item = sync.peek(SYNC_ITEM);
+  assert.ok(Buffer.byteLength(SYNC_ITEM + JSON.stringify(item)) <= sync.QUOTA_BYTES_PER_ITEM);
+  assert.deepEqual(result.left, ['openai.instructions']);
+  assert.equal(item.prefs['openrouter.instructions'], 'x'.repeat(3000));
+  assert.equal(pc.local.data.get(SYNC_STATE_KEY).base['openai.instructions'], undefined);
+  assert.equal((await status(pc)).syncedAt, 0);
+  await step(pc, sync);
+  assert.equal(sync.writes(), 1);
+});
+
+test('4,001-character style instructions sync intact, or stay pending when their UTF-8 bytes do not fit', async () => {
+  const sync = sharedSync();
+  const instructions = 'a'.repeat(4000) + '!';
+  const a = await computer({ openai: { ...DEFAULT_SETTINGS.openai, instructions } });
+  const b = await computer();
+  const path = 'openai.instructions';
+  assert.deepEqual((await on(a, sync)).left, []);
+  assert.equal(sync.peek(SYNC_ITEM).prefs[path], instructions);
+  await on(b, sync, { prefer: 'synced' });
+  assert.equal(b.settings().openai.instructions, instructions);
+
+  const longerInBytes = '声'.repeat(4001);
+  await a.change((s) => { s.openai.instructions = longerInBytes; });
+  await step(a, sync);
+  assert.deepEqual((await status(a)).left, [path]);
+  assert.equal(sync.peek(SYNC_ITEM).prefs[path], instructions);
+  await b.change((s) => { s.rate = 1.5; });
+  await step(b, sync);
+  await step(a, sync);
+  assert.equal(a.settings().openai.instructions, longerInBytes);
+  assert.equal(a.settings().rate, 1.5);
+});
+
+test('an upgrade recovers 4,001-character instructions omitted without a marker by the old validator', async () => {
+  const sync = sharedSync();
+  const b = await computer();
+  await on(b, sync);
+  const path = 'openai.instructions';
+  const base = sync.peek(SYNC_ITEM).prefs;
+  delete base[path]; // The old validator left no agreed value. B has filled it with its default.
+  const instructions = 'x'.repeat(4001);
+  const a = await computer({ openai: { ...DEFAULT_SETTINGS.openai, instructions } });
+  await a.local.set({ [SYNC_STATE_KEY]: { enabled: true, base, left: [], syncedAt: T0 } });
+  assert.deepEqual(await step(a, sync), { taken: [], sent: true, error: null });
+  assert.equal(a.settings().openai.instructions, instructions);
+  await step(b, sync);
+  assert.equal(b.settings().openai.instructions, instructions);
+});
+
+test('legacy instructions above the current limit stay local without erasing the synced copy', async () => {
+  const sync = sharedSync();
+  const path = 'openrouter.instructions';
+  const instructions = 'x'.repeat(MAX_STYLE_INSTRUCTIONS + 1);
+  const a = await computer({ openrouter: { ...DEFAULT_SETTINGS.openrouter, instructions } });
+  const b = await computer({ openrouter: { ...DEFAULT_SETTINGS.openrouter, instructions: 'Gentle.' } });
+  assert.deepEqual((await on(a, sync)).left, [path]);
+  assert.equal(sync.peek(SYNC_ITEM).prefs[path], undefined);
+  await on(b, sync);
+  await a.change((s) => { s.rate = 1.5; });
+  assert.deepEqual(await step(a, sync), { taken: [], sent: true, error: null });
+  assert.equal(sync.peek(SYNC_ITEM).prefs[path], 'Gentle.');
+  assert.equal(a.settings().openrouter.instructions, instructions);
+  assert.deepEqual((await status(a)).left, [path]);
+  assert.equal((await step(a, sync)).sent, false);
+  await a.change((s) => { s.openrouter.instructions = 'y'.repeat(MAX_STYLE_INSTRUCTIONS); });
+  await step(a, sync);
+  await step(b, sync);
+  assert.equal(b.settings().openrouter.instructions, a.settings().openrouter.instructions);
+  assert.equal(b.settings().openrouter.instructions.length, MAX_STYLE_INSTRUCTIONS);
+  assert.deepEqual((await status(a)).left, []);
 });
 
 test('Chrome refusing a write is reported, not retried in a loop', async () => {
@@ -566,6 +648,123 @@ const deskAt = (baseUrl) => {
   return { engine: 'localServer', localServer: { baseUrl, model: 'm', voice: 'v', voices: '' }, localServerProfiles: [desk], activeLocalProfile: 'desk' };
 };
 
+test('an upgrade before the other computer republishes preserves a legacy omitted duplicate and its key', async () => {
+  const sync = sharedSync();
+  const settings = deskAt('http://localhost:8880/v1');
+  settings.localServer.voices = settings.localServerProfiles[0].voices = 'v'.repeat(3849);
+  const a = await computer(settings);
+  const b = await computer(settings);
+  await on(a, sync, { servers: true });
+  await on(b, sync, { servers: true });
+  const copyKey = profileSecretId('copy');
+  await a.change((s) => { addProfile(s, 'copy'); });
+  await a.vault().set(copyKey, KEY);
+  const profiles = structuredClone(a.settings().localServerProfiles);
+
+  // d20ba77 deleted the field from the item but saved the entire new list as agreed.
+  const item = sync.peek(SYNC_ITEM);
+  delete item.servers;
+  await sync.set({ [SYNC_ITEM]: { ...item, rev: 2 } });
+  await a.local.set({ [SYNC_STATE_KEY]: {
+    enabled: true, servers: true, base: item.prefs, baseServers: profiles, left: ['servers'], syncedAt: T0,
+  } });
+  const writes = sync.writes();
+  await step(a, sync);
+  assert.equal(sync.writes(), writes, 'the upgrade itself needs no sync write');
+  assert.equal(a.local.data.get(SYNC_STATE_KEY).baseServers, null, 'the bad baseline is gone before the reply');
+  await b.change((s) => { s.rate = 1.5; });
+  await step(b, sync);
+  assert.deepEqual(sync.peek(SYNC_ITEM).servers.profiles, settings.localServerProfiles);
+  assert.deepEqual((await step(a, sync)).taken, ['rate']);
+  assert.deepEqual(a.settings().localServerProfiles, profiles);
+  assert.equal(a.settings().activeLocalProfile, 'copy');
+  assert.equal(await a.vault().get(copyKey), KEY);
+  assert.equal(a.local.data.get(SYNC_STATE_KEY).baseServers, null);
+  assert.deepEqual((await status(a)).left, ['servers']);
+  assert.equal(sync.writes(), writes + 1);
+
+  await a.change((s) => { s.localServer.voices = 'short'; });
+  await step(a, sync);
+  await step(b, sync);
+  assert.deepEqual(b.settings().localServerProfiles.map((p) => p.id), ['desk', 'copy']);
+  assert.deepEqual((await status(a)).left, []);
+  assert.equal(await a.vault().get(copyKey), KEY);
+  assert.equal(await b.vault().get(copyKey), '');
+  assert.doesNotMatch(JSON.stringify(sync.peek(SYNC_ITEM)), /CANARY/);
+});
+
+test('values omitted on first enable survive another computer filling in the missing fields', async () => {
+  const sync = sharedSync();
+  const large = deskAt('http://localhost:8880/v1');
+  large.localServer.voices = large.localServerProfiles[0].voices = '声'.repeat(3849);
+  large.openai = { ...DEFAULT_SETTINGS.openai, instructions: '語'.repeat(3000) };
+  const a = await computer(large, { keys: { [DESK]: KEY } });
+  const b = await computer(deskAt('http://localhost:9999/v1'));
+  const { left } = await on(a, sync, { servers: true });
+  assert.deepEqual(left, ['servers', 'openai.instructions']);
+  assert.equal(a.local.data.get(SYNC_STATE_KEY).baseServers, null);
+  assert.equal(sync.peek(SYNC_ITEM).servers, undefined);
+  await on(b, sync, { servers: true });
+  const reply = sync.peek(SYNC_ITEM);
+  assert.equal(reply.servers.profiles[0].baseUrl, b.settings().localServer.baseUrl);
+  assert.deepEqual((await step(a, sync)).taken, []);
+  assert.deepEqual((await status(a)).left, left);
+  assert.equal(a.settings().openai.instructions.length, 3000);
+  assert.equal(await a.vault().get(DESK), KEY);
+
+  // Explicitly keeping this computer's values also leaves only the older values agreed.
+  await on(a, sync, { servers: true, prefer: 'this-computer' });
+  const state = a.local.data.get(SYNC_STATE_KEY);
+  assert.deepEqual(state.baseServers, reply.servers.profiles);
+  assert.equal(state.base['openai.instructions'], reply.prefs['openai.instructions']);
+  assert.deepEqual(state.left, left);
+  assert.deepEqual(sync.peek(SYNC_ITEM), reply);
+});
+
+test('a duplicate too large to sync keeps its local key after a second computer replies', async () => {
+  const sync = sharedSync();
+  const settings = deskAt('http://localhost:8880/v1');
+  settings.localServer.voices = settings.localServerProfiles[0].voices = 'v'.repeat(3849);
+  const a = await computer(settings);
+  const b = await computer(settings);
+  await on(a, sync, { servers: true });
+  await on(b, sync, { servers: true });
+  const original = sync.peek(SYNC_ITEM).servers.profiles;
+  const copyKey = profileSecretId('copy');
+  await a.change((s) => { addProfile(s, 'copy'); s.rate = 1.7; });
+  await a.vault().set(copyKey, KEY);
+  await step(a, sync);
+  assert.deepEqual((await status(a)).left, ['servers']);
+  assert.equal(sync.peek(SYNC_ITEM).prefs.rate, 1.7);
+  await b.change((s) => { s.autoScroll = false; });
+  await step(b, sync);
+  assert.deepEqual(sync.peek(SYNC_ITEM).servers.profiles, original);
+  await step(a, sync);
+  assert.deepEqual(a.settings().localServerProfiles.map((p) => p.id), ['desk', 'copy']);
+  assert.equal(a.settings().activeLocalProfile, 'copy');
+  assert.equal(await a.vault().get(copyKey), KEY);
+  assert.equal(a.settings().autoScroll, false);
+  assert.equal(b.settings().rate, 1.7);
+  const state = a.local.data.get(SYNC_STATE_KEY);
+  assert.deepEqual(state.baseServers, original);
+  assert.equal(state.base.rate, 1.7);
+  assert.deepEqual(state.left, ['servers']);
+  assert.equal(state.syncedAt, T0, 'only the preferences reached sync');
+  const writes = sync.writes();
+  await step(b, sync);
+  assert.equal((await step(a, sync)).sent, false);
+  assert.equal(sync.writes(), writes, 'no repeated removal and republication of the old list');
+
+  await a.change((s) => { s.localServer.voices = 'short'; });
+  await step(a, sync);
+  await step(b, sync);
+  assert.deepEqual((await status(a)).left, []);
+  assert.deepEqual(b.settings().localServerProfiles.map((p) => p.id), ['desk', 'copy']);
+  assert.equal(await a.vault().get(copyKey), KEY);
+  assert.equal(await b.vault().get(copyKey), '');
+  assert.doesNotMatch(JSON.stringify(sync.peek(SYNC_ITEM)), /CANARY/);
+});
+
 test('locked with a passphrase: a server moved by sync is taken, and its key is never given out, then goes', async () => {
   const sync = sharedSync();
   const a = await computer(deskAt('http://192.168.1.20:8880/v1'));
@@ -663,6 +862,109 @@ test('the reconciler waits for quiet, runs one at a time, and runs once more if 
 // --- After a failure ---------------------------------------------------------------------------------
 
 const failingSync = (sync, message = 'Chrome sync is unavailable') => ({ ...sync, set: async () => { throw new Error(message); } });
+
+test('a refused first server upload on enable keeps the local endpoint and key through a competing publish and retry', async () => {
+  const sync = sharedSync();
+  const desk = deskAt('http://localhost:8880/v1');
+  const a = await computer(desk, { keys: { [DESK]: KEY } });
+  const b = await computer({ ...deskAt('http://localhost:9999/v1'), rate: 1.5 });
+  assert.equal((await on(a, failingSync(sync), { servers: true })).error, 'unavailable');
+  assert.equal(sync.peek(SYNC_ITEM), undefined);
+  assert.deepEqual((await status(a)).left, [], 'the list fit');
+  await on(b, sync, { servers: true });
+  await a.change((s) => { s.localServer.voice = 'updated'; });
+
+  const retry = await step(a, failingSync(sync, 'MAX_WRITE_OPERATIONS_PER_MINUTE'));
+  assert.equal(await a.vault().get(DESK), KEY);
+  assert.equal(retry.error, 'quota');
+  assert.equal(a.settings().rate, 1.5);
+  assert.equal(a.settings().localServer.baseUrl, desk.localServer.baseUrl);
+  assert.equal(a.local.data.get(SYNC_STATE_KEY).baseServers, null);
+  assert.deepEqual(await step(a, sync), { taken: [], sent: true, error: null });
+  const item = sync.peek(SYNC_ITEM);
+  assert.equal(item.servers.profiles[0].baseUrl, desk.localServer.baseUrl);
+  assert.equal(item.servers.profiles[0].voice, 'updated');
+  assert.deepEqual(a.local.data.get(SYNC_STATE_KEY).baseServers, item.servers.profiles);
+  assert.equal(a.local.data.get(SYNC_STATE_KEY).pendingServerUpload, false);
+  assert.equal(Object.hasOwn(item, 'pendingServerUpload'), false);
+  assert.doesNotMatch(JSON.stringify(item), /CANARY/);
+  await step(b, sync);
+  assert.equal(b.settings().localServer.baseUrl, desk.localServer.baseUrl);
+  assert.equal(await b.vault().get(DESK), '');
+  assert.equal(await a.vault().get(DESK), KEY);
+  assert.equal((await step(a, sync)).sent, false);
+});
+
+test('a first server added after enable survives a refused reconcile and another computer publishing first', async () => {
+  const sync = sharedSync();
+  const a = await computer({ localServer: { ...DEFAULT_SETTINGS.localServer, baseUrl: '' } });
+  await on(a, sync, { servers: true });
+  assert.equal(sync.peek(SYNC_ITEM).servers, undefined);
+  const desk = deskAt('http://localhost:8880/v1');
+  await a.change((s) => { Object.assign(s, desk); });
+  await a.vault().set(DESK, KEY);
+  assert.equal((await step(a, failingSync(sync))).error, 'unavailable');
+  const b = await computer(deskAt('http://localhost:9999/v1'));
+  await on(b, sync, { servers: true });
+  assert.deepEqual(await step(a, sync), { taken: [], sent: true, error: null });
+  assert.deepEqual(sync.peek(SYNC_ITEM).servers.profiles, desk.localServerProfiles);
+  assert.equal(await a.vault().get(DESK), KEY);
+
+  // Once agreed, a later remote move must be taken with the usual key protection.
+  await step(b, sync);
+  await b.change((s) => { s.localServer.baseUrl = 'http://localhost:7777/v1'; });
+  await step(b, sync);
+  assert.deepEqual(await step(a, sync), { taken: ['servers'], sent: false, error: null });
+  assert.equal(a.settings().localServer.baseUrl, 'http://localhost:7777/v1');
+  assert.equal(await a.vault().get(DESK), '');
+});
+
+test('a failed preferences-only write gives no priority to local servers on the first pull', async () => {
+  const sync = sharedSync();
+  const a = await computer({ localServer: { ...DEFAULT_SETTINGS.localServer, baseUrl: '' } });
+  assert.equal((await on(a, failingSync(sync), { servers: true })).error, 'unavailable');
+  await a.change((s) => { Object.assign(s, deskAt('http://localhost:8880/v1')); });
+  await a.vault().set(DESK, KEY);
+  const b = await computer(deskAt('http://localhost:9999/v1'));
+  await on(b, sync, { servers: true });
+  assert.deepEqual(await step(a, sync), { taken: ['servers'], sent: false, error: null });
+  assert.equal(a.settings().localServer.baseUrl, b.settings().localServer.baseUrl);
+  assert.equal(await a.vault().get(DESK), '', 'the key must not follow the moved endpoint');
+});
+
+test('a refused upload keeps first-enable omissions pending until the shortened values actually reach sync', async () => {
+  const sync = sharedSync();
+  const large = deskAt('http://localhost:8880/v1');
+  large.localServer.voices = large.localServerProfiles[0].voices = '声'.repeat(3849);
+  large.openai = { ...DEFAULT_SETTINGS.openai, instructions: '語'.repeat(3000) };
+  const a = await computer(large, { keys: { [DESK]: KEY } });
+  const b = await computer(deskAt('http://localhost:9999/v1'));
+  const { left } = await on(a, sync, { servers: true });
+  assert.deepEqual(left, ['servers', 'openai.instructions']);
+  await on(b, sync, { servers: true });
+  const reply = sync.peek(SYNC_ITEM);
+  assert.equal(reply.servers.profiles[0].baseUrl, b.settings().localServer.baseUrl);
+  await a.change((s) => { s.localServer.voices = 'v'; s.openai.instructions = 'Short.'; });
+  assert.equal((await step(a, failingSync(sync, 'MAX_WRITE_OPERATIONS_PER_MINUTE'))).error, 'quota');
+  assert.deepEqual(sync.peek(SYNC_ITEM), reply);
+  assert.deepEqual((await status(a)).left, left);
+  assert.equal(a.local.data.get(SYNC_STATE_KEY).baseServers, null);
+  assert.equal(a.local.data.get(SYNC_STATE_KEY).base['openai.instructions'], undefined);
+  assert.equal((await status(a)).syncedAt, 0);
+
+  assert.deepEqual(await step(a, sync), { taken: [], sent: true, error: null });
+  assert.deepEqual((await status(a)).left, []);
+  assert.deepEqual(a.local.data.get(SYNC_STATE_KEY).baseServers, sync.peek(SYNC_ITEM).servers.profiles);
+  assert.equal(a.local.data.get(SYNC_STATE_KEY).base['openai.instructions'], 'Short.');
+  await step(b, sync);
+  assert.equal(b.settings().localServer.baseUrl, large.localServer.baseUrl);
+  assert.equal(b.settings().localServer.voices, 'v');
+  assert.equal(b.settings().openai.instructions, 'Short.');
+  assert.equal(await a.vault().get(DESK), KEY);
+  assert.equal(await b.vault().get(DESK), '');
+  assert.doesNotMatch(JSON.stringify(sync.peek(SYNC_ITEM)), /CANARY/);
+  assert.equal((await step(a, sync)).sent, false);
+});
 
 test('a reconcile that fails is tried again, later each time, and the change made here still reaches the synced copy', async () => {
   const pc = await computer();
@@ -899,4 +1201,66 @@ test('Listening controls: speechRules and sleepFadeOut sync cleanly without keys
   assert.equal(res.error, null);
   assert.equal(sync.peek(SYNC_ITEM).prefs.rate, 1.9);
   assert.ok((await status(a)).left.includes('speechRules.replacements'));
+});
+
+const pronunciationRules = () => Array.from({ length: 80 }, (_, i) => ({
+  id: `r-${i}`, find: `word-${i}`, replace: `pronunciation-${i}`, matchCase: false, wholeWord: true, enabled: true,
+}));
+
+test('an upgrade after another computer republishes ignores the legacy baseline for omitted rules only', async () => {
+  const sync = sharedSync();
+  const a = await computer();
+  const b = await computer();
+  await on(a, sync);
+  await on(b, sync);
+  const path = 'speechRules.replacements';
+  const rules = pronunciationRules();
+  await a.change((s) => { s.speechRules.replacements = rules; });
+  const item = sync.peek(SYNC_ITEM);
+  delete item.prefs[path];
+  await sync.set({ [SYNC_ITEM]: { ...item, rev: 2 } });
+  await a.local.set({ [SYNC_STATE_KEY]: {
+    enabled: true, base: { ...item.prefs, [path]: rules }, left: [path], syncedAt: T0,
+  } });
+  await a.change((s) => { s.autoScroll = !DEFAULT_SETTINGS.autoScroll; });
+  await b.change((s) => { s.rate = 1.5; });
+  await step(b, sync);
+  assert.deepEqual(sync.peek(SYNC_ITEM).prefs[path], []);
+  assert.deepEqual((await step(a, sync)).taken, ['rate']);
+  assert.equal(sync.peek(SYNC_ITEM).prefs.autoScroll, !DEFAULT_SETTINGS.autoScroll, 'the other baselines still work');
+  assert.deepEqual(a.settings().speechRules.replacements, rules);
+  assert.equal(a.local.data.get(SYNC_STATE_KEY).base[path], undefined);
+  assert.deepEqual((await status(a)).left, [path]);
+  await a.change((s) => { s.speechRules.replacements = rules.slice(0, 1); });
+  await step(a, sync);
+  await step(b, sync);
+  assert.deepEqual(b.settings().speechRules.replacements, rules.slice(0, 1));
+  assert.deepEqual((await status(a)).left, []);
+});
+
+test('80 unsent pronunciation rules survive a round trip and sync once shortened', async () => {
+  const sync = sharedSync();
+  const a = await computer();
+  const b = await computer();
+  await on(a, sync);
+  await on(b, sync);
+  const path = 'speechRules.replacements';
+  const original = sync.peek(SYNC_ITEM).prefs[path];
+  const rules = pronunciationRules();
+  await a.change((s) => { s.speechRules.replacements = rules; });
+  await step(a, sync);
+  await b.change((s) => { s.rate = 1.5; });
+  await step(b, sync);
+  assert.deepEqual(sync.peek(SYNC_ITEM).prefs[path], original);
+  await step(a, sync);
+  assert.equal(a.settings().speechRules.replacements.length, 80);
+  assert.deepEqual(a.settings().speechRules.replacements, rules);
+  assert.equal(a.settings().rate, 1.5);
+  assert.deepEqual(a.local.data.get(SYNC_STATE_KEY).base[path], original);
+  assert.deepEqual((await status(a)).left, [path]);
+  await a.change((s) => { s.speechRules.replacements = rules.slice(0, 2); });
+  await step(a, sync);
+  await step(b, sync);
+  assert.deepEqual(b.settings().speechRules.replacements, rules.slice(0, 2));
+  assert.deepEqual((await status(a)).left, []);
 });

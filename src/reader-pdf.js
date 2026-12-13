@@ -11,36 +11,27 @@
 // A file:// address opens the same way: pressing Tellry's button on the PDF's tab lets Tellry read it,
 // when Chrome allows Tellry file URLs ("Allow access to file URLs" on its details page). Otherwise a
 // PDF on this computer is chosen with the picker, which needs neither.
-import { MAX_READER_BLOCKS, MAX_READER_CHARS } from './reader-doc.js';
+import { limitPdfBlocks, pdfBlocks } from './doc-formats.js';
 import { formatProblem, isPdfFileHint, readLocalFile, readPastedText } from './reader-files.js';
 
-/**
- * A 'pdf-read' result ({ sentences: [{ text, blockIndex, page }] }) as the reader view's blocks:
- * one paragraph a block, on the page it starts on, with the text cut short (and said so) at the
- * reader view's limit. Resolves { blocks: [{ kind: 'p', text, page }], truncated }.
- */
-export function pdfBlocks(result, { maxChars = MAX_READER_CHARS, maxBlocks = MAX_READER_BLOCKS } = {}) {
-  const paragraphs = [];
-  for (const sentence of result?.sentences ?? []) {
-    const text = String(sentence?.text ?? '').replace(/\s+/g, ' ').trim();
-    if (!text) continue;
-    const last = paragraphs.at(-1);
-    if (last && last.index === sentence.blockIndex) last.parts.push(text);
-    else paragraphs.push({ index: sentence.blockIndex, page: sentence.page, parts: [text] });
-  }
-  const blocks = [];
-  let chars = 0;
-  let truncated = false;
-  for (const { page, parts } of paragraphs) {
-    const text = parts.join(' ');
-    if (blocks.length >= maxBlocks || chars + text.length > maxChars) {
-      truncated = true;
-      break;
-    }
-    chars += text.length;
-    blocks.push({ kind: 'p', text, ...(Number.isInteger(page) && page > 0 ? { page } : {}) });
-  }
-  return { blocks, truncated };
+export { pdfBlocks };
+
+function missingText(pages, truncated, checked = false) {
+  const limit = truncated ? 'Reader view shows only the first part of this PDF. ' : '';
+  const where = pages.length === 1 ? `page ${pages[0]}` : `pages ${pages.join(', ')}`;
+  const who = checked ? 'Offline OCR' : 'Tellry';
+  const reason = pages.length === 1 ? 'It may be blank' : 'They may be blank';
+  return `${limit}${who} found no text on ${where}. ${reason}` + (checked
+    ? '.'
+    : ' or scanned. Choose “Run offline OCR” to check for text on this computer.');
+}
+
+function insertOcr({ native, emptyPageNumbers }, ocr) {
+  const wanted = new Set(emptyPageNumbers);
+  const additions = ocr.blocks.filter((block) => wanted.has(block.page));
+  // Stable sort keeps paragraphs in their original order within each page.
+  const ordered = [...native.blocks, ...additions].sort((a, b) => a.page - b.page);
+  return limitPdfBlocks(ordered, { truncated: native.truncated || ocr.truncated });
 }
 
 /** The name to show for a PDF at `url`: its file name, without .pdf. */
@@ -122,7 +113,7 @@ export function setUpPdf(
   let activeAbort = null;
   let wanted = ''; // an address waiting for access to its site, or 'file-access' for Chrome's switch
   let readMode = ['toggle', 'pick'].includes(read) ? read : '';
-  let ocrTarget = null; // { kind: 'file' | 'url', file?, url?, title, shownUrl, source }
+  let ocrTarget = null; // For mixed PDFs also keep the native blocks and pages to recognise.
   let ocrController = null;
 
   panel.hidden = false;
@@ -177,7 +168,8 @@ export function setUpPdf(
       if (result?.code === 'no-text' && ocrBox && ocrTarget) ocrBox.hidden = false;
       return result?.code ?? 'failed';
     }
-    const { blocks, truncated } = pdfBlocks(result);
+    const native = pdfBlocks(result);
+    const { blocks, truncated } = native;
     if (!blocks.length) {
       problem({ code: 'no-text' });
       if (ocrBox && ocrTarget) ocrBox.hidden = false;
@@ -185,18 +177,31 @@ export function setUpPdf(
     }
     // The text first, then done loading: reading waiting for it starts on the text.
     await show({ title, blocks, truncated, url: shownUrl }, { source });
+    if (requestId !== id) return 'replaced';
     panel.hidden = true;
     if (ocrBox) ocrBox.hidden = true;
-    if (result.mostlyImages && barOcrButton) {
-      barOcrButton.hidden = false;
-      idle(truncated ? undefined : 'Most pages in this PDF appear to be scanned images. Use Run offline OCR to recognise every page on this computer.');
+    const emptyPageNumbers = result.emptyPageNumbers ?? result.pages?.filter((p) => !p.blocks.length).map((p) => p.page);
+    if (emptyPageNumbers?.length) {
+      ocrTarget = { ...ocrTarget, native, emptyPageNumbers };
+      if (barOcrButton) barOcrButton.hidden = false;
+      idle(missingText(emptyPageNumbers, truncated));
     } else {
+      ocrTarget = null;
       if (barOcrButton) barOcrButton.hidden = true;
       idle();
     }
     if (readMode) startReading(readMode);
     readMode = '';
     return 'shown';
+  }
+
+  function offerOcrRetry() {
+    if (ocrTarget?.native) {
+      panel.hidden = true;
+      if (barOcrButton) barOcrButton.hidden = false;
+    } else if (ocrBox && ocrTarget) {
+      ocrBox.hidden = false;
+    }
   }
 
   async function runOcr() {
@@ -221,6 +226,7 @@ export function setUpPdf(
       const sourceData = target.kind === 'file' ? new Uint8Array(await target.file.arrayBuffer()) : target.url;
       const base = typeof chrome?.runtime?.getURL === 'function' ? chrome.runtime.getURL('pdf/') : undefined;
       const result = await ocrPdfPages(sourceData, {
+        pages: target.emptyPageNumbers?.join(','),
         signal: controller.signal,
         base,
         send,
@@ -234,23 +240,35 @@ export function setUpPdf(
         },
       });
       if (ocrController !== controller) return 'replaced';
-      await show({ title: target.title, blocks: result.blocks, truncated: result.truncated, url: target.shownUrl }, { source: target.source });
+      const { blocks, truncated } = target.native ? insertOcr(target, result) : result;
+      await show({ title: target.title, blocks, truncated, url: target.shownUrl }, { source: target.source });
+      if (ocrController !== controller) return 'replaced';
       panel.hidden = true;
       ocrController = null;
-      idle();
+      ocrTarget = null;
+      const found = new Set(result.blocks.map((block) => block.page));
+      const empty = target.emptyPageNumbers?.filter((page) => !found.has(page));
+      idle(empty?.length && !result.truncated ? missingText(empty, truncated, true) : undefined);
       if (readMode) startReading(readMode);
       readMode = '';
       return 'shown';
     } catch (error) {
       if (ocrController !== controller) return 'replaced';
       ocrController = null;
+      if (target.native && error?.code === 'ocr-no-text') {
+        // Genuinely blank pages are fine. Leave the native document in place.
+        panel.hidden = true;
+        ocrTarget = null;
+        idle(missingText(target.emptyPageNumbers, target.native.truncated, true));
+        return 'shown';
+      }
       if (controller.signal.aborted || error?.code === 'cancelled') {
         idle(pdfProblem({ code: 'cancelled' }));
-        if (ocrBox) ocrBox.hidden = false;
+        offerOcrRetry();
         return 'cancelled';
       }
       problem(error?.code ? error : { error: error?.message });
-      if (ocrBox) ocrBox.hidden = false;
+      offerOcrRetry();
       return error?.code ?? 'failed';
     }
   }
@@ -419,7 +437,7 @@ export function setUpPdf(
     const wasOcr = !!ocrController;
     cancel();
     idle(pdfProblem({ code: 'cancelled' }));
-    if (wasOcr && ocrBox && ocrTarget) ocrBox.hidden = false;
+    if (wasOcr) offerOcrRetry();
   });
   addEventListener('pagehide', cancel);
 

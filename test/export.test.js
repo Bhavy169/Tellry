@@ -203,6 +203,57 @@ const sentences = [
   { text: 'Next paragraph.', blockIndex: 2 },
 ];
 
+test('the quote counts only spoken text and chunks it after applying pronunciation and skip rules', async () => {
+  const current = elevenlabs('eleven_flash_v2_5');
+  current.speechRules = { skipUrls: true, skipCitations: true, replacements: [{ find: 'API', replace: 'A P I' }] };
+  const { handle, session, sent } = handler({ current });
+  const skipped = [{ text: 'https://example.invalid/' }, { text: '[1]' }];
+  const empty = await handle({ type: 'export-quote', sentences: skipped });
+  assert.equal(empty.quote.code, 'no-text');
+  assert.equal(session.data[EXPORT_QUOTE_KEY], undefined);
+
+  const long = 'x'.repeat(CHUNK_LIMITS.maxChars - 4);
+  const { quote } = await handle({ type: 'export-quote', sentences: [
+    ...skipped, { text: 'API [1] works.', blockIndex: 1 }, { text: 'https://example.invalid/', blockIndex: 2 },
+    { text: long, blockIndex: 3 }, { text: 'API', blockIndex: 3 },
+  ] });
+  const expected = [
+    { text: 'A P I works.', newBlock: false }, { text: long, newBlock: true }, { text: 'A P I', newBlock: false },
+  ];
+  const count = expected.reduce((sum, clip) => sum + clip.text.length, 0);
+  assert.equal(quote.requests, expected.length);
+  assert.equal(quote.billedCharacters, count);
+  assert.equal(quote.usd.likely, count * 40 / 1e6);
+  assert.deepEqual(session.data[EXPORT_QUOTE_KEY].clips, expected);
+  assert.deepEqual(sent, []);
+  current.speechRules = {};
+  await handle({ type: 'export-start', quoteId: quote.id });
+  assert.deepEqual(sent[0].clips, expected, 'Start uses exactly the accepted clips');
+});
+
+test('export skips an aside spanning several sentences, including across a raw clip boundary', async () => {
+  const current = settingsFor('kokoro');
+  current.speechRules = { skipParentheses: true };
+  const { handle, sent } = handler({ current });
+  const text = ['First.', '(An aside.', 'More.', 'Still inside.', 'Last aside.) Second.'];
+  const { quote } = await handle({ type: 'export-quote', sentences: text.map((s) => ({ text: s, blockIndex: 0 })) });
+  assert.equal(quote.requests, 1);
+  assert.equal(quote.characters, 'First. Second.'.length);
+  await handle({ type: 'export-start', quoteId: quote.id });
+  assert.deepEqual(sent[0].clips, [{ text: 'First. Second.', newBlock: false }]);
+});
+
+test('a parenthesis closed in a filtered tail is neither quoted nor synthesised', async () => {
+  const current = settingsFor('elevenlabs');
+  current.speechRules = { skipParentheses: true };
+  const { handle, sent } = handler({ current });
+  const sentences = [{ text: 'Start here.', blockIndex: 0 }, { text: '(First aside.', blockIndex: 0, trailingClosures: 1 }];
+  const { quote } = await handle({ type: 'export-quote', sentences });
+  assert.equal(quote.characters, 'Start here.'.length);
+  await handle({ type: 'export-start', quoteId: quote.id });
+  assert.deepEqual(sent[0].clips, [{ text: 'Start here.', newBlock: false }]);
+});
+
 test('a fresh estimate for unfinished clips accepts only the tail held by the player', async () => {
   let remaining = [{ text: 'Only the unfinished paragraph.', newBlock: true }];
   const sent = [];
@@ -506,6 +557,27 @@ test('cancel, status and release reach the export even while a Start is stuck wa
   handle({ type: 'export-start', quoteId: quote.id }); // stuck in the queue, for good
   for (const type of ['export-cancel', 'export-status', 'export-release']) await handle({ type, exportId: quote.id });
   assert.deepEqual(sent.map((m) => m.cmd), ['export-cancel', 'export-status', 'export-release']);
+});
+
+test('a missing status reply or a Start still in preparation cannot confirm the job is gone', async () => {
+  const entered = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  let status = { unknown: true };
+  const { handle } = handler({ current: settingsFor('kokoro') }, {
+    prepareStart: () => { entered.resolve(); return resume.promise; },
+    toOffscreen: async (msg) => msg.cmd === 'export-status' ? status : { started: true },
+  });
+  const { quote } = await handle({ type: 'export-quote', sentences });
+  const start = handle({ type: 'export-start', quoteId: quote.id });
+  await entered.promise;
+  const check = () => handle({ type: 'export-status', exportId: quote.id });
+  assert.ok((await check()).error);
+  resume.resolve();
+  await start;
+  status = undefined;
+  assert.ok((await check()).error);
+  status = null;
+  assert.deepEqual(await check(), { unknown: true });
 });
 
 test('Cancel before the offscreen player is ready prevents a late Start', { timeout: 3000 }, async () => {

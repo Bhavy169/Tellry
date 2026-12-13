@@ -17,6 +17,7 @@
 import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { openZip } from '../src/zip-reader.js';
 
 export const CWS_SCOPE = 'https://www.googleapis.com/auth/chromewebstore';
 export const TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -177,13 +178,62 @@ export async function cancelSubmission({ publisherId, itemId, accessToken, fetch
   return readJsonResponse(res, 'Chrome Web Store cancelSubmission');
 }
 
-/** Uploads a packaged ZIP binary to CWS API v2. */
-export async function uploadPackage({ publisherId, itemId, zipBytes, accessToken, fetchImpl = fetch }) {
-  const target = validateTarget({ publisherId, itemId });
-  const bytes = zipBytes instanceof Uint8Array ? zipBytes : Buffer.from(zipBytes ?? []);
+function packageBytes(input) {
+  const bytes = input instanceof Uint8Array ? input : Buffer.from(input ?? []);
   if (bytes.byteLength < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
     throw new Error('Package does not look like a valid ZIP archive.');
   }
+  return bytes;
+}
+
+// The bundled offline dictionaries put Tellry above the document reader's
+// normal 50 MiB archive limit. Verify the package before withdrawing a review.
+async function preflightPackage(input, expectedVersion) {
+  try {
+    const limit = 256 * 1024 * 1024;
+    const bytes = packageBytes(input);
+    const zip = openZip(bytes, { maxArchiveBytes: limit, maxTotalBytes: limit, maxEntryBytes: limit });
+    const manifest = JSON.parse(await zip.readText('manifest.json'));
+    const version = typeof manifest?.version === 'string' ? manifest.version.split('.') : [];
+    if (manifest?.manifest_version !== 3 || typeof manifest.name !== 'string' || !manifest.name.trim() ||
+        version.length > 4 || !version.some(n => Number(n) > 0) ||
+        version.some(n => !/^(0|[1-9]\d{0,4})$/.test(n) || Number(n) > 65535)) {
+      throw new Error('Invalid extension manifest.');
+    }
+    if (expectedVersion != null && manifest.version !== expectedVersion) {
+      throw new Error(`Expected release ${expectedVersion}, found manifest version ${manifest.version}.`);
+    }
+    // Check the entry points the Tellry build declares before cancelling a review.
+    const pages = [manifest.background?.service_worker, manifest.action?.default_popup,
+      manifest.options_ui?.page, manifest.side_panel?.default_path, ...(manifest.sandbox?.pages ?? []),
+      ...Object.values(manifest.icons ?? {})];
+    for (const path of pages) {
+      if (path !== undefined && (typeof path !== 'string' || !zip.has(path))) {
+        throw new Error(`Missing manifest resource: ${path}`);
+      }
+    }
+    for (const path of zip.list()) {
+      if (path !== 'manifest.json') await zip.readBytes(path);
+    }
+    return { bytes, version: manifest.version };
+  } catch (error) {
+    throw new Error(`Expected a valid ZIP extension package. ${error.message}`, { cause: error });
+  }
+}
+
+function rolloutPercentage(value) {
+  if (value == null) return null;
+  const pct = Number(value);
+  if (!Number.isInteger(pct) || pct < 1 || pct > 100) {
+    throw new Error(`deployPercentage must be an integer from 1 to 100 (got ${value}).`);
+  }
+  return pct;
+}
+
+/** Uploads a packaged ZIP binary to CWS API v2. */
+export async function uploadPackage({ publisherId, itemId, zipBytes, accessToken, fetchImpl = fetch }) {
+  const target = validateTarget({ publisherId, itemId });
+  const bytes = packageBytes(zipBytes);
   const res = await fetchImpl(`${API_BASE}/upload/v2/${itemPath(target.publisherId, target.itemId)}:upload`, {
     method: 'POST',
     headers: {
@@ -241,13 +291,8 @@ export async function publishItem({
     throw new Error(`Unsupported publishType: ${publishType}`);
   }
   const payload = { publishType };
-  if (deployPercentage !== null && deployPercentage !== undefined) {
-    const pct = Number(deployPercentage);
-    if (!Number.isInteger(pct) || pct < 1 || pct > 100) {
-      throw new Error(`deployPercentage must be an integer from 1 to 100 (got ${deployPercentage}).`);
-    }
-    payload.deployInfos = [{ percentage: pct }];
-  }
+  const pct = rolloutPercentage(deployPercentage);
+  if (pct !== null) payload.deployInfos = [{ percentage: pct }];
   if (skipReview) payload.skipReview = true;
   if (blockOnWarnings) payload.blockOnWarnings = true;
 
@@ -268,6 +313,7 @@ export async function deployExtension({
   itemId,
   zipBytes,
   mode = 'publish',
+  expectedVersion = null,
   cancelPending = false,
   deployPercentage = null,
   skipReview = false,
@@ -283,6 +329,12 @@ export async function deployExtension({
     throw new Error(`Invalid mode "${mode}". Expected one of: ${[...VALID_MODES].join(', ')}`);
   }
   const target = validateTarget({ publisherId, itemId });
+  if (mode !== 'status') {
+    rolloutPercentage(deployPercentage);
+    const pkg = await preflightPackage(zipBytes, expectedVersion);
+    zipBytes = pkg.bytes;
+    expectedVersion = pkg.version;
+  }
   const accessToken = await getAccessToken({ ...auth, fetchImpl });
 
   const status = await fetchStatus({ ...target, accessToken, fetchImpl });
@@ -317,6 +369,9 @@ export async function deployExtension({
     maxPolls,
     pollIntervalMs,
   });
+  if (upload.crxVersion && upload.crxVersion !== expectedVersion) {
+    throw new Error(`Upload reported version ${upload.crxVersion}, expected ${expectedVersion}. Publication stopped.`);
+  }
   log(`Upload complete: state=${finalUploadState}, version=${upload.crxVersion ?? 'unknown'}`);
 
   if (mode === 'upload-only') {
@@ -358,6 +413,7 @@ export function parseArgs(argv) {
       return argv[i];
     };
     if (arg === '--zip') opts.zipPath = next();
+    else if (arg === '--expected-version') opts.expectedVersion = next();
     else if (arg === '--mode') opts.mode = next();
     else if (arg === '--publisher-id') opts.publisherId = next();
     else if (arg === '--item-id') opts.itemId = next();
@@ -392,6 +448,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
       itemId,
       zipBytes,
       mode: opts.mode,
+      expectedVersion: opts.expectedVersion,
       cancelPending: opts.cancelPending,
       deployPercentage: opts.deployPercentage,
       skipReview: opts.skipReview,

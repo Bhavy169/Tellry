@@ -43,11 +43,15 @@ function pause(ms, signal, label) {
  * a server answer worth trying again) gets two more tries, each after a pause. `signal` cancels it:
  * no further try starts, and the pause before one ends at once. `onAttemptFailed` is told of every
  * try that fails, the last one and a cancelled one included, so usage can count tries a provider
- * may have charged for (see usage.js).
+ * may have charged for (see usage.js). A refusal from beforeRetry isn't a provider attempt.
  */
-async function withRetries(attempt, label, onStatus, signal, onAttemptFailed, retryIf = (error) => error.retryable) {
+async function withRetries(attempt, label, { onStatus, signal, onAttemptFailed, beforeRetry, singleAttempt }, retryIf = (error) => error.retryable) {
   for (let tries = 0; ; tries++) {
     if (signal?.aborted) throw cancelledError(label);
+    if (tries && beforeRetry) {
+      await beforeRetry();
+      if (signal?.aborted) throw cancelledError(label);
+    }
     try {
       return await attempt();
     } catch (error) {
@@ -55,7 +59,7 @@ async function withRetries(attempt, label, onStatus, signal, onAttemptFailed, re
         onAttemptFailed?.(error);
       } catch {}
       if (signal?.aborted) throw cancelledError(label);
-      if (!retryIf(error) || tries >= RETRY_DELAYS.length) throw error;
+      if (singleAttempt || !retryIf(error) || tries >= RETRY_DELAYS.length) throw error;
       onStatus?.(`${label} ${error.timedOut ? "didn't respond" : 'had a problem'}, retrying…`);
       // Only a wait within the limit is honoured, whatever set it: an error can carry text a server sent.
       const asked = error.retryAfter;
@@ -70,13 +74,17 @@ async function withRetries(attempt, label, onStatus, signal, onAttemptFailed, re
  * two retries for network errors, time-outs, 408, 429 (except quota errors) and 5xx. `signal`
  * cancels it, between tries too.
  */
-async function request(url, init, label, { as = 'blob', onStatus, timeouts = CLOUD_TIMEOUTS, signal, onAttemptFailed, billedOnce = false, singleAttempt = false } = {}) {
-  const retryIf = singleAttempt ? () => false : billedOnce ? retryIfUnbilled : undefined;
-  return withRetries(() => requestOnce(url, init, label, as, timeouts, signal), label, onStatus, signal, onAttemptFailed, retryIf)
-    .catch((error) => {
+async function request(url, init, label, options = {}) {
+  const { as = 'blob', timeouts = CLOUD_TIMEOUTS, signal, billedOnce } = options;
+  const attempt = async () => {
+    try {
+      return await requestOnce(url, init, label, as, timeouts, signal);
+    } catch (error) {
       if (billedOnce && mayHaveBeenBilled(error)) error.mayHaveBeenBilled = true;
       throw error;
-    });
+    }
+  };
+  return withRetries(attempt, label, options, billedOnce ? retryIfUnbilled : undefined);
 }
 
 // `billedOnce`: a request the service bills when it makes the audio (ElevenLabs bills the text).
@@ -210,7 +218,7 @@ function speechRequest({ baseUrl, apiKey, model, voice, instructions }, text) {
   return [`${baseUrl.replace(/\/+$/, '')}/audio/speech`, { method: 'POST', headers, body: JSON.stringify(body) }];
 }
 
-async function openaiSpeech(fields, text, label, options) { // options: { onStatus, timeouts, signal, onAttemptFailed, singleAttempt }
+async function openaiSpeech(fields, text, label, options) {
   const [url, init] = speechRequest(fields, text);
   return request(url, init, label, options);
 }
@@ -314,24 +322,24 @@ const READ_ALOUD = "Read the user's text aloud word for word, in the order writt
 const MAX_REALTIME_BYTES = 64 * 1024 * 1024;
 
 /** A temporary key for one Realtime session: OpenAI accepts each key only once, so every session buys its own. */
-async function clientSecret(model, apiKey, label, { onStatus, signal, singleAttempt } = {}) {
+async function clientSecret(model, apiKey, label, { onStatus, signal, beforeRetry, singleAttempt }) {
   const json = await request(`${OPENAI_API}/realtime/client_secrets`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({ session: { type: 'realtime', model } }),
-  }, label, { as: 'json', onStatus, signal, singleAttempt });
+  }, label, { as: 'json', onStatus, signal, beforeRetry, singleAttempt });
   if (!json?.value) throw Object.assign(new Error(`${label}: the response had no temporary key.`), { code: 'bad-response' });
   return json.value;
 }
 
-async function openaiRealtimeSpeech({ apiKey, model, voice, instructions }, text, label, { onStatus, signal, onAttemptFailed, singleAttempt } = {}) {
+async function openaiRealtimeSpeech({ apiKey, model, voice, instructions }, text, label, options) {
   const session = { model, voice: OPENAI_REALTIME_VOICES.includes(voice) ? voice : 'marin', instructions };
   const speakOnce = async () => {
     // The key request has had its retries already (see request), so its errors go straight to the player.
-    const token = await clientSecret(model, apiKey, label, { onStatus, signal, singleAttempt }).catch((error) => { throw Object.assign(error, { retryable: false }); });
-    return readAloud(token, session, text, label, signal);
+    const token = await clientSecret(model, apiKey, label, options).catch((error) => { throw Object.assign(error, { retryable: false }); });
+    return readAloud(token, session, text, label, options.signal);
   };
-  const audio = await withRetries(speakOnce, label, onStatus, signal, onAttemptFailed, singleAttempt ? () => false : undefined);
+  const audio = await withRetries(speakOnce, label, options);
   return toWav(new Int16Array(audio.buffer, 0, audio.byteLength >> 1), REALTIME_SAMPLE_RATE);
 }
 
@@ -617,11 +625,12 @@ export function cacheKey(settings) {
  * in-browser voice's clip can only be abandoned, since its worker finishes what it started).
  * `onAttemptFailed` hears of each failed try (see withRetries); an error from a Realtime session that
  * had sent audio carries `billedMs`, and one from an answer cut off partway carries `responseStarted`.
+ * `beforeRetry` renews permission after each retry delay, including for Realtime keys and sessions.
  * `alignment`: word timings are wanted, so a voice that can send them is asked to (ElevenLabs);
  * `lang` is the text's language, for finding words. `singleAttempt`: no retries (an export's clip).
  */
-export async function synthesize(settings, text, { onStatus, signal, onAttemptFailed, alignment = false, lang = 'en', singleAttempt = false } = {}) {
-  const options = { onStatus, signal, onAttemptFailed, singleAttempt };
+export async function synthesize(settings, text, { onStatus, signal, onAttemptFailed, beforeRetry, alignment = false, lang = 'en', singleAttempt = false } = {}) {
+  const options = { onStatus, signal, onAttemptFailed, beforeRetry, singleAttempt };
   if (signal?.aborted) throw cancelledError(ENGINE_LABELS[settings.engine] || 'Speech');
   switch (settings.engine) {
     case 'openai': {

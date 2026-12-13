@@ -4,6 +4,37 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
+## 3.1.1 (13 December 2026)
+
+- **Voices and spending.** Switching to a free voice respects the current site's settings. The
+  picker shows the selected server and its cost, and checks both again before a preview. New
+  clips check the latest spending limit. A backup chosen for one paragraph stops there.
+- **Playback.** Pause and Stop take effect while Tellry loads a page, restores a position or
+  starts a backup voice. Resuming stops previews and uses the voice you selected while paused.
+  The sleep timer still pauses if a clip ends during the fade.
+- **Queue and history.** The queue checks the page before reading. Gmail conversations keep
+  separate places, and the side panel offers Resume for the matching paused reading. Incognito
+  reading leaves ordinary history alone. Saved places also work more reliably across tabs,
+  Google Docs and local files that share an opening passage.
+- **Text and documents.** A finished selection stays out of later readings and exports.
+  Tellry handles repeated chat sentences, multi-sentence asides, mixed text and scanned PDF
+  pages, EPUB chapters with navigation links and keyboard page turns in Kindle.
+- **Save as audio.** MP3s follow the same pronunciation and skip rules as playback.
+  Cancelling during startup stops the pending job. Tellry can find an export after a lost
+  reply and retry deleting an unfinished file.
+- **Backups and sync.** Large backups use the same size check in both directions. Settings
+  that exceed Chrome's sync quota stay on this computer and show as unsent. Removing synced
+  keys also accounts for uploads already in progress.
+- **Additional safeguards.** Retrying a failed selection stays within the selected text.
+  Paid retries check the current limit again. If Tellry cannot confirm the policy, paid
+  speech waits for a retry. Reader view stays off in Incognito so private text cannot
+  replace a regular tab's document. Reading web pages in place is still available.
+- **Recovery.** A failed first sync keeps local servers and their keys. You can retry
+  removing synced keys after turning sync off, or deleting a temporary MP3 after reopening
+  settings. Restoring a partial backup preserves omitted site voices.
+- **Publishing.** The store helper checks the extension package, requested version and
+  rollout settings before withdrawing an existing review.
+
 ## 3.1.0 (11 December 2026)
 
 - **UI visual refresh across every surface**:

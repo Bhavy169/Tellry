@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { makeZip } from './helpers/zip-fixture.js';
 import {
   API_BASE,
   CWS_SCOPE,
@@ -24,7 +25,7 @@ const SERVICE_ACCOUNT = JSON.stringify({
 
 const PUB_ID = '12345678-1234-4abc-8def-1234567890ab';
 const ITEM_ID = 'abcdefghijklmnopabcdefghijklmnop';
-const FAKE_ZIP = Buffer.concat([Buffer.from('PK\x03\x04'), Buffer.alloc(40, 0x41)]);
+const FAKE_ZIP = makeZip([{ name: 'manifest.json', data: JSON.stringify({ manifest_version: 3, name: 'Tellry', version: '3.1.0' }) }]);
 
 const jsonResponse = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
@@ -207,6 +208,46 @@ test('deployExtension guards PENDING_REVIEW unless cancelPending is set, and sup
     log: () => {},
   });
   assert.equal(uploadOnly.published, null);
+});
+
+test('replacement preflight rejects invalid rollouts and malformed packages before any request', async () => {
+  const withManifest = fields => makeZip([{ name: 'manifest.json', data: JSON.stringify({
+    manifest_version: 3, name: 'Tellry', version: '3.1.0', ...fields,
+  }) }]);
+  for (const invalid of [
+    { expectedVersion: '3.1.1' },
+    { deployPercentage: 101 }, { deployPercentage: 1.5 }, { mode: 'wrong' },
+    { zipBytes: FAKE_ZIP.slice(0, 40) }, { zipBytes: makeZip([{ name: 'manifest.json', data: '{}' }]) },
+    { zipBytes: withManifest({ version: '3.1.beta' }) }, { zipBytes: withManifest({ name: ' ' }) },
+    { zipBytes: withManifest({ background: { service_worker: 'missing.js' } }) },
+    { zipBytes: withManifest({ sandbox: { pages: ['missing.html'] } }) },
+    { zipBytes: withManifest({ icons: { 128: 'missing.png' } }) },
+  ]) {
+    const requests = [];
+    await assert.rejects(deployExtension({
+      publisherId: PUB_ID, itemId: ITEM_ID, zipBytes: FAKE_ZIP, cancelPending: true,
+      auth: { accessToken: 'tok' }, ...invalid,
+      fetchImpl: async url => {
+        requests.push(url);
+        return jsonResponse({ submittedItemRevisionStatus: { state: 'PENDING_REVIEW' } });
+      },
+    }), /deployPercentage|mode|valid ZIP/);
+    assert.deepEqual(requests, []);
+  }
+});
+
+test('a mismatched upload response stops before publishing', async () => {
+  const requests = [];
+  await assert.rejects(deployExtension({
+    publisherId: PUB_ID, itemId: ITEM_ID, zipBytes: FAKE_ZIP, expectedVersion: '3.1.0',
+    auth: { accessToken: 'tok' }, log() {},
+    fetchImpl: async url => {
+      requests.push(url);
+      return jsonResponse(url.endsWith(':upload') ? { uploadState: 'SUCCEEDED', crxVersion: '3.0.0' } : {});
+    },
+  }), /Publication stopped/);
+  assert.equal(requests.length, 2);
+  assert.equal(parseArgs(['--expected-version', '3.1.1']).expectedVersion, '3.1.1');
 });
 
 test('deployExtension rejects non-ZIP buffers and parseArgs handles CLI flags', async () => {

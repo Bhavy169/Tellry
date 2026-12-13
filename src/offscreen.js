@@ -176,22 +176,42 @@ async function clipMs(blob, chars) {
 }
 
 // --- The monthly spending limit (see spending.js) ------------------------------------------------
-// An unanswered check times out. withinBudget applies the chosen stop or warning policy.
+// An unanswered check times out. A clip's saved policy may predate a new limit.
 
 const BUDGET_CHECK_TIMEOUT = 3000;
 
 // `quiet`: a preview's check, which never takes the month's notice (the player shows it, and a
 // settings page has no player), so the next reading still tells it.
-function askBudget({ engine }, { quiet = false } = {}) {
-  return Promise.race([
-    chrome.runtime.sendMessage({ target: 'background', type: 'budget-check', engine, quiet }),
-    new Promise((resolve) => setTimeout(() => resolve(null), BUDGET_CHECK_TIMEOUT)),
-  ]);
+async function askBudget({ engine }, quiet) {
+  let timer;
+  try {
+    return await Promise.race([
+      chrome.runtime.sendMessage({ target: 'background', type: 'budget-check', engine, quiet }),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(null), BUDGET_CHECK_TIMEOUT); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // Shown on the player of the reading in progress, like the other status lines.
 function tellBudget(text) {
   if (current) emit(current.tabId, current.seq, 'status', { status: text });
+}
+
+// Count one clip across all attempts. Check the first request before starting its usage
+// record and give the engine the same check to run immediately before each retry.
+function makeSpeech(settings, text, { signal, onStatus, lang, quiet = false }) {
+  return withinBudget(settings, (beforeRetry) => {
+    const speech = (voice, said, options) => synthesize(voice, said, {
+      ...options, beforeRetry, alignment: !quiet && !!voice.highlightWords, lang,
+    });
+    return synthesizeCounted(speech, settings, text, { onStatus, signal, measure: clipMs, report });
+  }, {
+    check: (voice) => askBudget(voice, quiet),
+    onNotice: quiet ? undefined : tellBudget,
+    requireLivePolicy: true,
+  });
 }
 
 // The cache key leaves out whether word timings were asked for: a clip is the same audio either way,
@@ -210,12 +230,7 @@ function getAudio(settings, text, onStatus, lang = 'en') {
     cache.delete(key); // move to the most recent end
   } else {
     const owner = sessionFor(settings);
-    // Word timings come with the clip when the voice can send them (ElevenLabs), in its language.
-    const speech = (voice, said, options) => synthesize(voice, said, { ...options, alignment: !!voice.highlightWords, lang });
-    p = withinBudget(settings, () => synthesizeCounted(speech, settings, text, { onStatus, signal: owner.controller.signal, measure: clipMs, report }), {
-      check: askBudget,
-      onNotice: tellBudget,
-    });
+    p = makeSpeech(settings, text, { onStatus, signal: owner.controller.signal, lang });
     owner.pending.add(key);
     p.finally(() => owner.pending.delete(key)).catch(() => {});
     p.then((blob) => {
@@ -360,6 +375,8 @@ function fadePause(durationMs = 5000) {
   const startedAt = performance.now();
   return new Promise((resolve) => {
     const step = () => {
+      // Chrome may mark audio paused before delivering the natural ended event.
+      if (current === token && audio.ended) return;
       if (current !== token || audio.paused) {
         cancelFade();
         return;
@@ -427,7 +444,7 @@ function playbackFailed(clip) {
 // on a sentence inside a cached clip.
 async function speak({ tabId, seq, text, prefetch = [], settings, startAt = 0, title, lang = 'en' }) {
   stopAudio();
-  stopPreview(); // reading starts: a preview playing gives way
+  interruptPreview(); // reading starts: a preview playing gives way
   sessionFor(settings); // another voice than before: what was synthesizing for the old one stops
   current = {
     tabId, seq, title, ready: false, ahead: prefetch.map((t) => keyOf(settings, t)),
@@ -468,6 +485,17 @@ async function speak({ tabId, seq, text, prefetch = [], settings, startAt = 0, t
     audio.onended = () => {
       if (current !== token) return;
       reportHeard(token);
+      if (activeFade) {
+        // The alarm owns this boundary. It must decide whether to pause or
+        // advance (timer renewed) before the tab requests another clip.
+        clearInterval(activeFade.timer);
+        const { resolve } = activeFade;
+        activeFade = null;
+        audio.volume = 1;
+        keysHolder.pause();
+        resolve({ ended: { tabId, seq } });
+        return;
+      }
       emit(tabId, seq, 'ended');
     };
     audio.onerror = () => playbackFailed(token);
@@ -501,7 +529,7 @@ async function speak({ tabId, seq, text, prefetch = [], settings, startAt = 0, t
     emit(tabId, seq, 'error', { message: hideKey(e.message, settings), detail: hideKey(e.detail, settings), code: errorCode(e), status: httpStatus(e.status), timedOut: e.timedOut === true,
       // `reason`: set when a backup voice could read on (fallback.js); the background decides.
       reason: failureReason({ code: errorCode(e), status: httpStatus(e.status), timedOut: e.timedOut === true, cancelled: e.cancelled === true },
-        { engine: settings.engine, online: navigator.onLine, whenReached: budgetSettings(settings).whenReached }) });
+        { engine: settings.engine, online: navigator.onLine, whenReached: e.whenReached ?? budgetSettings(settings).whenReached }) });
     failureReported(keyOf(settings, text));
   }
 }
@@ -516,13 +544,21 @@ const PREVIEW_CACHE = 'narro-previews-v1';
 const PREVIEW_CACHE_LIMIT = 100;
 const freePreviews = new Map(); // previewKey -> Blob, the most recent last
 let preview = null; // { controller, url }
-
 function stopPreview() {
+  previewAudio.onended = null;
+  previewAudio.onerror = null;
   preview?.controller.abort();
   previewAudio.pause();
   previewAudio.removeAttribute('src');
   if (preview?.url) URL.revokeObjectURL(preview.url);
   preview = null;
+}
+
+function interruptPreview() {
+  const started = preview?.started;
+  stopPreview();
+  if (!started) return;
+  chrome.runtime.sendMessage({ target: 'pages', type: 'preview-ended' }).catch(() => {});
 }
 
 async function cacheUrl(key) {
@@ -547,9 +583,10 @@ async function keepPreview(key, blob) {
 // 'playback', a synthesis error's code, or with `keptOnly` (settings without a key), 'not-kept' when
 // the preview hasn't been made before.
 async function playPreview({ settings, sampleUrl, persist, keptOnly = false }) {
-  if (current && !audio.paused) return { error: 'Reading is playing.', code: 'reading' };
+  if (current && !current.paused && !current.failed && !audio.ended) return { error: 'Reading is playing.', code: 'reading' };
   stopPreview();
   const mine = { controller: new AbortController() };
+  const cancelled = { error: 'Preview replaced.', code: 'cancelled' };
   preview = mine;
   const sample = safeSampleUrl(sampleUrl);
   let kept = false;
@@ -559,19 +596,19 @@ async function playPreview({ settings, sampleUrl, persist, keptOnly = false }) {
     const text = previewText(settings); // in the voice's language, for Kitten TTS 2
     const key = previewKey(settings, text);
     let blob = freePreviews.get(key) || (persist ? await keptPreview(key).catch(() => null) : null);
+    if (preview !== mine) return cancelled;
     kept = !!blob;
     if (!blob && keptOnly) {
-      if (preview === mine) preview = null;
+      preview = null;
       return { code: 'not-kept' };
     }
     if (!blob) {
       try {
         // A preview a voice makes is speech like any other: counted, and held to the limit.
-        blob = await withinBudget(settings, () => synthesizeCounted(synthesize, settings, text, { signal: mine.controller.signal, measure: clipMs, report }), {
-          check: (voice) => askBudget(voice, { quiet: true }),
-        });
+        blob = await makeSpeech(settings, text, { signal: mine.controller.signal, quiet: true });
       } catch (error) {
-        if (preview === mine) preview = null;
+        if (preview !== mine) return cancelled;
+        preview = null;
         return { error: error.message, code: error.cancelled ? 'cancelled' : error.code, detail: error.detail };
       }
       if (persist) await keepPreview(key, blob).catch(() => {});
@@ -581,25 +618,24 @@ async function playPreview({ settings, sampleUrl, persist, keptOnly = false }) {
         while (freePreviews.size > 20) freePreviews.delete(freePreviews.keys().next().value);
       }
     }
-    if (preview !== mine) return { error: 'Preview replaced.', code: 'cancelled' };
+    if (preview !== mine) return cancelled;
     mine.url = URL.createObjectURL(blob);
     previewAudio.src = mine.url;
   }
   try {
     await previewAudio.play();
   } catch (error) {
-    if (preview === mine) stopPreview();
+    if (preview !== mine) return cancelled;
+    stopPreview();
     return { error: `Couldn't play the preview (${error.message}).`, code: 'playback' };
   }
+  if (preview !== mine) return cancelled;
+  mine.started = true;
+  previewAudio.onended = previewAudio.onerror = () => {
+    if (preview === mine) interruptPreview();
+  };
   return { ok: true, kept };
 }
-
-previewAudio.onended = () => {
-  if (preview?.url) URL.revokeObjectURL(preview.url);
-  preview = null;
-  // To Tellry's pages, so a Preview button can show it has finished.
-  chrome.runtime.sendMessage({ target: 'pages', type: 'preview-ended' }).catch(() => {});
-};
 
 // --- Exporting as MP3 (export-runner.js) --------------------------------------------------------
 // One export at a time, written to a file in Tellry's private storage as it's made (export-file.js),
@@ -696,7 +732,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       playPreview(msg).then(sendResponse, (error) => sendResponse({ error: error.message }));
       return true;
     case 'preview-stop':
-      stopPreview();
+      // A resume can go straight to chrome.tts, with no later command here.
+      if (msg.interrupted) interruptPreview();
+      else stopPreview();
       break;
     case 'pdf-read':
       readPdf(msg).then(sendResponse, (error) => sendResponse({ error: error.message, code: error.code }));
@@ -769,6 +807,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (current && current.fadedPause) {
         current.fadedPause = false;
         if (current.paused) {
+          interruptPreview();
           current.paused = false;
           if (current.ready && !current.failed) void startPlayback(current);
         }
@@ -786,10 +825,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       reportHeard(current);
       break;
     case 'resume':
+      interruptPreview();
       cancelFade();
       audio.volume = 1;
       // If the document was recreated (or the sentence is gone), the caller must re-speak.
-      if (current && current.seq === msg.seq) {
+      if (current && current.seq === msg.seq && (msg.tabId == null || msg.tabId === current.tabId)) {
         const c = current;
         c.fadedPause = false;
         if (c.paused) {
@@ -807,6 +847,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       showPosition();
       break;
     case 'stop':
+      interruptPreview();
       prefetchGeneration++;
       stopAudio();
       // Speech still being made for the stopped reading isn't needed: once it's dropped, an

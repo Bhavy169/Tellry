@@ -235,8 +235,8 @@ budget: {
 }
 ```
 
-`budgetSettings(settings)` checks it (anything odd becomes the default; the limit is capped at
-$100,000). With no limit, nothing about reading changes: the offscreen document asks nothing.
+`budgetSettings(settings)` applies defaults to invalid values and caps the limit at $100,000.
+With no limit, the service worker authorises the clip without opening the usage ledger.
 `stopsAtLimit(whenReached)` is true for `'stop'` and `'fallback'`.
 
 `requiresBudgetCheck(settings)` covers cloud voices and saved speech servers of paid or unknown
@@ -249,10 +249,10 @@ where `level` is `'under'`, `'warning'` (at `warnAt` or more) or `'reached'` (at
 
 ### Enforcement
 
-Before each new clip from a voice that may cost money (cache misses only),
-when a limit is set, the offscreen document asks the service worker. That is every way a paid voice
-makes speech: reading, prefetching, a backup voice (its settings are the reader's, limit included:
-`voice-targets.js targetSettings`), and a preview a voice makes:
+Before each cache miss that may cost money, the offscreen document asks the service worker
+to check the current limit. This covers reading, prefetch, backup voices and synthesised previews.
+A limit enabled after reading began applies to the next request, even if the original clip is still
+loading. The worker can include the current `whenReached` policy with a refusal or failed lookup.
 
 ```js
 chrome.runtime.sendMessage({ target: 'background', type: 'budget-check', engine, quiet })
@@ -299,7 +299,7 @@ The one list of what may leave this computer. Preferences travel flat, as
 | `rate` | number 0.5–3, to a tenth | yes | yes |
 | `skipIncompleteLast`, `autoScroll`, `autoTurnPages`, `earlyPageTurn` | boolean | yes | yes |
 | `openai.model`, `openai.voice`, `elevenlabs.model`, `elevenlabs.voiceId`, `gemini.model`, `gemini.voice`, `openrouter.model`, `openrouter.voice`, `kokoro.voice`, `supertonic.voice`, `piper.voice`, `kitten.voice` | one line, 1–200 characters | yes | yes |
-| `openai.instructions`, `openrouter.instructions` | text up to 4,000 characters | yes | yes |
+| `openai.instructions`, `openrouter.instructions` | text up to 4,096 characters | yes | yes, subject to the sync quota |
 | `supertonic.language` | one of `SUPERTONIC_LANGUAGES` | yes | yes |
 | `kitten.model` | `nano-0.8`, `kitten-2-nano` or `kitten-2-mini` | yes | yes |
 | `kitten.language` | a 2–3 letter code; one the model can't speak reads as English when used | yes | yes |
@@ -317,7 +317,7 @@ The one list of what may leave this computer. Preferences travel flat, as
 | `budget.monthlyLimit`, `budget.warnAt`, `budget.whenReached` | as in spending.js (`whenReached`: `warn`, `stop` or `fallback`) | yes; loosened by a restore only with a yes | no: usage is per computer |
 | `notifyUpdates` | boolean | yes | yes |
 | `speechRules.skipUrls`, `speechRules.skipCitations`, `speechRules.skipParentheticals`, `sleepFadeOut` | boolean | yes | yes |
-| `speechRules.replacements` | up to 200 `{ find, replace, matchCase, wholeWord }` literal rules | yes | yes (dropped if over Chrome's 8 KB sync item quota) |
+| `speechRules.replacements` | up to 200 `{ find, replace, matchCase, wholeWord }` literal rules | yes | yes, stays local if the change exceeds the sync quota |
 | `siteOverrides` | up to 200 `{ host, rate?, voice? }` per-host overrides (validated via `voice-targets.js`, never keys or paid-consent flags) | yes (`localServer` voice overrides only with saved servers; introducing paid/server voices waits for a yes) | no: may name a paid voice or saved server |
 
 Never listed, so never in a backup or in sync: any `apiKey`, `localServer`, `kitten.remembered`
@@ -381,13 +381,17 @@ const { backup, notes } = createBackup(await getSettings(), { servers: false, ve
 download(backupText(backup), backupFileName());
 ```
 
-Without the saved servers, a backup voice on a saved server is left out too, with a note: it names
+Before downloading, `backupText` checks the UTF-8 size of the exact JSON it produces.
+The same 10 MiB limit applies on restore. Older settings with style instructions over 4,096
+characters stay on this computer and the backup notes explain what was left out.
+
+Without the saved servers, a backup voice on a saved server is left out too, with a note. It names
 the server by id, and the id alone could name another server on the computer it's restored to.
 
 ### Restoring one
 
 1. `parseBackup(textOrBytes)` reads the file and checks all of it, changing nothing. It throws a
-   `BackupError` with `code` `'too-large'` (over 512 KB), `'not-json'`, `'not-narro'` or
+   `BackupError` with `code` `'too-large'` (over 10 MiB), `'not-json'`, `'not-narro'` or
    `'newer-version'`, and a message fit to show. Otherwise it returns a preview:
    `{ createdAt, narro, preferences, servers, skipped, counts: { preferences, servers } }`.
    Values that fail their check, settings not on the list, and any key are left out (`skipped`).
@@ -490,9 +494,14 @@ locked the vault notes them as gone (removed at the next unlock); while the keys
 all, servers wait (`held: 'unreadable'`, the agreed list doesn't move on, nothing is sent back over
 the synced list) and preferences still sync.
 
-If the copy would be larger than `QUOTA_BYTES_PER_ITEM` (8 KB), the servers are left out first, then
-the longest text or array preferences (such as large `speechRules.replacements`); `left` names them and they stay as they are on each computer. If
-Chrome refuses a write (quota, rate limit), `error: 'quota'` (or `'unavailable'`) is kept and the
+The sync quota counts the UTF-8 bytes of the item name and the serialised JSON. When a change
+would exceed `QUOTA_BYTES_PER_ITEM` (normally 8 KiB), Tellry tries to keep the earlier server list
+first, then the earlier values for the largest text or array settings. A field with no previous
+value can stay absent. `left` identifies unsent changes. These remain local and keep their
+previous agreed value until they fit. This prevents another computer's unchanged copy from
+undoing local edits or removing a saved server's key.
+
+If Chrome refuses a write (quota, rate limit), `error: 'quota'` (or `'unavailable'`) is kept and the
 agreed values don't move on. If the synced values can't be saved on this computer, `error:
 'settings'` is kept, nothing is sent and nothing taken. Either way the state counts the failures in a
 row (`failures`), and the service worker tries again with the alarm `SYNC_RETRY_ALARM` after

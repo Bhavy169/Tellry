@@ -10,7 +10,7 @@
 import { CATALOG_ENGINES, catalogFor, chosenKey, engineName, targetKey } from './voice-catalog.js';
 import { canReadWith, normaliseTarget, targetSettings, voiceTarget } from './voice-targets.js';
 import { secrets } from './secrets.js';
-import { previewPrefs } from './previews.js';
+import { matchesServerTerms, previewPrefs } from './previews.js';
 import { createVoicePicker, openVoicePickerDialog } from './voice-picker-view.js';
 import { ORDINALS, chainRows, moveFallback, placeFallback, removeFallback } from './fallback-chain.js';
 
@@ -79,14 +79,26 @@ export async function loadLists(settings) {
 }
 
 /** Previews through the background ('preview', 'preview-stop'), and word when one ends. */
-export function previewChannel() {
+export function previewChannel(getSettings, refresh) {
   const ended = new Set();
   const listener = (msg) => {
     if (msg?.target === 'pages' && msg.type === 'preview-ended') for (const fn of ended) fn();
   };
   chrome.runtime.onMessage.addListener(listener);
   return {
-    play: (entry, trigger) => chrome.runtime.sendMessage({ type: 'preview', target: entry.target, trigger, sampleUrl: entry.sampleUrl }),
+    async play(entry, trigger) {
+      // A click can beat the asynchronous catalog refresh. Never transfer it to the new terms.
+      if (entry.engine === 'localServer' && !matchesServerTerms(targetSettings(getSettings(), entry.target), entry.serverTerms)) {
+        await refresh();
+        return { allowed: false, code: 'preview-changed' };
+      }
+      const result = await chrome.runtime.sendMessage({
+        type: 'preview', target: entry.target, trigger, sampleUrl: entry.sampleUrl,
+        ...(entry.serverTerms ? { serverTerms: entry.serverTerms } : {}),
+      });
+      if (result?.code === 'preview-changed') await refresh();
+      return result;
+    },
     stop: () => chrome.runtime.sendMessage({ type: 'preview-stop' }).catch(() => {}),
     onEnded(fn) {
       ended.add(fn);
@@ -103,7 +115,7 @@ export function previewChannel() {
  * refresh after the engines or lists change, sync after the voice changes elsewhere.
  */
 export function attachVoicePicker(host, { getSettings, models = () => ({}), lists = () => ({}), onChoose, onPreviewSettings, popup = false }) {
-  const channel = previewChannel();
+  const channel = previewChannel(getSettings, refresh);
   const settings = getSettings();
   const picker = createVoicePicker(host, {
     entries: [], chosen: chosenKey(settings), prefs: previewPrefs(settings), label: 'Voices', note: 'Loading voices…',
@@ -151,6 +163,7 @@ export function attachFallbackChain(list, status, { getSettings, models = () => 
   const doc = list.ownerDocument;
   let entries = [];
   let left = [];
+  let openPicker = null;
   const say = (text) => { status.textContent = text; };
 
   function render(focus) {
@@ -197,6 +210,7 @@ export function attachFallbackChain(list, status, { getSettings, models = () => 
     const found = await pickerEntries(settings, { models: models(), lists: { ...(await loadLists(settings)), ...lists() } });
     if (mine !== latest) return; // a later refresh has newer settings
     ({ entries, left } = found);
+    openPicker?.update({ entries, prefs: previewPrefs(settings), note: leftNote(left) });
     render();
   }
 
@@ -209,14 +223,16 @@ export function attachFallbackChain(list, status, { getSettings, models = () => 
   async function choose(index) {
     const settings = getSettings();
     const current = settings.fallbacks?.[index];
-    const channel = previewChannel(); // only while the dialog is open
+    const channel = previewChannel(getSettings, refresh); // only while the dialog is open
     const { done, picker } = openVoicePickerDialog(doc, {
       title: `Choose the ${ORDINALS[index]}`, doneLabel: 'Use this voice',
       entries, chosen: current ? targetKey(current) : '', prefs: previewPrefs(settings), note: leftNote(left),
       onPreview: channel.play, onStopPreview: channel.stop,
     });
+    openPicker = picker;
     const off = channel.onEnded(() => picker.previewEnded());
     const entry = await done;
+    openPicker = null;
     off();
     channel.stop();
     channel.close();

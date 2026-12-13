@@ -14,6 +14,7 @@ async function eventually(check, what, timeout = 8000) {
 }
 import { profileSecretId, STORE_KEY } from '../src/secrets.js';
 import { KOKORO_VOICES } from '../src/settings.js';
+import { MAX_STYLE_INSTRUCTIONS, checkPreferences } from '../src/preferences.js';
 
 // The 1.7 settings page as built, saving only what was edited on it (settings.js settingsCopy) and
 // changing a server's key with its settings, over the real key vault. Every page is a tab of one
@@ -63,6 +64,22 @@ const moveP1 = (profile, to) => profile.keyStore.writeSettingsAndKeys((s) => ({
   },
   forget: [P1],
 }));
+
+test('style instruction inputs match both portability limits and show legacy text intact', async () => {
+  const instructions = 'a'.repeat(MAX_STYLE_INSTRUCTIONS + 1);
+  const profile = await browserProfile({ settings: { openai: { instructions }, openrouter: { instructions } } });
+  const page = await open(profile);
+  for (const path of ['openai.instructions', 'openrouter.instructions']) {
+    const input = page.$(`textarea[data-key="${path}"]`);
+    assert.equal(input.value, instructions, 'opening settings must not truncate an existing value');
+    assert.equal(input.maxLength, MAX_STYLE_INSTRUCTIONS);
+    for (const scope of ['backup', 'sync']) {
+      const atLimit = 'x'.repeat(input.maxLength);
+      assert.equal(checkPreferences({ [path]: atLimit }, scope).values[path], atLimit);
+      assert.equal(checkPreferences({ [path]: instructions }, scope).skipped, 1);
+    }
+  }
+});
 
 // --- Two pages, the popup, and changes made elsewhere ---------------------------------------------
 

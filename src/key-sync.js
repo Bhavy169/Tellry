@@ -47,25 +47,25 @@ export async function syncedKeys({ local, sync }) {
  * Encrypts the API keys here with `passphrase` and puts them in Chrome sync, replacing any keys
  * there. Throws KeyFileError 'sync-off', 'weak-passphrase', 'no-keys', 'locked', 'unreadable',
  * 'too-large' (too many server keys for one sync item) or 'unavailable'.
+ * `from` may be a name or an async function looking it up under the same lock.
  * @returns {Promise<{ keys: number, servers: number }>}
  */
-export async function sendKeysToSync({
+export function sendKeysToSync({
   local, sync, passphrase, servers = true, from = '', now = Date.now(), iterations, keys, locks = defaultLocks(),
 } = {}) {
-  if (!(await prefSyncOn(local))) throw syncOff();
-  if (typeof passphrase !== 'string' || [...passphrase].length < SYNC_PASSPHRASE_MIN_LENGTH) {
-    throw new KeyFileError('weak-passphrase', `For keys kept in Chrome sync, use a passphrase of at least ${SYNC_PASSPHRASE_MIN_LENGTH} characters.`);
-  }
-  const { file, counts } = await exportKeys(passphrase, { servers, now, ...(iterations ? { iterations } : {}), ...(keys ? { keys } : {}) });
-  const item = { v: VERSION, from: String(from).slice(0, 40), at: now, file };
-  // Chrome counts an item's bytes, not its characters (a computer's name may not be ASCII).
-  if (new TextEncoder().encode(KEYS_SYNC_ITEM + JSON.stringify(item)).length > (sync.QUOTA_BYTES_PER_ITEM || DEFAULT_ITEM_QUOTA)) {
-    throw new KeyFileError('too-large', 'Too many keys for Chrome sync. Leave out the servers\' keys, or use a keys file.');
-  }
-  // Encrypting takes a moment, and sync may have been turned off meanwhile: it's checked again, and
-  // the keys written, in the same hold as turning sync off (pref-sync.js disableSync), so keys can't
-  // land in Chrome sync after it was turned off and their copy deleted.
-  await withLock(SYNC_LOCK, async () => {
+  // Queue before the first await. A later Remove or Turn off must follow the whole upload,
+  // including the computer name lookup, vault read and encryption.
+  return withLock(SYNC_LOCK, async () => {
+    if (!(await prefSyncOn(local))) throw syncOff();
+    if (typeof passphrase !== 'string' || [...passphrase].length < SYNC_PASSPHRASE_MIN_LENGTH) {
+      throw new KeyFileError('weak-passphrase', `For keys kept in Chrome sync, use a passphrase of at least ${SYNC_PASSPHRASE_MIN_LENGTH} characters.`);
+    }
+    const name = typeof from === 'function' ? await from() : from;
+    const { file, counts } = await exportKeys(passphrase, { servers, now, ...(iterations ? { iterations } : {}), ...(keys ? { keys } : {}) });
+    const item = { v: VERSION, from: String(name).slice(0, 40), at: now, file };
+    if (new TextEncoder().encode(KEYS_SYNC_ITEM + JSON.stringify(item)).length > (sync.QUOTA_BYTES_PER_ITEM || DEFAULT_ITEM_QUOTA)) {
+      throw new KeyFileError('too-large', 'Too many keys for Chrome sync. Leave out the servers\' keys, or use a keys file.');
+    }
     if (!(await prefSyncOn(local))) throw syncOff();
     try {
       await sync.set({ [KEYS_SYNC_ITEM]: item });
@@ -74,8 +74,8 @@ export async function sendKeysToSync({
         ? new KeyFileError('too-large', 'Chrome sync has no room for the keys. Leave out the servers\' keys, or use a keys file.')
         : new KeyFileError('unavailable', 'Chrome sync didn\'t take the keys. Try again later.');
     }
+    return counts;
   }, locks);
-  return counts;
 }
 
 /**

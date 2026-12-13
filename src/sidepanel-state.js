@@ -2,6 +2,7 @@
 // No DOM, no chrome.* APIs, so every rule is testable on its own.
 
 import { googleDocAt, sameDoc } from './google-docs.js';
+import { pageIdentity } from './page-identity.js';
 import { readerPosition } from './reader-state.js';
 
 export const SIDEPANEL_TABS = Object.freeze(['transcript', 'queue', 'recent']);
@@ -50,7 +51,7 @@ export function shouldAutoScroll({ follow, pausedByScroll, activeSentenceIndex, 
 }
 
 /**
- * Validates a URL for Continue Listening Resume: only `http:` and `https:` URLs are allowed,
+ * Validates a recent page's address: only `http:` and `https:` URLs are allowed,
  * preventing `javascript:`, `data:`, or internal `chrome:` URLs from ever being opened.
  */
 export function safeResumeUrl(url) {
@@ -66,33 +67,31 @@ export function safeResumeUrl(url) {
   }
 }
 
-/** Normalizes an http(s) URL for matching an already-open tab (drops `#fragment`). */
+/** Normalizes an http(s) URL for matching an already-open tab. */
 export function normalizeUrlForMatch(url) {
   const safe = safeResumeUrl(url);
-  if (!safe) return '';
-  const parsed = new URL(safe);
-  parsed.hash = '';
-  return parsed.href;
+  return safe ? pageIdentity(safe) : '';
 }
 
 /**
- * Finds an existing open tab matching `targetUrl` so Resume focuses it instead of duplicating it.
- * Checks exact match first, then Google Doc id+tab match, then URL match ignoring `#fragment`.
+ * Checks exact match first, then Google Doc id+tab match, then page identity.
  */
 export function findMatchingTab(tabs, targetUrl) {
   const safe = safeResumeUrl(targetUrl);
   if (!safe || !Array.isArray(tabs) || !tabs.length) return null;
-  const exact = tabs.find((tab) => tab && Number.isInteger(tab.id) && tab.url === safe);
+  const candidates = tabs.filter((tab) => Number.isInteger(tab?.id));
+  const address = (tab) => tab.pendingUrl || tab.url;
+  const exact = candidates.find((tab) => address(tab) === safe);
   if (exact) return exact;
 
   const targetDoc = googleDocAt(safe);
   if (targetDoc) {
-    const docMatch = tabs.find((tab) => tab && Number.isInteger(tab.id) && sameDoc(targetDoc, googleDocAt(tab.url || '')));
+    const docMatch = candidates.find((tab) => sameDoc(targetDoc, googleDocAt(address(tab))));
     if (docMatch) return docMatch;
   }
 
   const normalized = normalizeUrlForMatch(safe);
-  return tabs.find((tab) => tab && Number.isInteger(tab.id) && normalizeUrlForMatch(tab.url || '') === normalized) ?? null;
+  return candidates.find((tab) => normalizeUrlForMatch(address(tab)) === normalized) ?? null;
 }
 
 /** Display title for a Continue Listening entry or active tab, safely falling back to its address. */

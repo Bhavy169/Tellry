@@ -367,8 +367,12 @@ try {
   await settings.waitForFunction(() => !document.querySelector('#section-usage').hidden && document.querySelector('#tab-usage').getAttribute('aria-selected') === 'true', { timeout: 10000 });
   console.log(`The spending limit reached, a server marked Paid: nothing sent; "${stopped.text.replace(/ Raise.*$/, '')}" (${stopped.where}), and its button opened Usage & spend`);
   await click(settings, '#tab-export');
-  if (stopped.where === 'row') await click(settings, button('Delete: Short'));
-  else await click(settings, '#export-dismiss');
+  if (stopped.where === 'row') {
+    await click(settings, button('Delete: Short'));
+    // Deletion is asynchronous. Finish it before counting files for the next quotes.
+    await until(() => settings.evaluate(async () =>
+      !(await chrome.storage.session.get('exportFiles')).exportFiles?.length), 'stopped export removed from session');
+  } else await click(settings, '#export-dismiss');
   await settings.evaluate(() => chrome.storage.local.remove('usage'));
   await setVoice({ localServerProfiles: [], activeLocalProfile: null, budget: { monthlyLimit: 0, warnAt: 0.8, whenReached: 'warn' } });
 

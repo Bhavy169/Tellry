@@ -87,13 +87,17 @@ function signature(surfaces) {
 
 // Kindle's own "next page" control; the label is localized on some storefronts, the id is not.
 const NEXT_PAGE = '#kr-chevron-right, button[aria-label="Next page"]';
+const turnKeys = new WeakSet();
 
 function pressNextPage() {
   const next = document.querySelector(NEXT_PAGE);
   if (next && !next.disabled && next.checkVisibility?.() !== false) return press(next);
   const key = { key: 'ArrowRight', code: 'ArrowRight', keyCode: 39, which: 39, bubbles: true, cancelable: true };
-  (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', key));
-  (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keyup', key));
+  for (const type of ['keydown', 'keyup']) {
+    const event = new KeyboardEvent(type, key);
+    turnKeys.add(event);
+    (document.activeElement || document.body).dispatchEvent(event);
+  }
 }
 
 /**
@@ -218,6 +222,7 @@ export function createKindleReader(onChange) {
   }
 
   return {
+    isTurnKey: (event) => turnKeys.has(event),
     /**
      * Turns to the next page and waits until a different page has settled. Resolves false if
      * nothing changed (end of the book). If the tab is hidden and Kindle doesn't draw the new page

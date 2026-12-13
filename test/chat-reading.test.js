@@ -127,6 +127,65 @@ for (const [name, site] of Object.entries(SITES)) {
   });
 }
 
+async function finishDraft(page) {
+  const range = page.window.document.createRange();
+  range.selectNodeContents(page.$('[role=textbox]'));
+  page.window.getSelection().addRange(range);
+  page.control('selection');
+  await until(() => page.spoken().length === 1, 'selected draft');
+  const [draft] = page.spoken();
+  assert.equal(draft.text, DRAFT);
+  page.event({ event: 'started', seq: draft.seq });
+  page.event({ event: 'ended', seq: draft.seq });
+  page.window.getSelection().removeAllRanges();
+  assert.equal(page.status(), 'idle');
+}
+
+test('a finished draft is excluded from a new page reading and its MP3 quote', async () => {
+  const page = chatPage(SITES.discord);
+  try {
+    await finishDraft(page);
+    const exported = await plain(page.deliver({ type: 'reading-sentences' }));
+    assert.deepEqual(exported.sentences.map(s => s.text), [FIRST, LAST]);
+    assert.equal(page.spoken().length, 1, 'the quote did not speak');
+    page.control('toggle'); // popup Read this page
+    await until(() => page.spoken().length === 2, 'page reading');
+    const [, next] = page.spoken();
+    assert.deepEqual([next.text, ...next.prefetch], [FIRST, LAST]);
+    const report = page.messages.filter(m => m.type === 'reader-transcript').at(-1);
+    assert.equal(report.source, 'page');
+    assert.ok(!JSON.stringify(report).includes(DRAFT));
+  } finally {
+    page.control('stop');
+    page.dom.window.close();
+  }
+});
+
+for (const stop of [false, true]) {
+  test(`a same-tab chat switch expires the draft${stop ? ' after Stop' : ' while idle'} and exports only the new conversation`, async () => {
+    const page = chatPage(SITES.discord);
+    try {
+      await finishDraft(page);
+      if (stop) page.control('stop');
+      page.window.history.pushState(null, '', '/channels/@me/456');
+      page.$('[data-first]').textContent = 'New conversation.';
+      const quote = async () => (await plain(page.deliver({ type: 'reading-sentences' }))).sentences.map(s => s.text);
+      assert.deepEqual(await quote(), ['New conversation.', LAST]);
+      page.$('[data-last]').textContent = 'Another reply.';
+      assert.deepEqual(await quote(), ['New conversation.', 'Another reply.']);
+      assert.equal(page.spoken().length, 1);
+      if (!stop) {
+        page.$('#ai-reader-host').shadowRoot.querySelector('.play').click();
+        await until(() => page.spoken().length === 2, 'Play in the new chat');
+        assert.equal(page.spoken()[1].text, 'New conversation.');
+      }
+    } finally {
+      page.control('stop');
+      page.dom.window.close();
+    }
+  });
+}
+
 // --- A chat drawing its text again ----------------------------------------------------------------
 
 // Starts reading and plays the first clip up to its second word ("copper").
@@ -403,6 +462,38 @@ test('a message drawn again with its sentence twice, so it can’t be told which
     page.dom.window.close();
   }
 });
+
+for (const [ending, extra] of [[false, ''], [true, ''], [false, ' Yes.'], [true, ' Yes.']]) {
+  test(`editing the first repeated sentence pauses without skipping the instruction${extra ? ' with a new duplicate' : ''}${ending ? ' as the clip ends' : ''}`, async () => {
+    const site = SITES.discord;
+    const page = chatPage(site, { rows: site.row('1', '<p data-first>Yes. Keep this important step. Yes. Last step.</p>') });
+    try {
+      page.control('toggle');
+      await until(() => page.spoken().length === 1, 'first Yes');
+      const [{ seq, text }] = page.spoken();
+      assert.equal(text, 'Yes.');
+      page.event({ event: 'started', seq });
+      const revised = 'No. Keep this important step. Yes. Last step.' + extra;
+      page.$('[data-first]').textContent = revised;
+      await Promise.resolve(); // let the observer see the edit, before its delayed check
+      if (ending) page.event({ event: 'ended', seq });
+      await until(() => page.status() === 'paused' || page.spoken().length > 1, 'edit check');
+      assert.equal(page.status(), 'paused');
+      assert.equal(page.shown('sentence'), null);
+      assert.equal(page.spoken().length, 1);
+      const transcript = () => page.messages.filter(m => m.type === 'reader-transcript').at(-1).sentences;
+      assert.equal(transcript()[1].text, 'Keep this important step.');
+      page.control('toggle');
+      await until(() => page.spoken().length === 2, 'reading the edited sentence');
+      // "No." can be parsed as an abbreviation and joined to the instruction.
+      assert.match(page.spoken()[1].text, /^No\./);
+      assert.equal(Array.from(transcript(), s => s.text).join(' '), revised);
+    } finally {
+      page.control('stop');
+      page.dom.window.close();
+    }
+  });
+}
 
 const textNodes = (el) => {
   const walker = el.ownerDocument.createTreeWalker(el, 4 /* NodeFilter.SHOW_TEXT */);

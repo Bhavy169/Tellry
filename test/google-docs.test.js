@@ -51,11 +51,12 @@ test("a document's tab and name", () => {
   assert.equal(sameDoc(tab, other), false);
   assert.equal(sameDoc(doc, other), false);
   assert.equal(sameDoc(doc, googleDocAt(DOCS + '/edit?authuser=1')), false);
-  assert.equal(sameDoc(tab, doc), false);
+  assert.equal(sameDoc(tab, doc), true);
   assert.equal(sameDoc(doc, googleDocAt(`${DOCS.replace(ID, ID.replace('A', 'B'))}/edit`)), false);
   assert.equal(sameDoc(doc, null), false);
-  assert.equal(docKey(doc), `gdoc:${ID}`);
+  assert.equal(docKey(doc), docKey(tab));
   assert.equal(docKey(tab), `gdoc:${ID}:t.0`);
+  assert.equal(docKey(other), `gdoc:${ID}:t.xyz`);
   assert.equal(docTitle('Trip notes - Google Docs'), 'Trip notes');
   assert.equal(docTitle('Google Docs'), 'Google Docs');
 });

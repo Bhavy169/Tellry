@@ -41,12 +41,27 @@ function page(engine) {
   return {
     close: () => dom.window.close(),
     control: (action) => message({ type: 'control', action }),
-    event: (event, seq) => message({ type: 'tts-event', event, seq }),
+    event: (event, seq, extra) => message({ type: 'tts-event', event, seq, ...extra }),
     speaks,
     sentSince: (count) => messages.slice(count).filter((m) => m.type === 'speak' || m.type === 'resume').map(({ type, seq, text }) => ({ type, seq, text })),
     count: () => messages.length,
   };
 }
+
+test('a clip ending during the timed fade holds the next paragraph until Play', async (t) => {
+  const p = page('kokoro');
+  t.after(() => p.close());
+  p.control('toggle');
+  await t.waitFor(() => assert.equal(p.speaks().length, 1));
+  const { seq } = p.speaks()[0];
+  p.event('started', seq);
+  p.event('ended', seq, { pauseAtEnd: true });
+  await wait(350);
+  assert.equal(p.speaks().length, 1);
+  p.control('toggle');
+  await t.waitFor(() => assert.equal(p.speaks().length, 2));
+  assert.equal(p.speaks()[1].text, 'Wild swans return to the valley.');
+});
 
 for (const engine of ['kokoro', 'system']) {
   test(`${engine}: Play after pausing in the silence between paragraphs reads the next paragraph`, async () => {

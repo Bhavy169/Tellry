@@ -5,6 +5,8 @@ import { fakeChrome } from './helpers/fake-chrome.js';
 import { fakeArea } from './helpers/fake-storage.js';
 import { readFileSync } from 'node:fs';
 import { USAGE_KEY, dayKey, newRecordId } from '../src/usage.js';
+import { voiceIdentity } from '../src/voice-targets.js';
+import { getSettings } from '../src/settings.js';
 
 const MODELS = readFileSync(new URL('../src/models.json', import.meta.url), 'utf8');
 
@@ -70,6 +72,19 @@ test('Usage: a system voice sentence is counted when it starts, with no model an
   assert.equal(today['system|'].ms, 0);
 });
 
+test('private tabs never copy article or OCR text into the ordinary reader cache', async (t) => {
+  const sender = senders.tab(55);
+  sender.tab.incognito = true;
+  t.mock.method(fake.chrome.tabs, 'get', async () => sender.tab);
+  const session = fake.chrome.storage.session;
+  const before = await session.get(null);
+  const article = await send({ type: 'open-reader', tabId: 55 }, senders.options);
+  const ocr = await send({ type: 'open-ocr-reader', blocks: [{ kind: 'p', text: 'Private sample' }] }, sender);
+  assert.equal(article.code, 'private-reader');
+  assert.equal(ocr.code, 'private-reader');
+  assert.deepEqual(await session.get(null), before);
+});
+
 test('Usage: a system voice counts the time it spoke as heard, leaving out pauses', async (t) => {
   await local.set({ settings: { engine: 'system', rate: 2 } });
   await send({ type: 'speak', seq: 2, text: 'Another sentence.' }, senders.tab(5));
@@ -83,6 +98,7 @@ test('Usage: a system voice counts the time it spoke as heard, leaving out pause
   options.onEvent({ type: 'pause' });
   clock += 300; // paused: not heard
   options.onEvent({ type: 'resume' });
+  assert.equal(fake.sentToTabs.at(-1).msg.event, 'started', 'resume clears the loading indicator');
   clock += 60;
   options.onEvent({ type: 'end' });
   options.onEvent({ type: 'end' }); // told once, however many end events arrive
@@ -216,13 +232,15 @@ test('Spending: losing session storage for a notice preserves the stop decision'
 });
 
 test('Spending: a failed ledger read cannot approve a cloud request', async (t) => {
+  await local.set({ settings: { engine: 'gemini', budget: { monthlyLimit: 10, whenReached: 'stop' } } });
   const get = local.get;
   t.mock.method(local, 'get', (key) => {
     if (key === USAGE_KEY) throw new Error('storage unavailable');
     return get(key);
   });
   const answer = await send({ target: 'background', type: 'budget-check', engine: 'gemini' }, senders.offscreen);
-  assert.deepEqual(answer, { unavailable: true });
+  assert.deepEqual(answer, { unavailable: true, whenReached: 'stop' });
+  await local.set({ settings: { engine: 'gemini' } });
 });
 
 // Sync reconciles a second after a change; these wait a little longer.
@@ -235,13 +253,12 @@ test('Sync: while off, the worker never touches chrome.storage.sync, on start or
   assert.equal(syncCalls, 0);
 });
 
-test('Sync: once on, a change to the settings reaches the synced copy, without keys', async () => {
+test('Sync: once on, a change to the settings reaches the synced copy, without keys', async (t) => {
   await local.set({ prefSync: { enabled: true } });
   const settings = (await local.get('settings')).settings ?? {};
   await local.set({ settings: { ...settings, rate: 1.7, openai: { ...settings.openai, apiKey: 'CANARY-KEY' } } });
-  await afterSync();
+  await t.waitFor(() => assert.equal(sync.peek('narroPrefs')?.prefs.rate, 1.7), { timeout: 8000 });
   const item = sync.peek('narroPrefs');
-  assert.equal(item?.prefs.rate, 1.7);
   assert.ok(!JSON.stringify(item).includes('CANARY-KEY'));
   await local.set({ prefSync: { enabled: false } });
 });
@@ -380,6 +397,18 @@ test('Theme colour: the toolbar icon is drawn when a colour is chosen, and the p
   assert.deepEqual(icons[1], { path: { 16: 'icons/icon-16.png', 32: 'icons/icon-32.png' } });
 });
 
+test('a status check during late alarm delivery cannot cancel the pending sleep pause', async t => {
+  const { timer } = await send({ type: 'sleep-timer-set', mode: 'minutes', minutes: 1, fadeOut: false }, senders.options);
+  const endsAt = Date.now() - 10;
+  await fake.chrome.storage.session.set({ sleepTimer: { ...timer, endsAt }, readerTab: 5, readerState: { tabId: 5, status: 'playing' } });
+  assert.equal((await send({ type: 'sleep-timer-status' }, senders.options)).timer, null);
+  assert.ok(fake.chrome.alarms.scheduled.has('tellry-sleep-timer'));
+  const before = fake.sentToTabs.length;
+  for (const fn of fake.chrome.alarms.onAlarm.listeners) fn({ name: 'tellry-sleep-timer', scheduledTime: endsAt });
+  await t.waitFor(() => assert.ok(fake.sentToTabs.slice(before).some(({ msg }) =>
+    msg.action === 'pause' && msg.reason === 'sleep-timer')));
+});
+
 test('Sleep timer: set, status, extend, clear, and alarm fade-pause preserve reading position', async () => {
   await fake.chrome.storage.session.set({ readerTab: 5, readerState: { tabId: 5, status: 'playing', title: 'Page' } });
   const setRes = await send({ type: 'sleep-timer-set', mode: 'minutes', minutes: 15 }, senders.options);
@@ -394,6 +423,9 @@ test('Sleep timer: set, status, extend, clear, and alarm fade-pause preserve rea
   const extRes = await send({ type: 'sleep-timer-extend', minutes: 5 }, senders.options);
   assert.equal(extRes.ok, true);
   assert.ok(extRes.timer.endsAt > setRes.timer.endsAt);
+  for (const fn of fake.chrome.alarms.onAlarm.listeners) fn({ name: 'tellry-sleep-timer', scheduledTime: setRes.timer.endsAt });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await send({ type: 'sleep-timer-status' }, senders.options)).timer.endsAt, extRes.timer.endsAt);
 
   // Fire the sleep timer alarm: offscreen gets fade-pause, reading tab gets pause, timer clears.
   const beforeTabs = fake.sentToTabs.length;
@@ -440,6 +472,151 @@ test('Per-site overrides: background applies host rate/voice override and enforc
     fake.chrome.permissions.contains = realContains;
     await local.set({ settings: { engine: 'gemini' } });
   }
+});
+
+test('the free-voice retry replaces only the site voice, preserves its rate and cannot dispatch a cloud clip', async () => {
+  const sender = { ...senders.tab(9), url: 'https://cloud.example.org/post' };
+  const override = { host: 'cloud.example.org', rate: 1.7, voice: { engine: 'openai', options: {} } };
+  const previous = local.peek('settings');
+  try {
+    for (const engine of ['kokoro', 'system', 'gemini']) {
+      await local.set({ settings: { engine, siteOverrides: [override] } });
+      assert.match((await send({ type: 'use-free-voice', expectedFreeEngine: 'system' }, sender)).error, /changed/);
+      assert.equal(local.peek('settings').siteOverrides[0].voice.engine, 'openai');
+      const result = await send({ type: 'use-free-voice', expectedFreeEngine: 'kokoro' }, sender);
+      assert.deepEqual(result, { ok: true, engine: 'kokoro' });
+      const saved = local.peek('settings');
+      assert.equal(saved.engine, engine);
+      assert.equal(saved.siteOverrides[0].voice.engine, 'kokoro');
+      assert.equal(saved.siteOverrides[0].rate, 1.7);
+      const request = { type: 'speak', seq: 199, text: 'Retry.', expectedFreeEngine: result.engine };
+      const before = fake.runtimeMessages.length;
+      await send(request, sender);
+      await local.set({ settings: { engine, siteOverrides: [override] } });
+      assert.match((await send(request, sender)).error, /changed/);
+      const dispatched = fake.runtimeMessages.slice(before).filter(m => m.cmd === 'speak');
+      assert.deepEqual(dispatched.map(m => m.settings.engine), ['kokoro']);
+    }
+  } finally {
+    await send({ type: 'stop' }, sender);
+    await local.set({ settings: previous });
+  }
+});
+
+test('a natural end during sleep fade pauses at that boundary, unless the timer was renewed', async (t) => {
+  let resolveFade;
+  t.mock.method(fake.chrome.runtime, 'sendMessage', async (msg) => {
+    if (msg.cmd === 'fade-pause') return new Promise(resolve => { resolveFade = resolve; });
+    return { ok: true };
+  });
+  for (const renew of [false, true]) {
+    resolveFade = null;
+    const before = fake.sentToTabs.length;
+    const set = () => send({ type: 'sleep-timer-set', mode: 'minutes', minutes: 1, fadeOut: true }, senders.options);
+    await set();
+    for (const fn of fake.chrome.alarms.onAlarm.listeners) fn({ name: 'tellry-sleep-timer' });
+    await t.waitFor(() => assert.ok(resolveFade));
+    if (renew) await set();
+    resolveFade({ ended: { tabId: 9, seq: 42 } });
+    const ends = () => fake.sentToTabs.slice(before).filter(m => m.msg.event === 'ended');
+    await t.waitFor(() => assert.ok(ends().length));
+    assert.deepEqual(ends(), [{ tabId: 9, msg: { type: 'tts-event', event: 'ended', seq: 42, pauseAtEnd: !renew } }]);
+  }
+  await send({ type: 'sleep-timer-clear' }, senders.options);
+});
+
+test('Pause during backup startup prevents dispatch even if the player becomes ready afterwards', async (t) => {
+  const session = fake.chrome.storage.session;
+  const target = { engine: 'kokoro', options: { voice: 'af_bella' } };
+  await local.set({ settings: { engine: 'kokoro', kokoro: { voice: 'af_heart' }, fallbacks: [target] } });
+  await session.set({ readerTab: 9, readingFallback: { tabId: 9, target, primary: voiceIdentity(await getSettings()) } });
+  let ready;
+  t.mock.method(fake.chrome.runtime, 'getContexts', async () => {
+    if (ready) return [{}];
+    return new Promise(resolve => { ready = () => resolve([{}]); });
+  });
+  const before = fake.runtimeMessages.length;
+  const starting = send({ type: 'speak', seq: 23, text: 'First sentence.' }, senders.tab(9));
+  await t.waitFor(() => assert.ok(ready));
+  await send({ type: 'pause' }, senders.tab(9));
+  ready();
+  await starting;
+  const commands = fake.runtimeMessages.slice(before).map(m => m.cmd);
+  assert.ok(commands.includes('pause'));
+  assert.ok(!commands.includes('speak'));
+  await send({ type: 'stop' }, senders.tab(9));
+});
+
+test('a removed backup cannot resume its paused audio even when the main engine is the same', async () => {
+  const session = fake.chrome.storage.session;
+  const target = { engine: 'kokoro', options: { voice: 'af_bella' } };
+  const main = { engine: 'kokoro', kokoro: { voice: 'af_heart' } };
+  await local.set({ settings: { ...main, fallbacks: [target] } });
+  await session.set({ readerTab: 9, readingFallback: { tabId: 9, target, primary: voiceIdentity(await getSettings()) } });
+  await send({ type: 'speak', seq: 24, text: 'Another sentence.' }, senders.tab(9));
+  assert.equal(fake.runtimeMessages.findLast(m => m.cmd === 'speak').settings.kokoro.voice, 'af_bella');
+  await send({ type: 'pause' }, senders.tab(9));
+  await local.set({ settings: main });
+  const before = fake.runtimeMessages.length;
+  assert.deepEqual(await send({ type: 'resume', seq: 24 }, senders.tab(9)), { resumed: false });
+  assert.equal(fake.runtimeMessages.slice(before).some(m => m.cmd === 'resume'), false);
+  await send({ type: 'stop' }, senders.tab(9));
+});
+
+test('Pause overtakes Resume when only the stored clip identifies the speaking tab', async (t) => {
+  const sender = senders.tab(9);
+  await fake.chrome.storage.session.set({ readerTab: 9 });
+  await send({ type: 'stop' }, sender);
+  await local.set({ settings: { engine: 'kokoro' } });
+  await fake.chrome.storage.session.set({ readerTab: 9, readingSpeech: { tabId: 9, seq: 10, voice: voiceIdentity(await getSettings()) } });
+  const commands = [];
+  let finish;
+  t.mock.method(fake.chrome.runtime, 'sendMessage', async (msg) => {
+    commands.push(msg.cmd);
+    if (msg.cmd === 'preview-stop') await new Promise(resolve => { finish = resolve; });
+    return { resumed: true };
+  });
+  const pending = send({ type: 'resume', seq: 10 }, sender);
+  await t.waitFor(() => assert.ok(finish));
+  await send({ type: 'pause' }, sender);
+  finish();
+  assert.equal((await pending).resumed, false);
+  assert.ok(!commands.includes('resume'));
+  await fake.chrome.storage.session.remove(['readerTab', 'readingSpeech']);
+});
+
+test('resume stops previews and invalidates a pending request before new audio is requested', async (t) => {
+  const commands = [];
+  let answer;
+  await fake.chrome.storage.session.set({ readerTab: 9, readerState: { tabId: 9, status: 'paused' } });
+  await local.set({ settings: { engine: 'kokoro' } });
+  await send({ type: 'speak', seq: 7, text: 'Reading.' }, senders.tab(9));
+  await send({ type: 'pause' }, senders.tab(9));
+  t.mock.method(fake.chrome.runtime, 'sendMessage', async (msg) => {
+    commands.push(msg.cmd);
+    if (msg.cmd === 'preview' && msg.keptOnly) return new Promise(resolve => { answer = resolve; });
+    return { resumed: true };
+  });
+  const preview = send({ type: 'preview', trigger: 'explicit' }, senders.options);
+  await t.waitFor(() => assert.ok(answer));
+  await send({ type: 'resume', seq: 7 }, senders.tab(9));
+  answer({ code: 'not-kept' });
+  assert.equal((await preview).code, 'cancelled');
+  assert.deepEqual(commands.slice(-3), ['preview', 'preview-stop', 'resume']);
+  await fake.chrome.storage.session.remove(['readerTab', 'readerState', 'readingSpeech']);
+});
+
+test('position messages from separate tabs share the same store and ignore incognito senders', async () => {
+  const write = (key, sender, entry = { index: 1, sentence: 'abc', time: 1 }) =>
+    send({ type: 'write-position', entry, key }, sender);
+  const a = senders.tab(1), b = senders.tab(2);
+  await Promise.all([write('a', a), write('b', b)]);
+  assert.deepEqual(Object.keys(local.peek('positions')).sort(), ['a', 'b']);
+  await write('a', { ...a, tab: { ...a.tab, incognito: true } }, null);
+  assert.ok(local.peek('positions').a);
+  await Promise.all([write('a', a, null), write('c', b)]);
+  assert.deepEqual(Object.keys(local.peek('positions')).sort(), ['b', 'c']);
+  await local.remove('positions');
 });
 
 test('Global commands: stop-reading stops the reading tab', async () => {

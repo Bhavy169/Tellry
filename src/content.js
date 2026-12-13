@@ -1,18 +1,20 @@
 // Content script: builds the reading list, drives sentence-by-sentence playback,
 // highlights the current sentence and shows the floating player.
-import { buildSentences, extractBlocks, isCompleteSentence, sentenceAt, sentencesIn, sentencesOf } from './text.js';
+import { buildSentences, extractBlocks, isCompleteSentence, sentenceAt, sentencesIn, sentencesOf, trailingClosures } from './text.js';
 import { automaticText } from './reading-scope.js';
 import { chatSite } from './chat.js';
 import { anchored, relocate } from './rebind.js';
 import { readerBlocks } from './reader-doc.js';
-import { getSettings, speechFields, GEMINI_VOICES, KITTEN_VOICES, KOKORO_VOICES, OPENAI_VOICES, SUPERTONIC_VOICES } from './settings.js';
+import { getSettings, GEMINI_VOICES, KITTEN_VOICES, KOKORO_VOICES, OPENAI_VOICES, SUPERTONIC_VOICES } from './settings.js';
+import { voiceIdentity } from './voice-targets.js';
 import { createKindleReader, isKindleUrl, visualSentenceAt } from './kindle.js';
 import { selectScreenRegion, findTargetImage, visibleImageRect, waitTwoFrames } from './ocr-overlay.js';
 import { ocrResultToSentences } from './ocr-text.js';
-import { docKey, docTitle, googleDocAt, readGoogleDoc, sameDoc } from './google-docs.js';
+import { docKey, docTitle, googleDocAt, legacyDocKey, readGoogleDoc, sameDoc } from './google-docs.js';
 import { createDocsHighlighter } from './google-docs-highlight.js';
 import { chunkBounds, chunkEnd, chunkLimits, chunkText, sentenceAtFraction, sentenceEndFraction, startsNewBlock } from './chunks.js';
-import { pageKey, loadPosition, savePosition, clearPosition, findPosition } from './positions.js';
+import { pageKey, loadPosition, positionEntry, findPosition, fingerprint } from './positions.js';
+import { usesFragmentRoute } from './page-identity.js';
 import { PAGE_SHORTCUTS } from './shortcuts.js';
 import { charOffsets, paragraphIndexAt, paragraphStart, paragraphsOf, readingPosition } from './paragraphs.js';
 import { buildTranscriptSentences, detectSource } from './transcript-store.js';
@@ -58,7 +60,7 @@ function main() {
     sentences: [],
     idx: 0,
     seq: 0,
-    chunk: null, // { start, end }: sentences in the clip being spoken
+    chunk: null, // { start, end, map, audioKey }: no audioKey until a clip is requested, or after it fails
     endedSeq: 0, // the last clip heard to the end: Play after a pause there reads on from the next one
     status: 'idle', // idle | loading | playing | paused
     rate: 1,
@@ -71,7 +73,7 @@ function main() {
     error: null, // { category, status } of the problem the player shows, for its report
     disconnected: false, // Tellry was updated or reloaded: this player can only close
     fallback: null, // { engine, options, notice, sticky }: a backup voice reading on (background.js)
-    decision: null, // { ask, card }: a question about a backup that may cost money, waiting for the reader
+    decision: null, // { ask, card, paused, answering }: consent for a backup that may cost money
     toMain: false, // the next clip goes back to the main voice (fallback.js fallbackPrefs goBack)
     words: null, // the clip's word timings (word-timing.js): { source, words }
     word: null, // the word a system voice last said it started: { start, end } in the clip's text
@@ -108,6 +110,7 @@ function main() {
     return layoutCache;
   }
   let preparation;
+  let queuedPreparation;
   // The user turned the page (or resized the window) themselves. The reader's own page turn is
   // handled by nextKindlePage(), which clears this monitor before pressing Next.
   const kindle = isKindleUrl(location.href) ? createKindleReader(() => {
@@ -579,12 +582,18 @@ function main() {
 
   // The page's own text (reading-scope.js: a chat's messages, or the article), as the reading list.
   // On a chat, only the end of its last message is checked for a sentence still being written.
-  function build() {
+  function pageSentences(settings) {
     const scope = automaticText(document, location);
     const dropped = [];
-    state.sentences = sentencesOf(scope.blocks, {
-      lang: pageLang(), skipIncompleteLast: state.settings.skipIncompleteLast, lastBlockOnly: scope.chat, dropped, ...scope.options,
+    const sentences = sentencesOf(scope.blocks, {
+      lang: pageLang(), skipIncompleteLast: settings.skipIncompleteLast, lastBlockOnly: scope.chat, dropped, ...scope.options,
     });
+    return { sentences, scope, dropped };
+  }
+
+  function build() {
+    const { sentences, scope, dropped } = pageSentences(state.settings);
+    state.sentences = sentences;
     state.scope = { selection: false, root: null, site: scope.site, chat: scope.chat, options: scope.options };
     state.heldBack = dropped.map((s) => s.text);
     pageChanged = false;
@@ -600,7 +609,7 @@ function main() {
     root = root?.closest('p, blockquote, li, dd, td, th, div, article, section, main') || document.body;
     const options = { skipClipped: true };
     state.sentences = sentencesIn(buildSentences(root, { lang: pageLang(), skipIncompleteLast: false, ...options }), selection);
-    state.scope = { selection: true, root, site: chatSite(location), chat: false, options };
+    state.scope = { selection: true, href: location.href, root, site: chatSite(location), chat: false, options };
     state.heldBack = [];
   }
 
@@ -657,30 +666,93 @@ function main() {
   }
 
   // --- Where reading left off on this page ---
+  // Gmail keeps the document alive across threads. Bind the reading to its original
+  // thread, including while a cache lookup or the last voice event is outstanding.
+  const routed = usesFragmentRoute(location);
+  let threadKey = null;
+  const threadChanged = () => threadKey !== null && threadKey !== pageKey(location);
+  // A local PDF's old key is removed while the refreshed text is being hashed.
+  const positionUnavailable = () => threadChanged() || (isReaderPage &&
+    !document.documentElement.dataset.narroDocKey && /[?&]pdf-file=/.test(location.search));
+  function expireThread() {
+    if (!threadChanged()) return false;
+    threadKey = null;
+    if (state.picking) cancelPick();
+    discardList();
+    clearError();
+    stop();
+    ui.setInfo('Another conversation is open. Press Play to read it.');
+    return true;
+  }
+  if (routed) {
+    window.navigation?.addEventListener('currententrychange', expireThread);
+    window.addEventListener('hashchange', expireThread);
+    window.addEventListener('popstate', expireThread);
+  }
+
   // A Google Doc's by the document and its tab, whichever of its addresses (/edit, /view…) it's open at.
   // Pasted and local Reader view files expose a content-derived data-narro-doc-key on extension pages.
   const positionKey = () => {
+    if (threadKey !== null) return threadKey;
     if (docsRead) return docKey(docsRead);
     const docKeyAttr = document.documentElement?.dataset?.narroDocKey;
     if (docKeyAttr && location.protocol === 'chrome-extension:') return docKeyAttr;
     return pageKey(location, kindle ? new URL(location.href).searchParams.get('asin') : null);
   };
 
+  let oldDocPosition = null;
+  function legacyPositionKey() {
+    const legacy = document.documentElement?.dataset?.narroLegacyDocKey;
+    if (location.protocol === 'chrome-extension:' && /^reader:[0-9a-f]{32}$/.test(legacy) &&
+        positionKey().startsWith('reader:') && legacy !== positionKey()) return legacy;
+    return legacyDocKey(docsRead);
+  }
+
+  async function savedPosition(signal) {
+    const key = positionKey();
+    const legacy = legacyPositionKey();
+    oldDocPosition = null;
+    if (!legacy) return loadPosition(chrome.storage.local, key);
+    const [current, old] = await Promise.all([key, legacy].map((k) => loadPosition(chrome.storage.local, k)));
+    signal.throwIfAborted();
+    if (legacy.startsWith('reader:')) {
+      if (current || !old || old.sentenceCount !== state.sentences.length ||
+          !state.sentences[old.index] || fingerprint(state.sentences[old.index].text) !== old.sentence) return current;
+      oldDocPosition = legacy;
+      return old;
+    }
+    oldDocPosition = old ? legacy : null;
+    const time = (entry) => entry?.updatedAt ?? entry?.time ?? 0;
+    return !current || time(old) > time(current) ? old : current;
+  }
+
   function rememberPosition() {
     // Never persist incognito reading history/positions to chrome.storage.local.
     // On Kindle the page may already have turned under the old page's last sentence; the new
     // page's first sentence is saved when it starts.
-    if (isIncognito() || !state.sentences[state.idx] || (kindle && upcoming) || state.selectionOnly || state.ocrMode) return;
-    savePosition(chrome.storage.local, positionKey(), state.sentences, state.idx, {
+    if (isIncognito() || positionUnavailable() || !state.sentences[state.idx] || (kindle && upcoming) || state.selectionOnly || state.ocrMode) return;
+    const entry = positionEntry(state.sentences, state.idx, {
       title: transcriptTitle(),
       url: location.href,
       sentenceIndex: state.idx,
       sentenceCount: state.sentences.length,
-    }).catch(() => {});
+    });
+    const write = send({ type: 'write-position', key: positionKey(), entry });
+    // Retire a matching legacy entry only after the worker saved the canonical one.
+    if (oldDocPosition && oldDocPosition === legacyPositionKey()) {
+      const key = oldDocPosition;
+      oldDocPosition = null;
+      write.then((reply) => {
+        if (reply?.changed) send({ type: 'write-position', key, entry: null });
+      });
+    }
   }
 
   function forgetPosition() {
-    clearPosition(chrome.storage.local, positionKey()).catch(() => {});
+    if (isIncognito() || positionUnavailable()) return;
+    send({ type: 'write-position', key: positionKey(), entry: null });
+    const legacy = legacyDocKey(docsRead);
+    if (legacy) send({ type: 'write-position', key: legacy, entry: null });
   }
 
   const BLOCK_PAUSE_MS = 250; // silence between blocks of text
@@ -692,11 +764,15 @@ function main() {
   // System voices don't report playback progress, so they get one sentence per request.
   const singleSentence = () => readingSettings()?.engine === 'system';
   const limits = () => chunkLimits(readingSettings());
+  // A paused clip can be reused only with the voice, language and rules that produced it.
+  const audioKey = (lang) => JSON.stringify([voiceIdentity(readingSettings()), lang, state.settings.speechRules]);
 
   // The next `count` chunks starting at sentence `from`, as text; the first `quick` are one sentence.
   function chunksFrom(sentences, from, count, quick = 0) {
     const texts = [];
+    const stopAtParagraph = returnsAt('paragraph');
     for (let start = from; texts.length < count && start < sentences.length;) {
+      if (stopAtParagraph && startsNewBlock(sentences, start)) break;
       const end = chunkEnd(sentences, start, { first: texts.length < quick, single: singleSentence(), limits: limits() });
       const spoken = spokenChunk(sentences, start, end);
       if (spoken) texts.push(spoken);
@@ -741,9 +817,10 @@ function main() {
     });
   }
 
-  async function play(i, { first = true, direction = 1 } = {}) {
+  async function play(i, { first = true, direction = 1, expectedFreeEngine } = {}) {
     if (!connected()) return disconnected();
     if (state.preparing) return;
+    if (expireThread() || expireSelection()) return;
     holdLifeline();
     if (kindle && !state.ocrMode && i === state.sentences.length && i > 0 && state.settings?.autoTurnPages) {
       if (state.sleepTimer?.mode === 'page') {
@@ -756,8 +833,13 @@ function main() {
       return nextKindlePage();
     }
     // Reading on through a chat: what it says now after the sentence just read (refreshTail).
-    if (!first && i > 0 && followsChat()) refreshTail(i - 1, { end: i >= state.sentences.length });
+    if (!first && i > 0 && followsChat()) {
+      refreshTail(i - 1, { end: i >= state.sentences.length });
+      if (state.stale) return;
+    }
     if (i < 0 || i >= state.sentences.length) return finish();
+    // Jumps and Play after a paused clip can also cross the return boundary.
+    if (state.sentences[i].blockIndex !== state.sentences[state.idx]?.blockIndex) goBackAt('paragraph');
     const quick = first || state.quick > 0;
     let end = chunkEnd(state.sentences, i, { first: quick, single: singleSentence(), limits: limits() });
     // If pronunciation/skip rules leave a sentence or chunk empty, advance cleanly without sending
@@ -767,6 +849,7 @@ function main() {
     if (!spoken) {
       let cursor = direction < 0 ? i - 1 : end + 1;
       while (cursor >= 0 && cursor < state.sentences.length) {
+        if (state.sentences[cursor].blockIndex !== state.sentences[i].blockIndex) goBackAt('paragraph');
         const nextEnd = chunkEnd(state.sentences, cursor, { first: quick, single: singleSentence(), limits: limits() });
         const candidate = spokenChunkMapped(state.sentences, cursor, nextEnd);
         if (candidate.text) {
@@ -820,7 +903,7 @@ function main() {
     if (first && !singleSentence()) {
       // Jumping into a clip that's still cached (going back, say): play it from this sentence.
       const clip = await cachedClip(i);
-      if (seq !== state.seq) return;
+      if (seq !== state.seq || state.status === 'paused' || expireThread()) return;
       if (clip) {
         const cachedMap = spokenChunkMapped(state.sentences, clip[0], clip[1]);
         if (cachedMap.text) {
@@ -838,12 +921,16 @@ function main() {
     const prefetch = chunksFrom(state.sentences, end + 1, PREFETCH_CHUNKS, state.quick);
     const main = state.toMain;
     state.toMain = false;
-    const res = await send({ type: 'speak', seq, text: spoken, prefetch, startAt, main, lang: readingLang() });
+    const lang = readingLang();
+    state.chunk.audioKey = audioKey(lang);
+    const res = await send({ type: 'speak', seq, text: spoken, prefetch, startAt, main, lang,
+      ...(expectedFreeEngine && { expectedFreeEngine }) });
     if (res?.error && seq === state.seq) {
       if (res.code === 'disconnected') disconnected();
       else fail(res.error, { code: res.code });
-    } else if (res && seq === state.seq) {
+    } else if (res && seq === state.seq && !!res.backup !== !!state.fallback && state.chunk?.audioKey === audioKey(lang)) {
       syncBackup(res.backup);
+      state.chunk.audioKey = audioKey(lang); // a sticky backup may first be named in the reply
     }
   }
 
@@ -901,10 +988,14 @@ function main() {
   }
 
   // A paragraph or page starts: back to the main voice if the reader's preference says so here.
-  function goBackAt(boundary) {
-    if (!state.fallback || state.fallback.sticky || state.fallback.held) return;
+  function returnsAt(boundary) {
+    if (!state.fallback || state.fallback.sticky || state.fallback.held) return false;
     const { goBack } = fallbackPrefs(state.settings);
-    if (goBack === 'paragraph' || (goBack === 'page' && boundary === 'page')) backToMainVoice();
+    return goBack === 'paragraph' || (goBack === 'page' && boundary === 'page');
+  }
+
+  function goBackAt(boundary) {
+    if (returnsAt(boundary)) backToMainVoice();
   }
 
   // A question about a backup that may cost money ('fallback-ask'): the reading waits, paused, for
@@ -914,7 +1005,8 @@ function main() {
     const card = fallbackQuestion({
       from: text(msg.from), to: text(msg.to), reason: msg.reason, tier: msg.tier, receiver: text(msg.receiver), price: text(msg.price),
     });
-    state.decision = { ask: msg.ask, card };
+    if (state.chunk) state.chunk.audioKey = null;
+    state.decision = { ask: msg.ask, card, paused: state.status === 'paused' };
     setStatus('paused');
     ui.show();
     ui.showNotice({ ...card, dismissible: false });
@@ -928,12 +1020,13 @@ function main() {
 
   async function answerBackup(choice) {
     const { decision } = state;
-    if (!decision) return;
-    state.decision = null;
+    if (!decision || decision.answering) return;
+    decision.answering = true;
     const seq = state.seq;
-    setStatus('loading');
+    if (!decision.paused) setStatus('loading');
     const reply = await send({ type: 'fallback-decision', ask: decision.ask, choice });
-    if (seq !== state.seq || state.status !== 'loading') return; // the reader moved on meanwhile
+    if (seq !== state.seq || state.decision !== decision) return;
+    state.decision = null;
     // 'fallback' (it reads), another question, or the main voice's error when none is left.
     if (reply?.event && reply.event !== 'fallback-void' && reply.seq === seq) speechEvent(reply);
     else setStatus('paused'); // play reads on with the main voice
@@ -1053,8 +1146,7 @@ function main() {
   const docsStillOpen = () => {
     const now = googleDocAt(location.href);
     if (!sameDoc(docsRead, now)) return false;
-    // The tab Docs added to the address as the document opened is the one read.
-    if (!docsRead.tab && now.tab) docsRead = { ...docsRead, tab: now.tab };
+    docsRead = now;
     return true;
   };
 
@@ -1223,6 +1315,7 @@ function main() {
     if (!text.chat) return;
     const fresh = sentencesOf(text.blocks, { lang: pageLang(), skipIncompleteLast: false, ...text.options });
     const found = relocate(state.sentences, last, last, fresh);
+    if (found.problem === 'ambiguous') return contentChanged(found.problem);
     if (found.problem) return; // not certainly there: the list stays as it is
     const [at] = found.indexes;
     let cut = fresh.length;
@@ -1237,26 +1330,48 @@ function main() {
     const shift = state.sentences[last].blockIndex - fresh[at].blockIndex;
     const tail = fresh.slice(at + 1, cut).map((s) => ({ ...s, blockIndex: s.blockIndex + shift }));
     state.sentences = [...state.sentences.slice(0, last), found.sentences[0], ...tail];
+    const final = state.sentences.at(-1);
+    const closed = trailingClosures(fresh, cut);
+    if (closed) final.trailingClosures = closed;
+    else delete final.trailingClosures;
     reportTranscript();
   }
 
   function pause() {
+    // A queued reader may still be waiting for the PDF or its bookmark. There
+    // is no clip to pause yet. Resume will prepare the page again from scratch.
+    if (preparation && preparation === queuedPreparation) {
+      stop({ report: false });
+      discardList();
+      setStatus('paused');
+      return;
+    }
+    if (state.decision) state.decision.paused = true;
     if (state.status !== 'playing' && state.status !== 'loading') return;
     setStatus('paused');
     send({ type: 'pause' });
   }
 
   async function resume() {
-    if (state.status !== 'paused') return;
+    if (state.status !== 'paused' || expireThread()) return;
+    if (!state.sentences.length) return start({ queued: true });
+    if (state.decision?.answering) return;
     if (state.decision) return ui.showNotice({ ...state.decision.card, dismissible: false }); // answer first
     if (state.stale) return recover(); // the paused clip's text isn't on the page any more
-    // Paused once the clip had ended (in the silence between paragraphs, say): the player would
-    // only play it again from the start.
-    if (state.endedSeq === state.seq) return play(state.chunk.end + 1, { first: false });
+    const seq = state.seq;
     setStatus('loading');
     holdLifeline();
-    const res = await send({ type: 'resume', seq: state.seq });
-    if (!res?.resumed) play(state.idx); // audio was lost (e.g. offscreen page closed while paused)
+    const settings = await getSettings().then(forThisPage).catch(() => null);
+    if (seq !== state.seq || state.status !== 'loading' || state.decision || expireThread()) return;
+    if (!settings) return connected() ? setStatus('paused') : disconnected();
+    updateReadingSettings(settings);
+    // A clip heard to the end (even just as Pause arrived) should not play again.
+    if (state.endedSeq === seq) return play(state.chunk.end + 1, { first: false });
+    // No clip was sent if Pause overtook a cache lookup. A failed voice also
+    // leaves no reusable clip, even if the backup uses the same engine.
+    if (state.chunk?.audioKey !== audioKey(readingLang())) return play(state.idx);
+    const res = await send({ type: 'resume', seq });
+    if (!res?.resumed && seq === state.seq && state.status === 'loading') play(state.idx);
   }
 
   // End of a Kindle page: turn it and keep reading. Text cut off at the turn is carried over.
@@ -1281,7 +1396,10 @@ function main() {
       signal.throwIfAborted();
       if (!sentences.length) return { error: 'No readable English text found. Try a larger font and a text page rather than the cover.', code: 'no-text' };
       // Have the voice ready for the new page by the time the current sentence ends.
-      send({ type: 'prefetch', texts: chunksFrom(sentences, 0, 2), lang: readingLang() });
+      // Until the first speak with main=true, the worker still routes prefetch to the backup.
+      if (!state.toMain && !returnsAt('page')) {
+        send({ type: 'prefetch', texts: chunksFrom(sentences, 0, 2), lang: readingLang() });
+      }
       return { sentences };
     } catch (error) {
       return signal.aborted ? null : { error: error.message, pageChanged: !!error.pageChanged, code: 'kindle' };
@@ -1345,6 +1463,48 @@ function main() {
   const isReaderPage = ownPage && location.pathname.endsWith('/reader.html');
   const isReaderPdf = isReaderPage && /[?&]pdf(-file)?(=|&|$)/.test(location.search);
 
+  // Mixed PDF OCR replaces the article, including native paragraphs. Rebinding
+  // just the current Range would keep the old list and skip the inserted pages.
+  if (isReaderPage) {
+    const article = document.getElementById('reader-article');
+    const root = document.documentElement;
+    const refresh = new MutationObserver((records) => {
+      if (state.preparing || state.selectionOnly || state.ocrMode || !state.sentences.length) return;
+      if (!records.some(r => r.type === 'childList') && anchored(state.sentences[0])) {
+        if (state.chunk && !root.hasAttribute('data-narro-loading')) rememberPosition();
+        return;
+      }
+      const old = state.sentences;
+      const { chunk } = state;
+      build();
+      if (!state.sentences.length) return stop();
+      if (state.status === 'idle') {
+        state.idx = 0;
+        ui.render();
+        return;
+      }
+      // Keep the current audio, timing map and pending paragraph transition only
+      // when their indexes still describe the same text. Otherwise require Play.
+      if (!chunk || old.slice(0, chunk.end + 1).some((s, i) =>
+        s.text !== state.sentences[i]?.text || s.blockIndex !== state.sentences[i]?.blockIndex)) {
+        stop({ report: false });
+        state.idx = 0;
+        setStatus('paused');
+        ui.setInfo('The PDF changed where you were reading. Press Play to restart from the beginning.');
+      } else {
+        remark();
+        ui.render();
+        reportStatus();
+        if (!root.hasAttribute('data-narro-loading')) rememberPosition();
+      }
+      reportTranscript();
+    });
+    // renderDoc replaces the children before the local file key has finished
+    // hashing. Also handle a reader whose article was created during loading.
+    if (article) refresh.observe(article, { childList: true });
+    refresh.observe(root, { attributes: true, attributeFilter: ['data-narro-loading'] });
+  }
+
   function transcriptTitle() {
     if (docs) return docTitle(document.title) || document.title || '';
     if (isReaderPage) return String(document.title || '').replace(/^Tellry reader view$/, '').replace(/ · Tellry reader view$/, '').trim();
@@ -1400,12 +1560,13 @@ function main() {
   // and an export read. Throws a DocError when Docs doesn't send it, or `signal`'s reason.
   async function docsText(signal) {
     const read = await readGoogleDoc(location.href, { fetch: globalThis.fetch.bind(globalThis), signal, lang: pageLang() });
-    if (!sameDoc(read.doc, googleDocAt(location.href))) {
+    const now = googleDocAt(location.href);
+    if (!sameDoc(read.doc, now)) {
       const error = new Error('The document changed while it was being read.');
       error.pageChanged = true;
       throw error;
     }
-    return read;
+    return { ...read, doc: now };
   }
 
   // The page's text for Tellry's reader view (reader-doc.js): its blocks, as plain text. (A promise
@@ -1425,8 +1586,11 @@ function main() {
 
   // `selection`: read just this Range instead of the page. `forPick`: preparing only to let the
   // user hover/click a sentence without disturbing another tab's active reading state/transcript.
-  async function prepare({ selection = null, forPick = false } = {}) {
+  async function prepare({ selection = null, forPick = false, fromSelection = false, queued = false } = {}) {
     preparation?.abort();
+    if (routed) threadKey = pageKey(location);
+    if (state.selectionOnly) discardList();
+    clearError();
     overlayController?.abort();
     overlayController = null;
     state.ocrMode = false;
@@ -1435,14 +1599,22 @@ function main() {
     state.transcriptTruncated = false;
     lastOcrRetry = null;
     const controller = new AbortController();
+    const href = location.href;
+    const stillHere = () => docs ? docsStillOpen() : location.href === href;
+    const cancelIfMoved = () => {
+      if (preparation === controller && !stillHere()) stop();
+    };
     preparation = controller;
+    if (queued) queuedPreparation = controller;
     state.preparing = true;
     if (!forPick) reportStatus();
     let prepared = false;
     let docsTruncated = false;
     try {
-      state.settings = forThisPage(await getSettings());
+      const settings = forThisPage(await getSettings());
       controller.signal.throwIfAborted();
+      if (expireThread()) return false;
+      state.settings = settings;
       state.rate = state.settings.rate;
       syncSleepTimer();
       if (kindle) {
@@ -1468,16 +1640,31 @@ function main() {
       } else if (selection) buildSelection(selection);
       else {
         await textReady(controller.signal);
+        controller.signal.throwIfAborted();
         build();
       }
       controller.signal.throwIfAborted();
       state.selectionOnly = !!selection;
       if (state.sentences.length) {
+        let i = selection || forPick ? 0 : selectionStart();
+        let resumed = false;
+        if (i < 0 && !fromSelection && !isIncognito()) {
+          // Keep the preparation cancellable until the saved place is known.
+          window.navigation?.addEventListener('currententrychange', cancelIfMoved, { signal: controller.signal });
+          const saved = await savedPosition(controller.signal).catch(() => null);
+          controller.signal.throwIfAborted();
+          i = findPosition(state.sentences, saved, { allowIndex: !kindle });
+          resumed = i >= 0;
+        }
+        if (!stillHere()) {
+          stop();
+          return false;
+        }
         newPageRetries = 0;
         prepared = true;
         state.transcriptTruncated = docsTruncated;
-        if (!forPick) reportTranscript({ truncated: docsTruncated });
-        return true;
+        // play() publishes the transcript after this start has been confirmed.
+        return { index: i >= 0 ? i : fromSelection ? 0 : firstVisibleSentence(), resumed };
       }
       // The reading queue moves on (before "idle", which would pause it).
       if (!selection) send({ type: 'reader-finished', outcome: 'no-text' });
@@ -1486,6 +1673,10 @@ function main() {
       return false;
     } catch (error) {
       if (controller.signal.aborted) return false;
+      if (selection) {
+        fail('The selection could not be read. Select the text again.', { code: 'no-text' });
+        return false;
+      }
       // The page changed again while it was being recognized (or another tab of a Google Doc opened
       // while its text was on its way): read the latest one instead.
       if (error.pageChanged && newPageRetries++ < 3) {
@@ -1496,6 +1687,8 @@ function main() {
       fail(error.message, { code: kindle ? 'kindle' : docs ? 'google-docs' : error.code });
       return false;
     } finally {
+      window.navigation?.removeEventListener('currententrychange', cancelIfMoved);
+      if (queuedPreparation === controller) queuedPreparation = null;
       if (preparation === controller) {
         state.preparing = false;
         preparation = null;
@@ -1505,22 +1698,14 @@ function main() {
     }
   }
 
-  async function start(fromSelection = false) {
+  async function start(options) {
     if (!connected()) return disconnected();
-    if (!(await prepare())) return;
-    let i = selectionStart();
-    let resumed = false;
-    if (i < 0 && !fromSelection) {
-      // Resume where reading stopped on this page. Websites can fall back to the saved position;
-      // Kindle needs the same sentence on the page that's open.
-      const saved = await loadPosition(chrome.storage.local, positionKey()).catch(() => null);
-      i = findPosition(state.sentences, saved, { allowIndex: !kindle });
-      resumed = i >= 0;
-    }
-    if (i < 0) i = fromSelection ? 0 : firstVisibleSentence();
+    const seq = state.seq;
+    const result = await prepare(options);
+    if (!result || seq !== state.seq) return;
     ui.show();
-    play(i);
-    if (resumed && i > 0) ui.setInfo('Resuming where you left off');
+    play(result.index, { expectedFreeEngine: options?.expectedFreeEngine });
+    if (result.resumed && result.index > 0) ui.setInfo('Resuming where you left off');
   }
 
   // --- Offline OCR for a selected screen region or right-clicked image ---------------------------
@@ -1529,6 +1714,7 @@ function main() {
     if (!connected()) return disconnected();
     cancelPick();
     stop({ report: false });
+    if (routed) threadKey = pageKey(location);
     const controller = new AbortController();
     preparation = controller;
     state.preparing = true;
@@ -1608,7 +1794,7 @@ function main() {
       ui.showNotice({
         title: state.sourceInfo,
         body: 'Recognised offline on this computer. You can also open the text in reader view.',
-        actions: [{ action: 'open-ocr-reader', label: 'Open in reader view' }],
+        actions: isIncognito() ? [] : [{ action: 'open-ocr-reader', label: 'Open in reader view' }],
         dismissible: true,
       });
       return true;
@@ -1697,17 +1883,38 @@ function main() {
         : docs ? DOCS_NO_SELECTION : 'Select some text on the page first.', { code: 'no-text' });
       return;
     }
-    if (!(await prepare({ selection }))) return;
-    ui.show();
-    play(0);
+    return start({ selection });
   }
 
-  function stop({ report = true } = {}) {
+  function discardList() {
+    state.sentences = [];
+    state.scope = null;
+    state.heldBack = [];
+    state.selectionOnly = false;
+    state.idx = 0;
+  }
+
+  // Only the player on the original page can replay a finished selection. Check on
+  // use too, for single-page apps that change address without a pagehide event.
+  function expireSelection() {
+    if (state.status !== 'idle' || !state.selectionOnly || state.scope?.href === location.href) return false;
+    discardList();
+    clearError();
+    ui.render();
+    return true;
+  }
+  window.navigation?.addEventListener('currententrychange', expireSelection);
+  window.addEventListener('pagehide', () => {
+    if (state.preparing || state.selectionOnly) stop();
+  });
+
+  function stop({ report = true, keepSelection = false } = {}) {
     clearTimeout(newPageTimer);
     newPageTimer = null;
     overlayController?.abort();
     overlayController = null;
     preparation?.abort();
+    preparation = null;
     upcoming?.controller.abort();
     upcoming = null;
     state.preparing = false;
@@ -1720,6 +1927,10 @@ function main() {
     voidDecision();
     ui.clearNotice(); // a note about a backup was about this reading
     if (!kindle || state.status !== 'idle') send({ type: 'stop' });
+    if (state.selectionOnly && !keepSelection) {
+      discardList();
+      clearError();
+    }
     // Read again when reading starts again: a Kindle page may have turned, a Google Doc been edited, or OCR finished.
     if (!isRanged()) {
       state.sentences = [];
@@ -1733,10 +1944,10 @@ function main() {
     // Read to the end: the reading queue, if this page is its entry, moves on to the next. Before
     // stopping, so the queue hears "finished" before "idle" (which would pause it).
     send({ type: 'reader-finished', outcome: 'finished', selection: state.selectionOnly || state.ocrMode });
-    const wasOcr = state.ocrMode;
-    stop();
+    const wasPage = !state.selectionOnly && !state.ocrMode;
+    stop({ keepSelection: state.selectionOnly && state.scope?.href === location.href });
     state.idx = 0;
-    if (!state.selectionOnly && !wasOcr) forgetPosition(); // read to the end: next time starts afresh
+    if (wasPage) forgetPosition(); // read to the end: next time starts afresh
     ui.setInfo('Finished');
   }
 
@@ -1744,7 +1955,10 @@ function main() {
   // `status` and `timedOut` are Tellry's own facts about the error; `message` and `detail` may hold a
   // server's words, which the player shows but never puts in a report.
   function fail(message, facts = {}) {
-    stop();
+    // A speech retry must keep the clipped sentences and the failing index.
+    // A new page request goes through prepare() and drops this replay list.
+    if (state.selectionOnly && state.scope?.href !== location.href) return contentChanged();
+    stop({ keepSelection: state.selectionOnly && !state.preparing });
     ui.show();
     showProblem(message, facts);
   }
@@ -1761,11 +1975,13 @@ function main() {
     ui.clearError();
   }
 
-  function toggle() {
+  function toggle({ replaySelection = false } = {}) {
+    expireThread();
+    expireSelection();
     if (state.preparing) stop();
     else if (state.status === 'playing' || state.status === 'loading') pause();
     else if (state.status === 'paused') resume();
-    else if (state.sentences.length && ui.visible) play(state.idx);
+    else if (state.sentences.length && ui.visible && (!state.selectionOnly || replaySelection)) play(state.idx);
     else start();
   }
 
@@ -1775,6 +1991,7 @@ function main() {
   }
 
   function prev() {
+    if (!state.sentences.length) return;
     if (state.stale) return recover(-1);
     play(Math.max(0, state.idx - 1), { direction: -1 });
   }
@@ -1818,15 +2035,25 @@ function main() {
     return { ok: true };
   }
 
+  // Dismissing an expired selection must never turn its retry into a page start.
+  const canRetry = () => !!state.error && !expireThread() && !expireSelection();
+
   // The player's "Switch to … (free)" after a voice failed: the service worker picks the voice (see
   // diagnostics.js freeVoiceFor) and saves it as the voice to use; then reading carries on.
-  async function useFreeVoice() {
-    const res = await send({ type: 'use-free-voice' });
+  async function useFreeVoice(expectedFreeEngine) {
+    const seq = state.seq;
+    if (!expectedFreeEngine || !canRetry()) return;
+    const res = await send({ type: 'use-free-voice', expectedFreeEngine });
+    if (seq !== state.seq || !canRetry()) return;
     if (res?.error) return fail(res.error, { code: res.code });
-    state.settings = forThisPage(await getSettings());
+    const settings = res?.ok && res.engine === expectedFreeEngine
+      ? forThisPage(await getSettings().catch(() => null)) : null;
+    if (seq !== state.seq || !canRetry()) return;
+    if (settings?.engine !== expectedFreeEngine) return fail('The voice changed. Choose a free voice and try again.');
+    state.settings = settings;
     ui.render();
-    if (state.sentences.length) play(state.idx);
-    else start();
+    if (state.sentences.length) play(state.idx, { expectedFreeEngine });
+    else start({ expectedFreeEngine });
   }
 
   function setRate(rate) {
@@ -1959,7 +2186,7 @@ function main() {
   }, true);
 
   document.addEventListener('keydown', (e) => {
-    if (kindle && (state.preparing || state.status !== 'idle') && !state.picking && !e.altKey && !onPlayer(e)
+    if (kindle && !kindle.isTurnKey(e) && (state.preparing || state.status !== 'idle') && !state.picking && !e.altKey && !onPlayer(e)
       && ['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) stop();
     if (state.picking && e.key === 'Escape') {
       e.preventDefault();
@@ -2011,7 +2238,7 @@ function main() {
     'from-selection': () => {
       if (docs) return readSelection(); // says why there's no selection to read from
       stop();
-      start(true);
+      start({ fromSelection: true });
     },
     selection: () => {
       if (docs) return readSelection(); // says why, and leaves the reading as it is
@@ -2024,10 +2251,11 @@ function main() {
     // The reading queue: read this page (from where reading stopped on it), or carry on if paused.
     // Asking again while it reads changes nothing.
     start: () => {
+      expireThread();
       if (state.preparing || state.status === 'playing' || state.status === 'loading') return;
       if (state.status === 'paused') return resume();
       cancelPick();
-      start();
+      start({ queued: true });
     },
     // The queue's pause: only a page that's reading pauses (toggle would start one that isn't).
     pause: (msg) => {
@@ -2060,8 +2288,7 @@ function main() {
       Promise.resolve(readerText()).then(sendResponse);
       return true;
     }
-    // The page's reading list as plain text, for an export (or a quote for one): what's being read,
-    // or else the page's article.
+    // A fresh page export must never inherit a selection or change the player's replay list.
     if (msg.type === 'reading-sentences') {
       (async () => {
         if (docs) {
@@ -2074,19 +2301,43 @@ function main() {
             return { code: 'google-docs', error: error.message };
           }
         }
-        if (!state.sentences.length) {
+        expireSelection();
+        let sentences = state.sentences;
+        if (isRanged() || !sentences.length) {
           if (kindle) return { error: "Kindle pages are read as they're turned, so they can't be exported.", code: 'kindle' };
           // A PDF in Chrome's viewer: its text isn't in this page. Tellry's reader view reads it.
           if (isPdf()) return { error: 'This is a PDF: open it in reader view to save it as audio.', code: 'pdf', url: location.href };
           await textReady();
-          state.settings ??= await getSettings();
-          build();
+          const settings = forThisPage(await getSettings());
+          sentences = pageSentences(settings).sentences;
         }
-        return { sentences: state.sentences.map(({ text, blockIndex }) => ({ text, blockIndex })), title: document.title };
+        return { sentences: sentences.map(({ text, blockIndex, trailingClosures }) => ({
+          text, blockIndex, ...(trailingClosures && { trailingClosures }),
+        })), title: document.title };
       })().then(sendResponse, (error) => sendResponse({ error: error.message }));
       return true;
     }
     if (msg.type === 'control') {
+      if (msg.action === 'resume-recent') {
+        let samePage = false;
+        try {
+          samePage = docs ? sameDoc(docsRead, googleDocAt(msg.expectedUrl)) && docsStillOpen()
+            : pageKey(location) === pageKey(msg.expectedUrl);
+        } catch { /* invalid or missing address */ }
+        if (!samePage || state.status !== 'paused' || state.selectionOnly || state.ocrMode) {
+          sendResponse({ code: 'reading-changed' });
+          return;
+        }
+        resume();
+        sendResponse({ ok: true });
+        return;
+      }
+      // A same-document navigation can still change the page between the
+      // queue worker's check and delivery to the verified document.
+      if (msg.action === 'start' && msg.expectedUrl && pageKey(location) !== pageKey(msg.expectedUrl)) {
+        sendResponse({ code: 'page-changed' });
+        return;
+      }
       const result = Object.hasOwn(controls, msg.action) ? controls[msg.action](msg) : { error: 'Unknown control.' };
       sendResponse(result?.error ? { error: result.error } : { ok: true });
       return;
@@ -2102,10 +2353,10 @@ function main() {
   // What the voice reports (via background.js), and its answers about backups.
   function speechEvent(msg) {
     if (msg.event === 'preempted') {
-      if (state.status !== 'idle') stop();
+      if (state.preparing || state.status !== 'idle') stop();
       return;
     }
-    if (msg.seq !== state.seq) return; // stale event from an earlier sentence
+    if (msg.seq !== state.seq || expireThread()) return; // stale event from an earlier sentence or thread
     // The clip's text changed on the page (contentChanged): paused there; its last reports change nothing.
     if (state.stale && CLIP_EVENTS.has(msg.event)) return;
     switch (msg.event) {
@@ -2144,6 +2395,11 @@ function main() {
       case 'ended': {
         state.endedSeq = msg.seq; // also when paused: Play then reads on from the next clip
         if (state.status === 'paused') break;
+        if (msg.pauseAtEnd) {
+          pause();
+          ui.setInfo('Paused by sleep timer');
+          break;
+        }
         const next = state.chunk.end + 1;
         // Sleep timer: end of paragraph pauses right at the paragraph boundary, preserving position.
         if (state.sleepTimer?.mode === 'paragraph' && (next >= state.sentences.length || startsNewBlock(state.sentences, next))) {
@@ -2181,12 +2437,12 @@ function main() {
         fail(msg.message, { detail: msg.detail, code: msg.code, status: msg.status, timedOut: msg.timedOut === true });
         break;
       case 'fallback':
-        // The voice failed in a way a backup can get past (background.js chose it): read this clip
-        // again from its first sentence with the backup, which reads on until the main voice is
-        // tried again (fallbackPrefs goBack).
+        // Retry the current sentence with the backup chosen by the worker. An explicit
+        // Pause stays in force even when the voice or a consent reply arrives late.
         if (!backupReads(msg, { announce: true })) break;
+        if (state.chunk) state.chunk.audioKey = null;
         ui.setInfo(''); // shows the notice ("Using backup: …") in place of any status
-        play(state.chunk?.start ?? state.idx);
+        if (state.status !== 'paused') play(state.idx);
         break;
       case 'fallback-ask':
         askAboutBackup(msg);
@@ -2194,34 +2450,36 @@ function main() {
     }
   }
 
+  function updateReadingSettings(s) {
+    const previous = state.settings;
+    const voiceChanged = voiceIdentity(previous) !== voiceIdentity(s);
+    const rulesChanged = JSON.stringify(previous?.speechRules) !== JSON.stringify(s.speechRules);
+    state.settings = s;
+    if (voiceChanged && state.fallback) backToMainVoice();
+    if (s.rate !== state.rate) {
+      if (clock.at !== null) setClock(clockNow()); // the time so far at the old speed
+      state.rate = s.rate;
+      send({ type: 'rate', rate: s.rate });
+    }
+    return voiceChanged || rulesChanged;
+  }
+
   chrome.storage.onChanged.addListener((changes) => {
     if (!changes.settings) return;
-    const prevEffective = state.settings;
-    const prevEngine = prevEffective?.engine;
-    const prevFields = prevEffective ? speechFields(prevEffective, prevEngine) : null;
-    const prevRules = prevEffective?.speechRules;
     getSettings().then((raw) => {
       const s = forThisPage(raw);
-      state.settings = s;
+      const prevEngine = state.settings?.engine;
+      const changed = updateReadingSettings(s);
       // Another voice, other backups or preferences: a question about a backup no longer applies.
       const { oldValue = {}, newValue = {} } = changes.settings;
       const differs = (key) => JSON.stringify(oldValue[key]) !== JSON.stringify(newValue[key]);
-      if (state.decision && (prevEngine !== s.engine || differs(s.engine) || differs('fallbacks') || differs('fallbackPrefs') || differs('siteOverrides'))) voidDecision();
+      if (state.decision && (prevEngine !== s.engine || differs(s.engine) || differs('fallbacks') || differs('fallbackPrefs') || differs('siteOverrides'))) {
+        if (state.decision.answering && state.status === 'loading') setStatus('paused');
+        voidDecision();
+      }
       applyDisplay(s);
-      if (s.rate !== state.rate) {
-        if (clock.at !== null) setClock(clockNow()); // the time so far at the old speed
-        state.rate = s.rate;
-        send({ type: 'rate', rate: s.rate });
-      }
       // Switching voice/engine or speech rules mid-read takes effect from the current sentence.
-      if (state.status === 'playing' || state.status === 'loading') {
-        const voiceChanged = JSON.stringify(speechFields(s, s.engine)) !== JSON.stringify(prevFields);
-        const rulesChanged = JSON.stringify(s.speechRules) !== JSON.stringify(prevRules);
-        if (prevEngine !== s.engine || voiceChanged || rulesChanged) {
-          if (prevEngine !== s.engine || voiceChanged) state.fallback = null;
-          play(state.idx);
-        }
-      }
+      if (changed && (state.status === 'playing' || state.status === 'loading')) play(state.idx);
       ui.render();
     });
   });
@@ -2240,7 +2498,7 @@ function main() {
   // --- Floating player --------------------------------------------------------------------------
 
   const ui = createPlayer({
-    onToggle: toggle,
+    onToggle: () => toggle({ replaySelection: true }),
     onPrev: prev,
     onNext: next,
     onClose: () => { cancelPick(); state.ocrMode = false; lastOcrRetry = null; stop(); ui.hide(); },
@@ -2255,7 +2513,12 @@ function main() {
     onMainVoice: useMainVoice,
     onOpenOcrReader: openOcrInReader,
     // Try again from the sentence that failed (a Kindle page or OCR capture is recognised again).
-    onRetry: () => (state.sentences.length ? play(state.idx) : state.ocrMode && lastOcrRetry ? lastOcrRetry() : start()),
+    onRetry: () => {
+      if (!canRetry()) return;
+      if (state.sentences.length) return play(state.idx);
+      if (state.ocrMode && lastOcrRetry) return lastOcrRetry();
+      return start();
+    },
     onSeekParagraph: seekParagraph,
     onFreeVoice: useFreeVoice,
     onSleepTimerSet: async (spec) => {

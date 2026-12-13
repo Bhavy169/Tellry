@@ -196,7 +196,7 @@ export async function setUpExport({
   let notice = null; // what the person needs to know about the quote: { text, action?, retry? }
   let dead = null; // why the quote on screen can't be started any more
   let agreed = false;
-  let cancelRequested = false;
+  let activeStart = null; // only the attempt attached to the quote on screen
   let expiry = null;
   let asked = 0; // the latest quote asked for; older answers are dropped
   let files = []; // [{ id, title, part, remainderOf, startedAt }], newest first
@@ -226,7 +226,7 @@ export async function setUpExport({
     notice = null;
     dead = null;
     agreed = false;
-    cancelRequested = false;
+    activeStart = null;
   }
   const requoteAction = () => ({ label: 'Get a new quote', run: () => requestQuote({ ...source }) });
 
@@ -237,7 +237,9 @@ export async function setUpExport({
     if (quote?.expiresAt == null) return;
     const shown = quote;
     expiry = timers.set(() => {
-      if (quote !== shown || phase !== 'quoted' || dead) return;
+      if (quote !== shown || activeStart?.dispatched || dead) return;
+      activeStart = null;
+      phase = 'quoted';
       dead = 'quote-expired';
       notice = { text: 'This quote has expired. Get a new one to see the price now.', action: requotable() ? requoteAction() : null };
       render();
@@ -303,49 +305,85 @@ export async function setUpExport({
   async function start() {
     if (!canStart()) return;
     const accepted = quote;
-    const from = source;
-    phase = 'starting';
-    notice = null;
-    cancelRequested = false;
-    render();
-    // Asked on the click itself: Chrome's permission prompt needs it.
-    const ready = await Promise.resolve(beforeStart()).catch(() => false);
-    if (!ready || cancelRequested) {
-      if (quote !== accepted) return;
+    const attempt = { cancelled: false, dispatched: false };
+    activeStart = attempt;
+    const current = () => activeStart === attempt && quote === accepted;
+    const refuse = (reply) => {
+      if (!current()) return;
+      activeStart = null;
       phase = 'quoted';
-      notice = cancelRequested ? null : { text: "Tellry needs your permission to reach this voice's server or service. Press Make the MP3 to be asked again." };
-      cancelRequested = false;
+      notice = explain(attempt.cancelled ? { code: 'cancelled' } : reply);
       render();
       say(notice?.text ?? 'Cancelled.');
-      return;
-    }
-    const reply = await client.start(accepted);
-    const current = quote === accepted;
-    if (reply.ok) {
-      // Started: kept in the list even if another quote was asked for meanwhile.
-      const entry = { id: reply.exportId, title: from.title || accepted.title || '', part: from.part ?? 1, remainderOf: from.remainderOf ?? null, startedAt: now() };
-      // (Its first progress may have come before this answer.)
-      if (!exports.has(entry.id)) exports.set(entry.id, { id: entry.id, state: 'running', completed: 0, total: accepted.clips ?? 0, seconds: 0, bytes: 0, file: null, code: null });
-      const cancelling = current && cancelRequested;
-      if (current) clearQuote();
-      await keepFile(entry);
-      render();
-      if (cancelling) client.cancel(entry.id);
-      say(`Making ${nameOf(entry)}.`);
-      if (current) itemFor(entry.id)?.querySelector('button')?.focus();
-      return;
-    }
-    if (!current) return;
-    phase = 'quoted';
-    notice = explain(reply);
+    };
+    const canDispatch = () => {
+      if (!current() || attempt.cancelled) return false;
+      if (!expired()) return true;
+      refuse({ code: 'quote-expired' });
+      return false;
+    };
+    phase = 'starting';
+    notice = null;
     render();
-    say(notice?.text ?? 'Cancelled.');
+    // Asked on the click itself: Chrome's permission prompt needs it.
+    let ready;
+    try { ready = await beforeStart(); } catch { ready = false; }
+    if (!canDispatch()) return;
+    if (!ready) return refuse({ code: 'needs-access' });
+
+    // The quote id is the job id. Persist it before sending Start so even a page that closes
+    // during dispatch can find the result. Don't ask for status on our own storage notification.
+    const entry = {
+      id: accepted.id, title: source.title || accepted.title || '', part: source.part ?? 1,
+      remainderOf: source.remainderOf ?? null, startedAt: now(),
+    };
+    // A provisional entry mustn't evict a real file if this Start is refused.
+    const displaced = files[MAX_FILES - 1];
+    if (!exports.has(entry.id)) exports.set(entry.id, { state: 'checking' });
+    try {
+      await keepFile(entry);
+    } catch {
+      dropFile(entry.id, displaced);
+      return refuse({ message: "Tellry couldn't remember this file. Try again." });
+    }
+    if (!canDispatch()) {
+      await forgetFile(entry.id, displaced);
+      renderFiles();
+      return;
+    }
+    attempt.dispatched = true;
+    const reply = await client.start(accepted);
+    if (attempt.cancelled && (reply.ok || reply.code === 'failed')) client.cancel(entry.id);
+    // A lost reply (or an already consumed quote) can still mean the runner accepted the job.
+    // Prefer progress we already saw to a delayed or missing status response.
+    if (reply.code === 'failed' || reply.code === 'no-quote') await refresh(entry);
+    const state = exports.get(entry.id)?.state;
+    if (!reply.ok && (!state || state === 'checking' || state === 'gone')) {
+      await forgetFile(entry.id, displaced);
+      renderFiles();
+      refuse(reply);
+      return;
+    }
+    if (reply.ok && state === 'checking') {
+      exports.set(entry.id, { id: entry.id, state: 'running', completed: 0, total: accepted.clips ?? 0, seconds: 0 });
+    }
+    if (current()) showStarted(entry);
+    else renderFiles();
+  }
+
+  function showStarted(entry) {
+    clearQuote();
+    render();
+    say(`${nameOf(entry)}. ${fileStatus(exports.get(entry.id))}`);
+    itemFor(entry.id)?.querySelector('button')?.focus();
   }
 
   // What a refused start means for the quote on screen. None of these starts anything again.
   function explain(reply) {
     const until = quote.expiresAt != null ? ` This quote is good until ${timeOf(quote.expiresAt)}.` : '';
     switch (reply.code) {
+      case 'needs-access':
+        return { text: "Tellry needs your permission to reach this voice's server or service. Press Make the MP3 to be asked again." };
       case 'price-changed':
         quote = { ...reply.quote, title: quote.title };
         agreed = false;
@@ -389,8 +427,13 @@ export async function setUpExport({
   }
 
   function cancelStart() {
-    if (phase !== 'starting' || cancelRequested) return;
-    cancelRequested = true;
+    if (!activeStart || activeStart.cancelled) return;
+    activeStart.cancelled = true;
+    if (!activeStart.dispatched) {
+      dismiss();
+      say('Cancelled.');
+      return;
+    }
     client.cancelStart(quote);
     render();
   }
@@ -412,15 +455,34 @@ export async function setUpExport({
     await storage.set({ [FILES_KEY]: files });
   }
 
-  async function forgetFile(id) {
+  function dropFile(id, displaced) {
     files = files.filter((file) => file.id !== id);
+    if (displaced && files.length < MAX_FILES && !files.some((file) => file.id === displaced.id)) files.push(displaced);
     exports.delete(id);
+  }
+
+  async function forgetFile(id, displaced) {
+    dropFile(id, displaced);
     await storage.set({ [FILES_KEY]: files });
   }
 
-  async function refresh(entry) {
+  // Status replies and events race each other. Never move a finished file back to running or
+  // replace evidence of a running job with an earlier count or a missing reply.
+  function updateStatus(id, status) {
+    const before = exports.get(id);
+    if (before?.state === 'done' || before?.state === 'stopped') return;
+    if (before?.state === 'running' && (!status?.state || status.state === 'gone'
+      || (status.state === 'running' && status.completed < before.completed))) return;
+    exports.set(id, status?.state ? status : { state: 'unconfirmed' });
+  }
+
+  async function refresh(entry, { manual = false } = {}) {
+    const before = exports.get(entry.id);
     const status = await client.status(entry.id);
-    if (status?.state) exports.set(entry.id, status);
+    if (!files.some((file) => file.id === entry.id)) return;
+    if (manual && status.state === 'gone' && before === exports.get(entry.id) && before?.state === 'running') {
+      exports.set(entry.id, status);
+    } else updateStatus(entry.id, status);
   }
 
   function save(entry, exported) {
@@ -439,6 +501,11 @@ export async function setUpExport({
     if (exported && exported.state !== 'gone') {
       const reply = await client.release(entry.id);
       if (reply.code) {
+        if (reply.code === 'cleanup-pending') {
+          // The URL and remainder are already gone. Only deletion can still be retried.
+          exports.set(entry.id, { state: 'stopped', ...reply });
+          renderFiles();
+        }
         say(`The file couldn't be deleted: ${reply.message || reply.code}`);
         return;
       }
@@ -457,6 +524,9 @@ export async function setUpExport({
     if (action === 'cancel') {
       button.disabled = true;
       client.cancel(entry.id);
+    } else if (action === 'check') {
+      button.disabled = true;
+      refresh(entry, { manual: true }).then(renderFiles);
     } else if (action === 'save') save(entry, exported);
     else if (action === 'rest') {
       requestQuote({ remainderOf: entry.id, title: entry.title, part: (entry.part ?? 1) + 1 });
@@ -481,6 +551,8 @@ export async function setUpExport({
       }
       case 'gone':
         return 'Tellry no longer has this file.';
+      case 'unconfirmed':
+        return "Tellry couldn't check whether the file was made. Check again before starting another export.";
     }
     return 'Checking…';
   }
@@ -498,6 +570,7 @@ export async function setUpExport({
     };
     const state = exported?.state ?? 'checking';
     if (state === 'running') add('cancel', 'Cancel');
+    if (state === 'unconfirmed' || state === 'running') add('check', 'Check status');
     if (exported?.file) add('save', exported.file.partial ? 'Save the finished part' : 'Save MP3', true);
     if (state === 'stopped' && exported.remainder) add('rest', exported.file ? 'Quote the rest' : 'Quote it again');
     if (state === 'stopped' && exported.code === 'budget-reached' && openSpending) add('spending', 'Spending limit');
@@ -591,6 +664,7 @@ export async function setUpExport({
     startButton.textContent = phase === 'starting' ? 'Starting…' : notice?.retry ? 'Try again' : 'Make the MP3';
     const cancel = $('#export-cancel-start');
     cancel.hidden = phase !== 'starting';
+    const cancelRequested = !!activeStart?.cancelled;
     cancel.disabled = cancelRequested;
     cancel.textContent = cancelRequested ? 'Cancelling…' : 'Cancel';
     const retry = $('#export-retry');
@@ -627,16 +701,19 @@ export async function setUpExport({
   client.onProgress((exported) => {
     if (!exported?.id) return;
     const before = exports.get(exported.id)?.state;
-    exports.set(exported.id, exported);
-    if (!files.some((file) => file.id === exported.id)) return;
-    renderFiles();
+    updateStatus(exported.id, exported);
     const entry = files.find((file) => file.id === exported.id);
+    if (!entry || exports.get(exported.id) !== exported) return;
+    if (activeStart?.dispatched && quote?.id === exported.id) return showStarted(entry);
+    renderFiles();
     if (before !== exported.state && exported.state === 'done') say(`${nameOf(entry)} is ready to save.`);
     if (before !== exported.state && exported.state === 'stopped') say(`${nameOf(entry)}: ${stopWords(exported)}`);
   });
   // A newer quote, asked for in another tab, replaces the one shown here (there's one at a time).
   client.watchQuote((id) => {
-    if (phase !== 'quoted' || !quote?.id || !id || id === quote.id || dead) return;
+    if (activeStart?.dispatched || !quote?.id || !id || id === quote.id || dead) return;
+    activeStart = null;
+    phase = 'quoted';
     dead = 'replaced';
     notice = { text: 'A newer quote, asked for in another Tellry tab, has replaced this one.', action: requotable() ? requoteAction() : null };
     render();

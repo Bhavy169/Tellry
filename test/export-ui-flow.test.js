@@ -20,9 +20,10 @@ const PAGES = {
   1: ['The river bends twice.', 'The mill stands on the second bend.', 'Its wheel has not turned for years.', 'Children still throw sticks from the bridge.', 'The sticks reach the sea in a week.'],
   2: ['A long page is made slowly.', 'One clip at a time.', 'And another after it.'],
   3: ['A short page waits its turn.'],
+  4: ['https://example.invalid/', 'API [1] works.', '[3]', 'API again.'],
 };
 
-function world() {
+function world({ removeFile = async () => {} } = {}) {
   const settings = { ...structuredClone(DEFAULT_SETTINGS), engine: 'kokoro' };
   // chrome.storage.session, shared by the background and the page, with its change events.
   const session = {};
@@ -63,7 +64,7 @@ function world() {
         discard: async () => {},
       };
     },
-    removeFile: async () => {},
+    removeFile,
     makeEncoder: () => ({ encode: async (samples) => new Uint8Array(Math.ceil(samples.length / 100)), flush: async () => new Uint8Array(10), dispose() {} }),
     decode: async () => new Float32Array(24000),
     getClip: async (_job, text) => {
@@ -110,7 +111,7 @@ function world() {
   return { settings, session, storage, sessionListeners, voice, urls, runtime, sent, runner };
 }
 
-async function openTab(w) {
+async function openTab(w, { beforeStart } = {}) {
   const html = readFileSync('src/options.html', 'utf8');
   const { window } = new JSDOM(html, { url: 'chrome-extension://narro/options.html#export', pretendToBeVisual: true });
   const downloads = [];
@@ -118,9 +119,10 @@ async function openTab(w) {
   const section = window.document.querySelector('#section-export');
   section.hidden = false;
   const client = createMessageExportClient({ runtime: w.runtime, storage: { onChanged: { addListener: (fn) => w.sessionListeners.push(fn), removeListener() {} } } });
-  await setUpExport({
+  const { requestQuote } = await setUpExport({
     section, client, storage: w.storage, onStorage: { addListener: (fn) => w.sessionListeners.push(fn) },
-    tabs: { get: async () => ({ title: '' }) },
+    tabs: { get: async () => ({ title: '' }) }, beforeStart,
+    timers: { set: (fn, ms) => setTimeout(fn, ms).unref(), clear: clearTimeout },
   });
   const $ = (selector) => section.querySelector(selector);
   const rows = () => [...section.querySelectorAll('.export-file')].map((li) => ({
@@ -137,8 +139,237 @@ async function openTab(w) {
     await settle();
   };
   const start = () => ($('#export-start').hidden ? null : `${$('#export-start').textContent}${$('#export-start').disabled ? ' (disabled)' : ''}`);
-  return { window, $, rows, press, pressRow, start, downloads };
+  return { window, $, rows, press, pressRow, start, downloads, requestQuote };
 }
+
+test('Cancel during permission prevents dispatch in either reply order, even with a replacement quote', async () => {
+  for (const permissionFirst of [true, false]) {
+    const w = world();
+    const permission = Promise.withResolvers();
+    const next = Promise.withResolvers();
+    const tab = await openTab(w, { beforeStart: () => permission.promise });
+    await tab.requestQuote({ tabId: 2, title: 'First' });
+    const send = w.runtime.sendMessage;
+    w.runtime.sendMessage = async (msg) => {
+      if (msg.type === 'export-quote') await next.promise;
+      return send(msg);
+    };
+    tab.$('#export-start').click();
+    tab.$('#export-cancel-start').click();
+    const asking = tab.requestQuote({ tabId: 3, title: 'Second' });
+    if (permissionFirst) {
+      permission.resolve(true);
+      await settle(2);
+    }
+    next.resolve();
+    await asking;
+    permission.resolve(true);
+    await settle(2);
+    assert.deepEqual(w.voice.asked, []);
+    assert.deepEqual(w.sent.filter((m) => m.type === 'export-start'), []);
+    assert.equal(tab.start(), 'Make the MP3');
+    await tab.press('#export-start');
+    assert.deepEqual(w.voice.asked, PAGES[3]);
+  }
+});
+
+test('Start checks cancellation and quote replacement again after recording the id, and requires a successful write', async () => {
+  for (const action of ['cancel', 'replace', 'fail']) {
+    const w = world();
+    const tab = await openTab(w);
+    await tab.requestQuote({ tabId: 2, title: 'First' });
+    const write = w.storage.set;
+    const entered = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    w.storage.set = async (values) => {
+      if (values.exportFiles?.length) {
+        entered.resolve();
+        await resume.promise;
+        if (action === 'fail') throw new Error('Session storage full');
+      }
+      await write(values);
+    };
+    tab.$('#export-start').click();
+    await entered.promise;
+    if (action === 'cancel') tab.$('#export-cancel-start').click();
+    if (action === 'replace') await tab.requestQuote({ tabId: 3, title: 'Second' });
+    resume.resolve();
+    await settle(2);
+    assert.deepEqual(w.voice.asked, []);
+    assert.deepEqual(w.sent.filter((msg) => msg.type === 'export-start'), []);
+    assert.deepEqual(w.session.exportFiles ?? [], []);
+    if (action === 'replace') assert.equal(tab.$('#export-name').textContent, 'Second');
+    if (action === 'fail') assert.equal(tab.start(), 'Make the MP3');
+  }
+});
+
+test('a lost Start reply recovers one finished file by id, even after reopening without progress events', async () => {
+  const w = world();
+  const send = w.runtime.sendMessage;
+  w.runtime.onMessage.addListener = () => {};
+  let recorded;
+  w.runtime.sendMessage = async (msg) => {
+    if (msg.type !== 'export-start') return send(msg);
+    recorded = w.session.exportFiles?.[0]?.id;
+    await send(msg);
+    await w.runner.running?.done;
+    throw new Error('Reply lost after accepting Start');
+  };
+  const tab = await openTab(w);
+  await tab.requestQuote({ tabId: 2, title: 'Recovered' });
+  await tab.press('#export-start');
+  assert.equal(recorded, 'export-1', 'the page can close as soon as the message leaves');
+  assert.ok(w.sent.some((msg) => msg.type === 'export-status' && msg.exportId === recorded));
+  assert.equal(tab.$('#export-quote').hidden, true);
+  assert.deepEqual(tab.rows().map((row) => row.buttons), [['Save MP3', 'Delete']]);
+  const reopened = await openTab(w);
+  assert.deepEqual(reopened.rows(), tab.rows());
+  await reopened.pressRow(0, 'Save MP3');
+  assert.deepEqual(reopened.downloads, [['Recovered.mp3', w.urls.made[0]]]);
+  assert.equal(w.sent.filter((msg) => msg.type === 'export-start').length, 1);
+  assert.deepEqual(w.voice.asked, PAGES[2]);
+});
+
+test('a lost Start reply with no events can be checked after the job finishes in the same tab', async () => {
+  const w = world();
+  const send = w.runtime.sendMessage;
+  w.runtime.onMessage.addListener = () => {};
+  w.voice.gate = Promise.withResolvers();
+  w.runtime.sendMessage = async (msg) => {
+    const reply = await send(msg);
+    return msg.type === 'export-start' ? undefined : reply;
+  };
+  const tab = await openTab(w);
+  await tab.requestQuote({ tabId: 2, title: 'First' });
+  await tab.press('#export-start');
+  assert.deepEqual(tab.rows()[0].buttons, ['Cancel', 'Check status']);
+  w.voice.gate.resolve();
+  await w.runner.running.done;
+  await tab.pressRow(0, 'Check status');
+  assert.deepEqual(tab.rows()[0].buttons, ['Save MP3', 'Delete']);
+  assert.deepEqual(w.voice.asked, PAGES[2]);
+  assert.equal(w.sent.filter((msg) => msg.type === 'export-start').length, 1);
+});
+
+test('a missing Delete reply keeps the handle until deletion or absence is confirmed', async () => {
+  const w = world();
+  const tab = await openTab(w);
+  await tab.requestQuote({ tabId: 2, title: 'First' });
+  await tab.press('#export-start');
+  const send = w.runtime.sendMessage;
+  w.runtime.sendMessage = async msg => msg.type === 'export-release' ? undefined : send(msg);
+  await tab.pressRow(0, 'Delete');
+  assert.deepEqual(w.urls.revoked, []);
+  assert.deepEqual(tab.rows()[0].buttons, ['Save MP3', 'Delete']);
+  assert.equal(w.session.exportFiles.length, 1);
+  // This time the delete arrives but its reply doesn't.
+  w.runtime.sendMessage = async msg => {
+    const answer = await send(msg);
+    return msg.type === 'export-release' ? undefined : answer;
+  };
+  await tab.pressRow(0, 'Delete');
+  assert.deepEqual(w.urls.revoked, w.urls.made);
+  assert.deepEqual(tab.rows(), []);
+});
+
+test('after a lost reply, the completion event wins over a late running status', async () => {
+  const w = world();
+  const send = w.runtime.sendMessage;
+  const gate = Promise.withResolvers();
+  const checking = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  w.voice.gate = gate;
+  w.runtime.sendMessage = async (msg) => {
+    const reply = await send(msg);
+    if (msg.type === 'export-start') return undefined;
+    if (msg.type === 'export-status') {
+      checking.resolve(reply);
+      await resume.promise;
+    }
+    return reply;
+  };
+  const tab = await openTab(w);
+  await tab.requestQuote({ tabId: 2, title: 'First' });
+  tab.$('#export-start').click();
+  assert.equal((await checking.promise).running, true);
+  gate.resolve();
+  await w.runner.running.done;
+  resume.resolve();
+  await settle(2);
+  assert.deepEqual(tab.rows().map((row) => row.buttons), [['Save MP3', 'Delete']]);
+  assert.equal(tab.$('#export-quote').hidden, true);
+  assert.deepEqual(w.voice.asked, PAGES[2]);
+});
+
+test('if both replies are lost, checking status recovers the file without a second Start', async () => {
+  const w = world();
+  const send = w.runtime.sendMessage;
+  w.runtime.onMessage.addListener = () => {};
+  w.runtime.sendMessage = async (msg) => {
+    const reply = await send(msg);
+    if (msg.type === 'export-start' || msg.type === 'export-status') return undefined;
+    return reply;
+  };
+  const tab = await openTab(w);
+  await tab.requestQuote({ tabId: 2, title: 'First' });
+  await tab.press('#export-start');
+  assert.equal(tab.$('#export-quote').hidden, true);
+  assert.deepEqual(tab.rows()[0].buttons, ['Check status']);
+  w.runtime.sendMessage = send;
+  await tab.pressRow(0, 'Check status');
+  assert.deepEqual(tab.rows()[0].buttons, ['Save MP3', 'Delete']);
+  assert.deepEqual(w.voice.asked, PAGES[2]);
+  assert.equal(w.sent.filter((msg) => msg.type === 'export-start').length, 1);
+});
+
+test('skipped clips never reach synthesis and quoting the rest never transforms it a second time', async () => {
+  const w = world();
+  w.settings.speechRules = {
+    skipUrls: true, skipCitations: true,
+    replacements: [{ find: 'A P I', replace: 'twice' }, { find: 'API', replace: 'A P I' }],
+  };
+  const tab = await openTab(w);
+  await tab.requestQuote({ tabId: 4, title: 'Rules' });
+  assert.deepEqual(w.session.exportQuote.clips, [
+    { text: 'A P I works.', newBlock: false }, { text: 'A P I again.', newBlock: true },
+  ]);
+  w.voice.failing = (text) => text === 'A P I again.';
+  await tab.press('#export-start');
+  assert.deepEqual(w.voice.asked, ['A P I works.', 'A P I again.']);
+  await tab.pressRow(0, 'Quote the rest');
+  assert.deepEqual(w.session.exportQuote.clips, [{ text: 'A P I again.', newBlock: false }]);
+  w.voice.failing = () => false;
+  await tab.press('#export-start');
+  assert.deepEqual(w.voice.asked, ['A P I works.', 'A P I again.', 'A P I again.']);
+});
+
+test('a failed Delete offers another deletion without offering the revoked file or its discarded remainder', async () => {
+  let locked = true;
+  const w = world({ removeFile: async () => { if (locked) throw new Error('File in use'); } });
+  w.voice.failing = (text) => text === PAGES[2][2];
+  const tab = await openTab(w);
+  await tab.requestQuote({ tabId: 2, title: 'First' });
+  await tab.press('#export-start');
+  await tab.pressRow(0, 'Delete');
+  assert.deepEqual(w.urls.revoked, w.urls.made);
+  assert.deepEqual(tab.rows()[0].buttons, ['Delete']);
+  assert.match(tab.rows()[0].status, /couldn't be removed/);
+  const reopened = await openTab(w);
+  assert.deepEqual(reopened.rows()[0].buttons, ['Delete']);
+  const send = w.runtime.sendMessage;
+  w.runtime.sendMessage = async msg => {
+    const reply = await send(msg);
+    return msg.type === 'export-release' ? undefined : reply;
+  };
+  await reopened.pressRow(0, 'Delete');
+  assert.deepEqual(reopened.rows()[0].buttons, ['Delete']);
+  assert.match(reopened.rows()[0].status, /couldn't be removed/);
+  w.runtime.sendMessage = send;
+  locked = false;
+  await tab.pressRow(0, 'Delete');
+  assert.deepEqual(tab.rows(), []);
+  assert.deepEqual(w.session.exportFiles, []);
+});
 
 test('a file that stops part way: the finished part saved, the rest quoted and made only when asked, both saved, the first still there after', async () => {
   const w = world();

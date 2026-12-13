@@ -5,12 +5,12 @@
 // isn't overwritten. The popup follows changes made anywhere: settings, the reading state and the keys.
 
 import { getSettings, updateSettings, bringUpToDate } from './settings.js';
-import { secrets, secretIdFor, SecretsLockedError } from './secrets.js';
+import { secrets, secretIdFor, withEngineKey, SecretsLockedError } from './secrets.js';
 import { keyVaultAdapter } from './key-vault-adapter.js';
 import { setUpKeyUnlock } from './key-unlock.js';
 import { watchForNewDay } from './new-day.js';
 import { setUpNowReading } from './now-reading.js';
-import { openVoicePicker } from './voice-picker.js';
+import { openVoicePicker, serverListKey } from './voice-picker.js';
 import {
   describeVoice, applyChoice, loadElevenLabsVoices, loadOpenRouterModels, loadSystemVoices, loadLocalServerLists,
 } from './voice-lists.js';
@@ -28,7 +28,7 @@ import { setUpQueue } from './queue-ui.js';
 import { followUpdateNotice } from './update-check.js';
 import { followAccent } from './accent.js';
 import { siteHostOf, overrideForHost, resolveSettingsForHost, setSiteOverride, removeSiteOverride } from './site-prefs.js';
-import { voiceTarget } from './voice-targets.js';
+import { targetSettings, voiceTarget } from './voice-targets.js';
 import { SLEEP_TIMER_KEY, normalizeSleepTimer, isSleepTimerExpired, formatSleepTimer } from './sleep-timer.js';
 
 // The popup in the saved theme colour, from the moment it opens.
@@ -42,13 +42,18 @@ let sleepTimer = null;
 let sleepTick = null;
 let readerState = null;
 const sources = { models: {}, live: {} };
+let serverList = null;
+let serverLookup = null;
 let unlock = null;
 // The day the popup shows models and prices for; it follows the date while the popup is open.
 let today = new Date();
 let newDay = null;
-const currentSources = () => ({ ...sources, today });
 const siteOverride = () => (currentHost ? overrideForHost(settings?.siteOverrides, currentHost) : null);
 const effectiveSettings = () => (currentHost && settings ? resolveSettingsForHost(settings, currentHost, today) : settings);
+function currentSources() {
+  const localServer = serverList && serverList.key === serverListKey(effectiveSettings()) ? serverList.voices : [];
+  return { ...sources, today, live: { ...sources.live, localServer } };
+}
 
 // The popup is drawn hidden (aria-busy on .popup) and shown once what decides where its buttons sit
 // is known: whether a tab is reading (the Now reading bar above them), what the page in the tab is
@@ -263,14 +268,14 @@ function renderVoice() {
 
 function renderServer() {
   const eff = effectiveSettings();
-  const profiles = settings.localServerProfiles ?? [];
+  const profiles = eff.localServerProfiles ?? [];
   // The list only matters once there's a choice.
   const show = eff.engine === 'localServer' && profiles.length > 1;
   $('#server-field').hidden = !show;
   if (!show) return;
   const select = $('#server');
   select.replaceChildren(...profiles.map((profile) => new Option(profileLabel(profile), profile.id)));
-  select.value = eff.activeLocalProfile;
+  select.value = voiceTarget(eff).profile;
 }
 
 let rateTimer = null;
@@ -339,7 +344,7 @@ function renderSleepBar() {
 }
 
 function renderFoot(mac) {
-  const local = settings.engine === 'localServer';
+  const local = effectiveSettings().engine === 'localServer';
   if (local) {
     $('#foot-hint').textContent = 'Servers are added in Settings';
     $('#settings-link').textContent = 'Manage servers';
@@ -372,8 +377,19 @@ async function loadLive(engine) {
   } else if (engine === 'system') {
     sources.live.system = await loadSystemVoices();
   } else if (engine === 'localServer') {
-    const apiKey = await secrets.get(secretIdFor(settings, 'localServer')).catch(() => '');
-    sources.live.localServer = (await loadLocalServerLists({ ...settings.localServer, apiKey })).voices;
+    // Keep permission, key and request on one snapshot, even if another page changes the site.
+    const eff = effectiveSettings();
+    const key = serverListKey(eff);
+    serverLookup?.abort();
+    const lookup = new AbortController();
+    serverLookup = lookup;
+    const current = () => !lookup.signal.aborted && key === serverListKey(effectiveSettings());
+    if (!key || !(await hasEngineAccess(eff)) || !current()) return;
+    const { localServer } = await withEngineKey(eff);
+    if (!current()) return;
+    const { voices } = await loadLocalServerLists(localServer, { signal: lookup.signal });
+    if (!current()) return;
+    serverList = { key, voices };
   }
   renderVoice();
 }
@@ -407,14 +423,21 @@ function chooseFromPicker(change) {
 
 async function useServer(id) {
   await save((s) => {
-    syncProfiles(s);
-    switchProfile(s, id);
+    if (currentHost && overrideForHost(s.siteOverrides, currentHost)) {
+      const selected = targetSettings(s, { engine: 'localServer', profile: id });
+      if (selected) s.siteOverrides = setSiteOverride(s.siteOverrides, currentHost, { voice: voiceTarget(selected) });
+    } else {
+      syncProfiles(s);
+      switchProfile(s, id);
+    }
   });
-  sources.live.localServer = [];
-  renderVoice();
   // Chrome may need to let Tellry reach the new server's address; the popup can close while it asks.
-  const access = await requestEngineAccess(settings, 'localServer');
-  if (!access.granted) showAccessNotice(access.message);
+  const eff = effectiveSettings();
+  if (eff.engine !== 'localServer' || voiceTarget(eff).profile !== id) return;
+  const access = await requestEngineAccess(eff);
+  if (serverListKey(eff) !== serverListKey(effectiveSettings())) return;
+  if (!access.granted) return showAccessNotice(access.message, () => loadLive('localServer').catch(() => {}));
+  clearNotice();
   loadLive('localServer').catch(() => {});
 }
 
@@ -434,8 +457,10 @@ const READER_PROBLEMS = {
 
 function setUpPageTools() {
   const reader = $('#open-reader');
-  reader.disabled = onReaderPage || !canRead(activeTab);
-  reader.title = onReaderPage ? 'This is reader view.' : reader.disabled ? "Chrome doesn't let extensions read this page." : '';
+  const privateTab = !!activeTab?.incognito;
+  const privateHint = 'Reader view is unavailable in Incognito. You can still read web pages in place.';
+  reader.disabled = privateTab || onReaderPage || !canRead(activeTab);
+  reader.title = privateTab ? privateHint : onReaderPage ? 'This is reader view.' : reader.disabled ? "Chrome doesn't let extensions read this page." : '';
   reader.addEventListener('click', async () => {
     reader.disabled = true;
     setStatus('Opening in reader view…');
@@ -448,7 +473,8 @@ function setUpPageTools() {
   });
   // A PDF from this computer or the web, in reader view.
   const pdf = $('#open-pdf');
-  pdf.disabled = false;
+  pdf.disabled = privateTab;
+  if (privateTab) pdf.title = privateHint;
   pdf.addEventListener('click', async () => {
     const index = Number.isInteger(activeTab?.index) ? activeTab.index + 1 : undefined;
     await Promise.resolve(chrome.tabs.create({ url: `${READER_PAGE}?pdf`, index })).catch(() => {});
@@ -457,7 +483,8 @@ function setUpPageTools() {
   // A local document (EPUB, Word, Markdown, text, HTML, PDF) or pasted text, in reader view.
   const file = $('#open-file');
   if (file) {
-    file.disabled = false;
+    file.disabled = privateTab;
+    if (privateTab) file.title = privateHint;
     file.addEventListener('click', async () => {
       const index = Number.isInteger(activeTab?.index) ? activeTab.index + 1 : undefined;
       await Promise.resolve(chrome.tabs.create({ url: `${READER_PAGE}?open`, index })).catch(() => {});
@@ -592,7 +619,7 @@ async function init() {
     );
   });
   $('#settings').addEventListener('click', () => openSettings());
-  $('#settings-link').addEventListener('click', () => openSettings(settings.engine === 'localServer' ? 'voices' : undefined));
+  $('#settings-link').addEventListener('click', () => openSettings(effectiveSettings().engine === 'localServer' ? 'voices' : undefined));
   $('#read').addEventListener('click', () => startOnPage(words > 0 ? 'selection' : 'toggle'));
   $('#read-page').addEventListener('click', () => startOnPage('toggle'));
   $('#pick').addEventListener('click', () => startOnPage('pick'));
@@ -701,7 +728,8 @@ async function init() {
   clearTimeout(revealAnyway);
   reveal();
   // The voice line names voices that only a provider or the browser can list.
-  if (['elevenlabs', 'openrouter', 'system'].includes(settings.engine)) loadLive(settings.engine).catch(() => {});
+  const engine = effectiveSettings().engine;
+  if (['elevenlabs', 'openrouter', 'system'].includes(engine)) loadLive(engine).catch(() => {});
 }
 
 init();

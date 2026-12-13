@@ -1,5 +1,6 @@
 // Builds small, synthetic PDFs for the tests: Helvetica text placed on US Letter pages.
-// pages: [[[x, y, size, text], …], …]. `labels`: a /PageLabels number tree, e.g.
+// pages: a list of [[x, y, size, text], …] or raw page streams for image-only fixtures.
+// `labels`: a /PageLabels number tree, e.g.
 // '0 << /S /r >> 2 << /S /D >>' (roman numerals, then 1, 2, … from the third page).
 
 const escape = (text) => text.replace(/[\\()]/g, (c) => `\\${c}`);
@@ -12,7 +13,8 @@ export function makePdf(pages, { labels = '' } = {}) {
   const font = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
   const kids = [];
   for (const lines of pages) {
-    const stream = lines.map(([x, y, size, text]) => `BT /F1 ${size} Tf ${x} ${y} Td (${escape(text)}) Tj ET`).join('\n');
+    const stream = typeof lines === 'string' ? lines
+      : lines.map(([x, y, size, text]) => `BT /F1 ${size} Tf ${x} ${y} Td (${escape(text)}) Tj ET`).join('\n');
     const content = add(`<< /Length ${Buffer.byteLength(stream, 'latin1')} >>\nstream\n${stream}\nendstream`);
     kids.push(add(`<< /Type /Page /Parent ${pagesRef} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${content} 0 R >>`));
   }

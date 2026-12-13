@@ -33,7 +33,8 @@
 // longer each time, rather than waiting for the next change.
 
 import {
-  readPreferences, checkPreferences, applyPreferences, preferencePaths, readServers, checkServers, applyServers, MAX_SERVERS,
+  readPreferences, checkPreferences, applyPreferences, preferencePaths, oversizedInstructions,
+  readServers, checkServers, applyServers, MAX_SERVERS,
 } from './preferences.js';
 import { getSettings, updateSettingsAndKeys, originsFor } from './settings.js';
 import { syncProfiles } from './local-profiles.js';
@@ -48,6 +49,8 @@ export const SYNC_RETRY_ALARM = 'narro-sync-retry';
 // Minutes before trying again after 1, 2, 3… failures in a row.
 const RETRY_MINUTES = [1, 2, 5, 15, 30, 60];
 export const SYNC_VERSION = 1;
+// Local only. Earlier clients recorded omitted fields as agreed even on a partial write.
+const BASE_VERSION = 1;
 /** chrome.storage.sync.QUOTA_BYTES_PER_ITEM, for when the area doesn't say. */
 const DEFAULT_ITEM_QUOTA = 8192;
 
@@ -66,6 +69,8 @@ const canonical = (value) => JSON.stringify(value, (_key, v) => (v && typeof v =
   ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v));
 const same = (a, b) => canonical(a) === canonical(b);
 const quotaOf = (sync) => sync.QUOTA_BYTES_PER_ITEM || DEFAULT_ITEM_QUOTA;
+const utf8 = new TextEncoder();
+const bytes = (text) => utf8.encode(text).byteLength;
 /** A server list, or undefined for none: an empty list never travels, so it can't empty another computer's. */
 const serverList = (profiles) => (Array.isArray(profiles) && profiles.length ? profiles : undefined);
 
@@ -73,6 +78,8 @@ const serverList = (profiles) => (Array.isArray(profiles) && profiles.length ? p
 
 function cleanState(raw) {
   const state = {
+    baseVersion: raw?.baseVersion === BASE_VERSION ? BASE_VERSION : 0,
+    pendingServerUpload: false,
     enabled: false, servers: false, base: null, baseServers: null, syncedAt: 0, error: null, failures: 0, left: [], unsent: 0, held: null, needsAccess: null,
   };
   if (!raw || typeof raw !== 'object') return state;
@@ -80,6 +87,7 @@ function cleanState(raw) {
   state.servers = state.enabled && raw.servers === true;
   if (raw.base && typeof raw.base === 'object') state.base = checkPreferences(raw.base, 'sync').values;
   if (Array.isArray(raw.baseServers)) state.baseServers = serverList(checkServers({ profiles: raw.baseServers }).profiles) ?? null;
+  state.pendingServerUpload = state.servers && !state.baseServers && raw.pendingServerUpload === true;
   if (Number.isFinite(raw.syncedAt)) state.syncedAt = raw.syncedAt;
   if (typeof raw.error === 'string') state.error = raw.error;
   if (state.error && Number.isInteger(raw.failures) && raw.failures > 0) state.failures = raw.failures;
@@ -94,6 +102,20 @@ function cleanState(raw) {
 
 async function readState(local) {
   return cleanState((await local.get(SYNC_STATE_KEY))[SYNC_STATE_KEY]);
+}
+
+// An older client removed these fields from the item but saved its local values as the base.
+// The prior agreement can't be reconstructed, even if a second computer has filled the gap.
+function migrateBase(state, settings) {
+  if (state.baseVersion === BASE_VERSION) return;
+  state.baseVersion = BASE_VERSION;
+  if (!state.enabled) return;
+  // The old 4,000-character check also dropped longer instructions without marking them left.
+  const missing = oversizedInstructions(settings, 4000).filter((path) => state.base?.[path] === undefined);
+  state.left = [...new Set([...state.left, ...missing])];
+  if (!state.left.length) return;
+  state.base = agreedPreferences(state.base ?? {}, state.left, {});
+  if (state.left.includes('servers')) state.baseServers = null;
 }
 
 // The failures in a row once a reconcile ends with `error` (none: back to 0).
@@ -118,9 +140,11 @@ async function saveState(local, state, previous) {
 /**
  * Whether sync is on (and for saved servers), when it last agreed, and any problem: `error` is
  * 'newer-version' (another computer's Tellry is newer), 'quota' (Chrome refused the write: too
- * many, or too large), 'unavailable', or 'settings' (the synced values couldn't be saved here). `left` lists what was left out of the synced copy because
- * it would be too large ('servers', or preference paths). `unsent` counts saved servers sync can't
- * carry as they're saved (an address without http://, say), which stay on this computer.
+ * many, or too large), 'unavailable', or 'settings' (the synced values couldn't be saved here).
+ * `left` lists changes held back by size limits ('servers', or preference paths), including
+ * ones that now fit but haven't made it through a retry yet.
+ * `unsent` counts saved servers sync can't carry as they're saved (an address without http://,
+ * say), which stay on this computer.
  * `held: 'unreadable'` says saved servers wait because the API keys can't be read.
  * `needsAccess: { engine, origins }` says the server in use moved to a host Chrome hasn't given
  * access to.
@@ -149,11 +173,15 @@ function readRemote(raw) {
  * saved servers sync can't carry as they're saved (readServers leftOut), which stay here. `agreed`:
  * the server list as last agreed (see serversHere); kept with the rest, for takeIntoSettings.
  */
-function readHere(settings, servers, agreed = null) {
+function readHere(settings, remote, servers, agreed = null) {
   const prefs = readPreferences(settings, 'sync');
-  if (!servers) return { prefs, servers: undefined, unsent: 0, agreed: null };
+  // A legacy value above today's limit stays local. Leave the other computer's value alone
+  // on the wire too, even when publishing a change to another preference.
+  const tooLong = oversizedInstructions(settings);
+  for (const path of tooLong) if (Object.hasOwn(remote.prefs, path)) prefs[path] = remote.prefs[path];
+  if (!servers) return { prefs, tooLong, servers: undefined, unsent: 0, agreed: null };
   const here = serversHere(settings, agreed);
-  return { prefs, servers: here.list, unsent: here.leftOut.length, agreed };
+  return { prefs, tooLong, servers: here.list, unsent: here.leftOut.length, agreed };
 }
 
 // The saved servers as the settings page would list them (the server in use is one of them): the
@@ -184,7 +212,8 @@ const serversOf = (settings, agreed) => serversHere(settings, agreed).list;
 /**
  * The item to write: the merged preferences (and servers) over whatever the synced copy holds that
  * this version doesn't know or can't read, the revision moved on. If it's too large for one sync
- * item, the servers are left out first, then the longest free-text preferences; `left` names them.
+ * item, leave out changes to servers first, then the largest text or array changes. Keep any
+ * previous values in the item so other computers don't keep putting them back.
  */
 function itemToWrite(remote, merged, servers, keep, now, quota) {
   const known = new Set(preferencePaths('sync'));
@@ -194,30 +223,69 @@ function itemToWrite(remote, merged, servers, keep, now, quota) {
   const prefs = { ...unknown, ...merged, ...keep };
   const item = { ...(remote.raw ?? {}), v: SYNC_VERSION, rev: (Number.isInteger(remote.raw?.rev) ? remote.raw.rev : 0) + 1, at: now, prefs };
   if (servers !== undefined) item.servers = { profiles: servers };
-  const size = () => SYNC_ITEM.length + JSON.stringify(item).length;
+  const size = () => bytes(SYNC_ITEM + JSON.stringify(item));
   const left = [];
-  if (size() > quota && item.servers !== undefined) {
-    delete item.servers;
-    left.push('servers');
-  }
-  const byLength = Object.keys(merged)
-    .filter((path) => (typeof merged[path] === 'string' || Array.isArray(merged[path])) && !(path in keep))
-    .sort((a, b) => JSON.stringify(merged[b]).length - JSON.stringify(merged[a]).length);
-  for (const path of byLength) {
-    if (size() <= quota) break;
-    delete prefs[path];
+  if (size() <= quota) return { item, left };
+  const omit = (target, path, prior) => {
+    if (prior === undefined) delete target[path];
+    else if (bytes(JSON.stringify(prior)) < bytes(JSON.stringify(target[path]))) target[path] = prior;
+    else return; // Reverting an unchanged or smaller value would make no room.
     left.push(path);
+  };
+  if (servers !== undefined) omit(item, 'servers', remote.raw?.servers);
+  const bySize = Object.keys(merged)
+    .filter((path) => (typeof merged[path] === 'string' || Array.isArray(merged[path])) && !(path in keep))
+    .map((path) => ({ path, size: bytes(JSON.stringify(merged[path])) }))
+    .sort((a, b) => b.size - a.size);
+  for (const { path } of bySize) {
+    if (size() <= quota) break;
+    omit(prefs, path, rawPrefs[path]);
   }
   return size() <= quota ? { item, left } : { item: null, left };
 }
 
-async function writeRemote(sync, item) {
+// A partial write agrees only the values that made it into the item. In particular, a field
+// never sent or seen in sync has no base yet.
+function agreedPreferences(merged, left, prior) {
+  if (!left.length) return merged;
+  const agreed = { ...merged };
+  for (const path of left) {
+    if (path === 'servers') continue;
+    if (Object.hasOwn(prior, path)) agreed[path] = prior[path];
+    else delete agreed[path];
+  }
+  return agreed;
+}
+
+async function publish(sync, remote, { prefs, servers, keep, now, pending, tooLong }) {
+  const serversChanged = servers !== undefined && !same(servers, remote.servers);
+  if (remote.kind === 'ours' && same(remote.prefs, prefs) && !serversChanged) {
+    return { sent: false, error: null, left: tooLong };
+  }
+  // Preserve even an unreadable remote value when this computer's instructions can't travel.
+  const raw = remote.raw?.prefs ?? {};
+  for (const path of tooLong) if (Object.hasOwn(raw, path)) keep[path] = raw[path];
+  const { item, left } = itemToWrite(remote, prefs, servers, keep, now, quotaOf(sync));
+  left.push(...tooLong);
+  // Fitting this time doesn't mean Chrome has accepted the write. Keep earlier omissions
+  // pending until sent or already present in the synced copy.
+  const failed = (error) => {
+    const stillPending = pending.filter((path) => path === 'servers' ? serversChanged : !same(prefs[path], remote.prefs[path]));
+    // Before the first agreement, distinguish a refused server upload from an ordinary first
+    // pull. Keep this local and separate from `left`, which reports size omissions.
+    return { sent: false, error, pendingServerUpload: serversChanged, left: [...new Set([...stillPending, ...left])] };
+  };
+  if (!item) return failed('quota');
+  // Only the unsent fields differ. Don't write a new revision for the same content.
+  if (remote.kind === 'ours' && same(remote.raw.prefs, item.prefs) && same(remote.raw.servers, item.servers)) {
+    return { sent: false, error: null, left };
+  }
   try {
     await sync.set({ [SYNC_ITEM]: item });
-    return null;
+    return { sent: true, error: null, left };
   } catch (error) {
     // Quota or rate limit: not retried here; the service worker tries again later (retryAfter).
-    return /quota|MAX_WRITE/i.test(error?.message ?? '') ? 'quota' : 'unavailable';
+    return failed(/quota|MAX_WRITE/i.test(error?.message ?? '') ? 'quota' : 'unavailable');
   }
 }
 
@@ -273,8 +341,11 @@ async function takeIntoSettings(values, servers, here) {
   return result;
 }
 
-const mergeValue = (mine, theirs, agreed) => {
+const mergeValue = (mine, theirs, agreed, unsent = false) => {
   if (theirs === undefined || same(mine, theirs)) return mine;
+  // A first upload may have failed or left this field out. Another computer filling the gap with its
+  // own value cannot establish what we last agreed or erase our pending edit.
+  if (unsent && agreed === undefined && mine !== undefined) return mine;
   if (same(mine, agreed)) return theirs; // changed elsewhere only
   if (same(theirs, agreed)) return mine; // changed here only
   return theirs; // changed in both: the synced one wins everywhere
@@ -284,10 +355,10 @@ const mergeValue = (mine, theirs, agreed) => {
  * The three-way merge: for each preference, this computer's value, the synced one, and the last
  * agreed. A value missing from the synced copy (an older Tellry's copy) leaves this computer's.
  */
-export function mergePreferences(here, synced, base) {
+export function mergePreferences(here, synced, base, left = []) {
   const merged = {};
   for (const path of preferencePaths('sync')) {
-    const value = mergeValue(here[path], synced[path], base?.[path]);
+    const value = mergeValue(here[path], synced[path], base?.[path], left.includes(path));
     if (value !== undefined) merged[path] = value;
   }
   return merged;
@@ -319,7 +390,9 @@ export function enableSync({ local, sync, prefer, servers = false, hasAccess = n
     const previous = await readState(local);
     const remote = readRemote((await sync.get(SYNC_ITEM))[SYNC_ITEM]);
     if (remote.kind === 'newer') throw new SyncError('newer-version', 'Preferences were synced by a newer version of Tellry. Update Tellry on this computer first.');
-    const here = readHere(await getSettings(), servers, previous.enabled && previous.servers ? previous.baseServers : null);
+    const settings = await getSettings();
+    migrateBase(previous, settings);
+    const here = readHere(settings, remote, servers, previous.enabled && previous.servers ? previous.baseServers : null);
     const theirServers = servers ? remote.servers : undefined;
     const differs = remote.kind === 'ours' && (Object.entries(remote.prefs).some(([path, value]) => !same(here.prefs[path], value))
       || (theirServers !== undefined && here.servers !== undefined && !same(here.servers, theirServers)));
@@ -348,20 +421,17 @@ export function enableSync({ local, sync, prefer, servers = false, hasAccess = n
       if (taken.movedTo && !(await asked(hasAccess, taken.movedTo))) needsAccess = { engine: 'localServer', origins: taken.movedTo };
     }
     const keep = keepThis ? {} : unreadable(remote, here.prefs, here.prefs);
-    let left = [];
-    let error = null;
-    const unchanged = remote.kind === 'ours' && same(remote.prefs, prefs) && (list === undefined || same(theirServers, list));
-    if (!unchanged) {
-      const write = itemToWrite(remote, prefs, list, keep, now, quotaOf(sync));
-      left = write.left;
-      error = write.item ? await writeRemote(sync, write.item) : 'quota';
-    }
-    // After a failed write, the synced copy (if any) is what was last agreed, so this computer's
-    // preferences are sent by the next reconcile rather than overwritten by it.
-    const agreed = error && remote.kind === 'ours' ? { prefs: remote.prefs, servers: theirServers } : { prefs, servers: list };
+    const { error, left, pendingServerUpload = false } = await publish(sync, remote, {
+      prefs, servers: list, keep, now, pending: previous.left, tooLong: here.tooLong,
+    });
+    // Choosing this computer's settings can't make an unsent change the new baseline.
+    const prior = { ...previous.base, ...remote.prefs };
+    const base = error ? prior : agreedPreferences(prefs, left, prior);
+    const baseServers = error || left.includes('servers') ? theirServers ?? here.agreed : list;
     const state = {
-      enabled: true, servers, base: agreed.prefs, baseServers: servers && !held ? agreed.servers ?? null : null,
-      syncedAt: error ? previous.syncedAt : now, error, failures: failuresAfter(previous.enabled ? previous : { error: null }, error), left,
+      baseVersion: BASE_VERSION, enabled: true, servers, base, baseServers: servers && !held ? baseServers ?? null : null,
+      pendingServerUpload: !baseServers && pendingServerUpload,
+      syncedAt: error || left.length ? previous.syncedAt : now, error, failures: failuresAfter(previous.enabled ? previous : { error: null }, error), left,
       unsent: here.unsent, held, needsAccess,
     };
     await saveState(local, state, null);
@@ -415,12 +485,16 @@ export function reconcile({ local, sync, hasAccess = null, now = Date.now(), loc
     }
     if (state.needsAccess && (await asked(hasAccess, state.needsAccess.origins))) state.needsAccess = null;
 
-    const here = readHere(await getSettings(), state.servers, previous.baseServers);
+    const settings = await getSettings();
+    migrateBase(state, settings);
+    const here = readHere(settings, remote, state.servers, state.baseServers);
     state.unsent = here.unsent;
-    const base = previous.base ?? here.prefs;
-    const merged = mergePreferences(here.prefs, remote.prefs, base);
+    const base = state.base ?? here.prefs;
+    const merged = mergePreferences(here.prefs, remote.prefs, base, state.left);
     const take = Object.fromEntries(Object.entries(merged).filter(([path, value]) => !same(here.prefs[path], value)));
-    const list = state.servers ? mergeValue(here.servers, remote.servers, previous.baseServers ?? undefined) : undefined;
+    const list = state.servers
+      ? mergeValue(here.servers, remote.servers, state.baseServers ?? undefined, state.pendingServerUpload || state.left.includes('servers'))
+      : undefined;
     const takeServers = list !== undefined && !same(here.servers, list) ? list : null;
     // Everything taken is the synced value, so what's written leaves it as it is. A setting changed
     // here while this ran keeps that value, and the synced one counts as agreed for it (below), so the
@@ -440,31 +514,19 @@ export function reconcile({ local, sync, hasAccess = null, now = Date.now(), loc
     state.held = taken.held;
     if (taken.movedTo && !(await asked(hasAccess, taken.movedTo))) state.needsAccess = { engine: 'localServer', origins: taken.movedTo };
 
-    let sent = false;
-    state.error = null;
     const keep = unreadable(remote, here.prefs, base);
-    const inStep = remote.kind === 'ours' && same(remote.prefs, merged) && (list === undefined || same(remote.servers, list));
-    if (!inStep) {
-      const write = itemToWrite(remote, merged, list, keep, now, quotaOf(sync));
-      // A copy that already holds this (less what doesn't fit) needs no write.
-      const unchanged = remote.kind === 'ours' && write.item && same(remote.raw.prefs, write.item.prefs)
-        && same(remote.raw.servers, write.item.servers);
-      state.left = write.left;
-      if (!write.item) state.error = 'quota';
-      else if (!unchanged) {
-        state.error = await writeRemote(sync, write.item);
-        sent = !state.error;
-      }
-    } else {
-      state.left = [];
-    }
+    const { sent, error, left, pendingServerUpload = false } = await publish(sync, remote, {
+      prefs: merged, servers: list, keep, now, pending: state.left, tooLong: here.tooLong,
+    });
+    state.error = error;
+    state.left = left;
     // What was agreed moves on only as far as the synced copy did: after a failed write, a change
     // made here must still look made here, or the next reconcile would take the older synced value.
     // Servers that wait for the keys keep the last agreed list, so they're taken once they can be.
-    const written = !state.error;
-    state.base = written ? merged : { ...base, ...take };
-    if (state.servers && !state.held && (written || takeServers)) state.baseServers = list ?? null;
-    if (!state.error) state.syncedAt = now;
+    state.base = error ? { ...base, ...take } : agreedPreferences(merged, left, state.base ?? {});
+    if (state.servers && !state.held && (takeServers || (!error && !left.includes('servers')))) state.baseServers = list ?? null;
+    state.pendingServerUpload = !state.baseServers && pendingServerUpload;
+    if (!error && !left.length) state.syncedAt = now;
     state.failures = failuresAfter(previous, state.error);
     const takenNames = [...taken.applied, ...(taken.servers ? ['servers'] : [])];
     if (!takenNames.length && !sent && same({ ...state, syncedAt: 0 }, { ...previous, syncedAt: 0 })) return { taken: takenNames, sent: false, error: state.error };

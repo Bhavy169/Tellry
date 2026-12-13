@@ -105,7 +105,7 @@ function fixture(body = PAGE) {
     message({ type: 'tts-event', event: 'started', seq: speak.seq });
     message({ type: 'tts-event', event: 'ended', seq: speak.seq });
   };
-  return { dom, window, message, speaks, info, play, stored, shadow };
+  return { dom, window, message, messages, speaks, info, play, stored, shadow };
 }
 
 test('reading the selection reads just that, even outside the article, then stops without moving the saved position', async () => {
@@ -128,11 +128,56 @@ test('reading the selection reads just that, even outside the article, then stop
     await until(() => context.info() === 'Finished', '"Finished"');
     assert.equal(context.speaks().length, 2, 'nothing after the selection is read');
     assert.ok(!context.stored.some((value) => 'positions' in value), 'the page\'s saved position is left alone');
+    assert.ok(!context.messages.some(m => m.type === 'write-position'));
+    getSelection().removeAllRanges();
+    context.shadow().querySelector('.play').click();
+    await until(() => context.speaks().length === 3, 'deliberate replay in the floating player');
+    assert.equal(context.speaks()[2].text, first.text);
   } finally {
     context.message({ type: 'control', action: 'stop' });
     context.dom.window.close();
   }
 });
+
+for (const action of ['retry', 'start', 'navigate']) {
+  test(`a failed selection stays bounded on retry and separate from page reading (${action})`, async (t) => {
+    const context = fixture();
+    t.after(() => context.window.close());
+    const { document, getSelection, history } = context.window;
+    getSelection().addRange(select(document, 'Sidebar tip two', 8, 'without a stop', 14));
+    context.message({ type: 'control', action: 'selection' });
+    await until(() => context.speaks().length === 1, 'selected text');
+    getSelection().removeAllRanges();
+    context.play(context.speaks()[0]);
+    await until(() => context.speaks().length === 2, 'second selected sentence');
+    context.message({ type: 'tts-event', event: 'error', seq: context.speaks()[1].seq, code: 'playback', message: 'Failed' });
+    const retry = context.shadow().querySelector('.actions [data-action="retry"]');
+    assert.ok(retry);
+    const before = context.messages.length;
+    if (action === 'navigate') {
+      history.pushState(null, '', '/other');
+      await context.message({ type: 'reading-sentences' }); // expires replay even without a Navigation API
+      retry.click();
+      await wait(20);
+      assert.equal(context.speaks().length, 2);
+      return;
+    }
+    if (action === 'start') context.message({ type: 'control', action: 'start' });
+    else retry.click();
+    await until(() => context.speaks().length === 3, 'next request');
+    const last = context.speaks()[2];
+    if (action === 'start') {
+      assert.match(last.text, /^The article/);
+      return;
+    }
+    assert.deepEqual([last.text, ...last.prefetch], ['Sidebar tip three without a stop']);
+    const sent = context.messages.slice(before);
+    assert.ok(!JSON.stringify(sent).includes('The article'));
+    assert.ok(!sent.some(m => m.type === 'write-position'));
+    context.play(last);
+    assert.ok(context.messages.some(m => m.type === 'reader-finished' && m.selection));
+  });
+}
 
 test('with nothing selected, reading the selection says to select some text', async () => {
   const context = fixture();

@@ -169,13 +169,25 @@ try {
   await until(() => server.speech.some((s) => /Tell-ree reads citations cleanly while keeping the page text intact\./.test(s)), 'speech rules applied to TTS input');
   assert.ok(!server.speech.some((s) => /citations\[1\]/.test(s)), 'citation marker must be stripped before TTS');
 
-  // Verify Queue and Recent tabs switch cleanly.
+  // A live paused reading can be resumed from Recent. Other open pages
+  // should only offer to focus the tab.
+  const readingStatus = () => settingsPage.evaluate(async () =>
+    (await chrome.storage.session.get('readerState')).readerState?.status);
+  await until(async () => (await readingStatus()) === 'playing', 'speech after seeking');
+  await panel.evaluate(tabId => chrome.tabs.sendMessage(tabId, { type: 'control', action: 'pause' }), articleTabId);
+  await until(async () => (await readingStatus()) === 'paused', 'paused reading');
   await panel.click('#tab-recent');
   await until(async () => panel.evaluate(() => !document.querySelector('#panel-recent').hidden), 'Recent tab visible');
+  const recentAction = '#sp-recent-list [data-action="open"]';
+  const recentLabel = () => panel.evaluate(selector => document.querySelector(selector)?.textContent, recentAction);
+  await until(async () => (await recentLabel()) === 'Resume', 'Resume on the paused page');
+  await panel.click(recentAction);
+  await until(async () => (await readingStatus()) === 'playing', 'the matching page resumed');
+  await until(async () => (await recentLabel()) === 'Open page', 'Open page while already playing');
   await settingsPage.evaluate(() => chrome.runtime.sendMessage({ type: 'remote-control', action: 'stop' }));
   await until(async () => !(await settingsPage.evaluate(async () => (await chrome.storage.session.get('readerState')).readerState)), 'article reading stopped');
   await panel.close();
-  console.log('PASS: Shadow DOM + cookie banner skip, speech rules in TTS, and Side Panel transcript + click-to-seek');
+  console.log('PASS: Shadow DOM, cookie banner skip, speech rules, transcript seeking and Resume from Recent');
 
   // --- 4. Offline OCR screen-region overlay & Escape cancel ---
   const regionRes = await settingsPage.evaluate((tabId) => chrome.runtime.sendMessage({ type: 'start-ocr-region', tabId }), articleTabId);

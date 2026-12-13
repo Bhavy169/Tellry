@@ -1,7 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createBackup, backupText, backupFileName, parseBackup, restoreBackup, BackupError, MAX_BACKUP_BYTES } from '../src/backup.js';
-import { readPreferences, preferencePaths, PREFERENCES, checkPreferences, applyPreferences, checkServer, checkServers, applyServers } from '../src/preferences.js';
+import {
+  readPreferences, preferencePaths, PREFERENCES, checkPreferences, applyPreferences, checkServer, checkServers, applyServers,
+  MAX_SERVERS, MAX_STYLE_INSTRUCTIONS,
+} from '../src/preferences.js';
+import { MAX_SITE_OVERRIDES } from '../src/site-prefs.js';
+import { MAX_SPEECH_RULES } from '../src/speech-rules.js';
 import { serverAddress, serverEndpoint, serverCost, setServerCost } from '../src/local-profiles.js';
 import { DEFAULT_SETTINGS, ENGINE_ORIGINS, getSettings, updateSettings, saveSettingsChanges } from '../src/settings.js';
 import { createEngineAccess } from '../src/engine-choice.js';
@@ -94,6 +99,27 @@ test('a backup holds every preference on the list, as set', () => {
   assert.equal(backupFileName(NOW), 'tellry-backup-2026-12-03.json');
 });
 
+test('4,001-character style instructions survive backup and restore in the main, backup and site voices', async () => {
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  settings.openai.instructions = 'a'.repeat(4000) + '!';
+  settings.openrouter.instructions = '声'.repeat(4001);
+  settings.fallbacks = [{ engine: 'openrouter', options: { ...settings.openrouter } }];
+  settings.siteOverrides = [{ host: 'story.example', voice: { engine: 'openai', options: { ...settings.openai } } }];
+  await env.reset(settings);
+  const { backup, notes } = createBackup(await getSettings(), { now: NOW });
+  const preview = parseBackup(backupText(backup));
+  assert.deepEqual(notes, []);
+  assert.equal(preview.skipped, 0);
+  assert.equal(preview.preferences['openai.instructions']?.length, 4001);
+  await env.reset({});
+  await restoreBackup(preview, { allowLooser: true });
+  const restored = await getSettings();
+  assert.equal(restored.openai.instructions, settings.openai.instructions);
+  assert.equal(restored.openrouter.instructions, settings.openrouter.instructions);
+  assert.deepEqual(restored.fallbacks, settings.fallbacks);
+  assert.deepEqual(restored.siteOverrides, settings.siteOverrides);
+});
+
 test('server addresses lose user names, passwords, queries and fragments; other schemes are refused', () => {
   assert.equal(serverAddress('http://localhost:8880/v1'), 'http://localhost:8880/v1');
   assert.equal(serverAddress('https://a:b@h.example/v1?access_token=t#f'), 'https://h.example/v1');
@@ -109,6 +135,40 @@ test('server addresses lose user names, passwords, queries and fragments; other 
 // --- Reading a file ---------------------------------------------------------------------------------
 
 const file = (fields = {}) => JSON.stringify({ format: 'narro-backup', version: 1, createdAt: '2026-12-03T12:00:00.000Z', narro: '1.9.0', preferences: { rate: 1.5 }, ...fields });
+
+test('older instructions beyond the limit are reported on export and import without truncating them', async () => {
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  const tooLong = 'x'.repeat(MAX_STYLE_INSTRUCTIONS + 1);
+  settings.openai.instructions = tooLong;
+  settings.openrouter.instructions = '語'.repeat(MAX_STYLE_INSTRUCTIONS);
+  settings.fallbacks = [{ engine: 'openai', options: { ...settings.openai } }];
+  settings.siteOverrides = [{ host: 'story.example', voice: { engine: 'openai', options: { ...settings.openai } } }];
+  const { backup, notes } = createBackup(settings);
+  assert.match(notes.join(' '), /style instructions/i);
+  assert.match(notes.join(' '), /4,?096/);
+  assert.equal(backup.preferences['openai.instructions'], undefined);
+  assert.equal(backup.preferences['openrouter.instructions'], settings.openrouter.instructions);
+  assert.equal(backup.preferences.fallbacks, undefined);
+  assert.equal(backup.preferences.siteOverrides, undefined);
+  assert.equal(settings.openai.instructions, tooLong);
+  const preview = parseBackup(file({ preferences: {
+    'openai.instructions': tooLong, fallbacks: settings.fallbacks, siteOverrides: settings.siteOverrides,
+  } }));
+  assert.equal(preview.skipped, 3);
+  const fallbacks = [{ engine: 'kokoro', options: { voice: 'af_heart' } }];
+  const siteOverrides = [{ host: 'keep.example', rate: 1.5 }];
+  await env.reset({ openai: { ...DEFAULT_SETTINGS.openai, instructions: 'Keep this.' }, fallbacks, siteOverrides });
+  await restoreBackup(preview);
+  const restored = await getSettings();
+  assert.equal(restored.openai.instructions, 'Keep this.');
+  assert.deepEqual(restored.fallbacks, fallbacks);
+  assert.deepEqual(restored.siteOverrides, siteOverrides);
+
+  const partial = parseBackup(file({ preferences: { fallbacks: [...settings.fallbacks, ...fallbacks], siteOverrides: [] } }));
+  assert.equal(partial.skipped, 1);
+  assert.deepEqual(partial.preferences.fallbacks, fallbacks, 'a valid voice still travels');
+  assert.deepEqual(partial.preferences.siteOverrides, [], 'an intentionally empty list still travels');
+});
 
 test('a file that is not a Tellry backup, or is from a newer Tellry, is refused with a reason', () => {
   const code = (text) => {
@@ -128,6 +188,45 @@ test('a file that is not a Tellry backup, or is from a newer Tellry, is refused 
   assert.equal(code(' '.repeat(MAX_BACKUP_BYTES + 1)), 'too-large');
   assert.equal(code(`﻿${file()}`), 'accepted', 'a byte order mark from an editor is fine');
   assert.equal(code(new TextEncoder().encode(file())), 'accepted', 'bytes as read from a file');
+});
+
+test('the backup limit accommodates full lists of sites, rules and servers with multibyte text', () => {
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  const instructions = '声'.repeat(MAX_STYLE_INSTRUCTIONS);
+  settings.siteOverrides = Array.from({ length: MAX_SITE_OVERRIDES }, (_, i) => ({
+    host: `site-${i}.example`, voice: { engine: 'openai', options: { ...settings.openai, instructions } },
+  }));
+  settings.speechRules.replacements = Array.from({ length: MAX_SPEECH_RULES }, (_, i) => ({
+    id: `r-${i}`, find: '字'.repeat(200), replace: '語'.repeat(200),
+  }));
+  settings.localServer = { ...settings.localServer, baseUrl: 'http://localhost:8880/v1', voices: '声'.repeat(4000) };
+  settings.localServerProfiles = Array.from({ length: MAX_SERVERS }, (_, i) => ({
+    ...settings.localServer, id: `server-${i}`, name: `Server ${i}`,
+  }));
+  const { backup } = createBackup(settings, { servers: true });
+  const preview = parseBackup(backupText(backup));
+  assert.equal(preview.skipped, 0);
+  assert.equal(preview.preferences.siteOverrides.length, MAX_SITE_OVERRIDES);
+  assert.equal(preview.preferences['speechRules.replacements'].length, MAX_SPEECH_RULES);
+  assert.equal(preview.counts.servers, MAX_SERVERS);
+  assert.deepEqual(preview.preferences, backup.preferences);
+  assert.deepEqual(preview.servers, backup.servers);
+});
+
+test('backup export and import use the same inclusive UTF-8 limit, including formatting and final newline', () => {
+  const backup = { ...createBackup(DEFAULT_SETTINGS).backup, padding: '声' };
+  const remaining = MAX_BACKUP_BYTES - Buffer.byteLength(backupText(backup));
+  backup.padding += 'x'.repeat(remaining);
+  const text = backupText(backup);
+  assert.equal(Buffer.byteLength(text), MAX_BACKUP_BYTES);
+  assert.equal(parseBackup(text).preferences.rate, DEFAULT_SETTINGS.rate);
+  backup.padding += 'x';
+  const over = `${JSON.stringify(backup, null, 2)}\n`;
+  assert.ok(over.length < MAX_BACKUP_BYTES);
+  const tooLarge = { name: 'BackupError', code: 'too-large', message: /limit/i };
+  assert.throws(() => backupText(backup), tooLarge);
+  assert.throws(() => parseBackup(over), tooLarge);
+  assert.throws(() => parseBackup(new TextEncoder().encode(over)), tooLarge);
 });
 
 test('everything in a file is checked: bad values, unknown settings and keys are left out', () => {
@@ -640,6 +739,60 @@ test('1.8: a backup voice on a saved server is restored only with that server fr
   assert.deepEqual(env.settings().fallbacks, [serverBackup('default'), kokoroBackup]);
   assert.equal(byId().default.baseUrl, 'http://10.0.0.9:8880/v1');
   assert.equal(withServers.left, 0);
+});
+
+test('filtered site overrides never clear the list, but an explicit empty list still does', async () => {
+  const existing = [{ host: 'keep.example', rate: 1.4 }];
+  const siteOverrides = [{ host: 'private.example', voice: serverBackup('default') }];
+  await env.reset({ ...serverSettings(), siteOverrides: existing });
+  const { backup } = createBackup({ siteOverrides });
+  assert.equal(backup.preferences.siteOverrides, undefined);
+  assert.doesNotMatch(backupText(backup), /private\.example/);
+  const filtered = await restoreBackup(parseBackup(file({ preferences: { siteOverrides } })));
+  assert.equal(filtered.restored.preferences, 0);
+  assert.deepEqual(env.settings().siteOverrides, existing);
+  await restoreBackup(parseBackup(file({ preferences: { siteOverrides: [] } })));
+  assert.deepEqual(env.settings().siteOverrides, []);
+});
+
+test('filtered site overrides preserve omitted hosts and voices at export and when servers are declined', async () => {
+  const existing = [
+    { host: 'keep.example', rate: 1.4 },
+    { host: 'rate.example', rate: 1.2, voice: kokoroBackup },
+    { host: 'other.example', rate: 1.1 },
+  ];
+  const siteOverrides = [
+    { host: 'keep.example', voice: serverBackup('default') },
+    { host: 'rate.example', rate: 1.8, voice: serverBackup('default') },
+    { host: 'new.example', rate: 1.7 },
+  ];
+  for (const servers of [false, true]) {
+    await env.reset({ ...serverSettings(), siteOverrides: existing });
+    const { backup } = createBackup({ ...serverSettings(), siteOverrides }, { servers });
+    const preview = parseBackup(backupText(backup));
+    const result = await restoreBackup(preview, { servers: false });
+    assert.deepEqual(result.held, []);
+    assert.deepEqual(env.settings().siteOverrides, [
+      existing[0], { ...existing[1], rate: 1.8 }, existing[2], siteOverrides[2],
+    ]);
+    if (servers) {
+      assert.deepEqual((await restoreBackup(preview)).held, ['siteOverrides']);
+      await restoreBackup(preview, { allowLooser: ['siteOverrides'] });
+      assert.deepEqual(env.settings().siteOverrides, siteOverrides);
+    }
+  }
+});
+
+test('a partial restore at the site limit updates matching hosts without evicting existing ones', async () => {
+  const existing = Array.from({ length: MAX_SITE_OVERRIDES }, (_, i) => ({ host: `site${i}.example`, rate: 1.2 }));
+  await env.reset({ siteOverrides: existing });
+  const siteOverrides = [
+    { host: 'site0.example', voice: serverBackup('missing') },
+    { host: 'new.example', rate: 1.5 },
+    { host: 'site1.example', rate: 1.8 },
+  ];
+  await restoreBackup(parseBackup(file({ preferences: { siteOverrides } })));
+  assert.deepEqual(env.settings().siteOverrides, [existing[0], siteOverrides[2], ...existing.slice(2)]);
 });
 
 test('1.8: a restore never agrees to spend here: paid previews, backups without asking and a looser limit wait for a yes', async () => {

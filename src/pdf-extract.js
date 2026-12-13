@@ -25,7 +25,8 @@ export function configurePdf(base) {
 /**
  * The text of a PDF (`data`: its bytes) as a reading list.
  * `pages`: a range such as "2-5" (parsePageRange), by page place or, with by: 'label', page label.
- * Resolves { numPages, labels, pages: [{ page, label, blocks }], sentences: [{ text, blockIndex, page }] }.
+ * Resolves { numPages, labels, pages: [{ page, label, blocks }], sentences: [{ text, blockIndex, page }],
+ * emptyPageNumbers, emptyPages, mostlyImages }. Empty pages may be scans or genuinely blank.
  * Fails with an error whose `code` is 'password' (the PDF needs one), 'invalid' (not a readable
  * PDF), 'range' (no such pages), 'no-text' (the pages are images, such as a scan, with no text to
  * read), 'too-large' or 'cancelled'.
@@ -78,9 +79,10 @@ export async function extractPdfText(data, { pages: range = '', by = 'index', la
         ? 'This PDF has no text to read: its pages are probably scanned images.'
         : 'These pages have no text to read: they are probably scanned images.');
     }
-    const emptyPages = pages.filter((p) => !p.blocks.length).length;
+    const emptyPageNumbers = pages.filter((p) => !p.blocks.length).map((p) => p.page);
+    const emptyPages = emptyPageNumbers.length;
     const mostlyImages = pages.length >= 2 && emptyPages > pages.length / 2;
-    return { numPages: pdf.numPages, labels, pages, sentences, emptyPages, mostlyImages };
+    return { numPages: pdf.numPages, labels, pages, sentences, emptyPageNumbers, emptyPages, mostlyImages };
   } catch (error) {
     if (signal?.aborted && error.code !== 'cancelled') throw pdfError('cancelled', 'Reading the PDF was cancelled.');
     throw error;

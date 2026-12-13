@@ -1,4 +1,4 @@
-import { withinBudget } from './spending.js';
+import { budgetOn, withinBudget } from './spending.js';
 import { serverCost } from './local-profiles.js';
 import { priceEntryInForce } from './cost.js';
 import { contentId } from './export-quote.js';
@@ -47,7 +47,7 @@ export async function authorizeClip(receipt, {
   if (settings.engine === 'localServer' && receipt.billing === 'none' && serverCost(settings) !== 'free') {
     throw failure('quote-changed', 'This server is no longer marked free. Get a new quote to continue.');
   }
-  if (forSynthesis) {
+  if (forSynthesis && budgetOn(settings)) {
     // Earlier clips may already be encoded while their usage writes are in transit. Under a
     // hard limit we need those writes acknowledged before admitting another provider request.
     await withinBudget(settings, () => {}, { check: async ({ engine }) => {

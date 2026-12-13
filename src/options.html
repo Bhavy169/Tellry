@@ -68,7 +68,7 @@
               <div class="secret"><input id="openai-key" type="password" data-key="openai.apiKey" placeholder="sk-…" autocomplete="off" spellcheck="false"></div></div>
             <label class="field"><span>Model</span><select data-key="openai.model" id="openai-models"></select></label>
             <label class="field"><span>Voice</span><select data-key="openai.voice" id="openai-voices"></select></label>
-            <label class="field" id="openai-style"><span>Style instructions</span><textarea data-key="openai.instructions" rows="2"></textarea></label>
+            <label class="field" id="openai-style"><span>Style instructions <em>(up to 4,096 characters)</em></span><textarea data-key="openai.instructions" maxlength="4096" rows="2"></textarea></label>
           </div>
 
           <div class="engine" data-engine="elevenlabs">
@@ -91,7 +91,7 @@
               <div class="secret"><input id="openrouter-key" type="password" data-key="openrouter.apiKey" placeholder="sk-or-…" autocomplete="off" spellcheck="false"></div></div>
             <label class="field"><span>Model</span><select data-key="openrouter.model" id="openrouter-models"></select></label>
             <label class="field"><span>Voice</span><select data-key="openrouter.voice" id="openrouter-voices"></select></label>
-            <label class="field"><span>Style instructions <em>(some models)</em></span><textarea data-key="openrouter.instructions" rows="2" placeholder="e.g. Calm audiobook narration"></textarea></label>
+            <label class="field"><span>Style instructions <em>(some models, up to 4,096 characters)</em></span><textarea data-key="openrouter.instructions" maxlength="4096" rows="2" placeholder="e.g. Calm audiobook narration"></textarea></label>
           </div>
 
           <div class="engine" data-engine="kokoro">

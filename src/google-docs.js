@@ -67,11 +67,14 @@ export function exportUrl(doc) {
  */
 export function sameDoc(doc, now) {
   return !!doc && !!now && doc.path === now.path && doc.params.authuser === now.params.authuser
-    && (doc.tab === now.tab || (!doc.tab && now.tab === 't.0'));
+    && (doc.tab || 't.0') === (now.tab || 't.0');
 }
 
 /** Where reading stopped in `doc` is remembered by this key (positions.js): its id and tab, not the address. */
-export const docKey = (doc) => `gdoc:${doc.id}${doc.tab ? `:${doc.tab}` : ''}`;
+export const docKey = (doc) => `gdoc:${doc.id}:${doc.tab || 't.0'}`;
+
+// Before first-tab addresses were unified, opening /edit could save a second, tabless key.
+export const legacyDocKey = (doc) => doc && (!doc.tab || doc.tab === 't.0') ? `gdoc:${doc.id}` : null;
 
 /** The document's name, from the tab's title ("Name - Google Docs"). */
 export const docTitle = (title) => String(title ?? '').replace(/\s+-\s+Google Docs$/, '').trim();

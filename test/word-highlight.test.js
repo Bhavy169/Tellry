@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
 import { wordSpans } from '../src/word-timing.js';
+import { renderDoc } from '../src/reader-doc.js';
+import { positionEntry } from '../src/positions.js';
 
 // The content script as it ships, in a page, with the extension's messaging faked: what it would
 // send to the service worker is recorded, and the player's events are delivered as Chrome would.
@@ -17,8 +19,8 @@ async function until(check, what) {
 
 const SENTENCES = ['One sentence here.', 'Then a second.', 'A third follows.', 'The fourth one.', 'And the fifth, last.'];
 
-function fixture(settings, { bodyStyle = '', url = 'https://example.com/article', loading = false } = {}) {
-  const dom = new JSDOM(`<!doctype html><html lang="en"${loading ? ' data-narro-loading' : ''}><head></head><body style="${bodyStyle}"><p>${SENTENCES.join(' ')}</p></body></html>`, {
+function fixture(settings, { bodyStyle = '', url = 'https://example.com/article', loading = false, body = `<p>${SENTENCES.join(' ')}</p>` } = {}) {
+  const dom = new JSDOM(`<!doctype html><html lang="en"${loading ? ' data-narro-loading' : ''}><head></head><body style="${bodyStyle}">${body}</body></html>`, {
     url, runScripts: 'outside-only', pretendToBeVisual: true,
   });
   const { window } = dom;
@@ -336,6 +338,159 @@ test("Tellry's own page still getting its text is read once the text is in; a si
 });
 
 // --- The reading queue's part ------------------------------------------------------------------
+
+test('Gmail switching threads before the last event stops playback and leaves both bookmarks alone', async (t) => {
+  const url = 'https://mail.google.com/mail/u/0/#inbox/threadA';
+  const next = url.replace('threadA', 'threadB');
+  const page = fixture(OPENAI, { url, body: '<div class="a3s aiL"><p>Only in the first thread.</p></div>' });
+  t.after(() => page.window.close());
+  const { document, history, chrome } = page.window;
+  const second = 'Resume the second thread here.';
+  const saved = positionEntry([{ text: 'Opening.' }, { text: second }], 1);
+  const get = chrome.storage.local.get;
+  chrome.storage.local.get = async key => key === 'positions' ? { positions: { [next]: saved } } : get(key);
+  page.control('start');
+  await until(() => page.spoken().length, 'first thread');
+  const { seq } = page.spoken()[0];
+  page.event({ event: 'started', seq });
+  const before = page.messages.length;
+  // No hashchange event yet, and the old thread is still in the DOM.
+  history.pushState(null, '', next);
+  page.event({ event: 'ended', seq });
+  assert.ok(!page.messages.slice(before).some(m => ['reader-finished', 'write-position'].includes(m.type)));
+  assert.equal(page.messages.filter(m => m.type === 'reader-state').at(-1).status, 'idle');
+  assert.equal(page.shown('ai-reader-sentence'), null);
+  document.querySelector('p').textContent = 'Opening. ' + second;
+  page.control('start');
+  await until(() => page.spoken().length === 2, 'second thread');
+  assert.equal(page.spoken()[1].text, second);
+  page.event({ event: 'ended', seq });
+  assert.equal(page.shown('ai-reader-sentence'), second);
+});
+
+test('Gmail navigation cancels a pending clip before its cache lookup returns', async (t) => {
+  const page = fixture(OPENAI, {
+    url: 'https://mail.google.com/mail/u/0/#inbox/threadA', body: '<div class="a3s"><p>A private message.</p></div>',
+  });
+  t.after(() => page.window.close());
+  const runtime = page.window.chrome.runtime;
+  const send = runtime.sendMessage;
+  const lookup = Promise.withResolvers();
+  runtime.sendMessage = m => m.type === 'cached' ? lookup.promise : send(m);
+  page.control('start');
+  await until(() => page.shown('ai-reader-sentence'), 'pending clip');
+  page.window.location.hash = '#inbox/threadB';
+  await until(() => !page.shown('ai-reader-sentence'), 'thread invalidation');
+  lookup.resolve({ index: -1 });
+  await wait(0);
+  assert.equal(page.spoken().length, 0);
+  assert.ok(page.messages.some(m => m.type === 'stop'));
+});
+
+test('queue pause while PDF text is loading cancels the pending start until Play', async (t) => {
+  const page = fixture(OPENAI, { url: 'chrome-extension://narro/reader.html?pdf=book', loading: true });
+  t.after(() => page.window.close());
+  page.control('start');
+  await until(() => page.messages.some(m => m.type === 'sleep-timer-status'), 'preparation');
+  page.control('pause');
+  const { document } = page.window;
+  document.body.innerHTML = '<article><p>The text arrived.</p></article>';
+  document.documentElement.removeAttribute('data-narro-loading');
+  await wait(20);
+  assert.ok(!page.messages.some(m => ['speak', 'cached', 'reader-transcript', 'write-position', 'reader-finished'].includes(m.type)));
+  assert.equal(page.messages.filter(m => m.type === 'reader-state').at(-1).status, 'paused');
+  page.control('start');
+  await until(() => page.spoken().length === 1, 'explicit restart');
+  assert.equal(page.spoken()[0].text, 'The text arrived.');
+});
+
+function mixedPdf(t, { local = false } = {}) {
+  const page = fixture({ ...OPENAI, highlightWords: true }, {
+    url: 'chrome-extension://narro/reader.html?' + (local ? 'pdf-file=book.pdf' : 'pdf=book'),
+    body: '<article id="reader-article"></article>',
+  });
+  t.after(() => page.window.close());
+  const { document } = page.window;
+  const article = document.querySelector('article');
+  const { dataset } = document.documentElement;
+  if (local) dataset.narroDocKey = 'reader:native';
+  const blocks = ['First native page.', 'New scanned page.', 'Last native page.'].map((text, i) => ({ kind: 'p', page: i + 1, text }));
+  renderDoc({ blocks: [blocks[0], blocks[2]] }, article);
+  const refresh = async () => {
+    document.documentElement.setAttribute('data-narro-loading', '');
+    renderDoc({ blocks }, article);
+    if (local) delete dataset.narroDocKey;
+    await wait(0); // show() also waits for storage after rendering the article
+    if (local) dataset.narroDocKey = 'reader:merged';
+    document.documentElement.removeAttribute('data-narro-loading');
+    await wait(0);
+  };
+  return { page, blocks, refresh };
+}
+
+test('mixed PDF OCR refreshes the transcript and live marks, then reads the inserted page next', async (t) => {
+  const { page, blocks, refresh } = mixedPdf(t);
+  page.control('start');
+  await until(() => page.spoken().length === 1, 'first native page');
+  const { seq } = page.spoken()[0];
+  page.event({ event: 'started', seq });
+  page.event({ event: 'word', seq, start: 6, end: 12 });
+  assert.equal(page.shown('ai-reader-word'), 'native');
+  await refresh();
+  const transcript = page.messages.filter(m => m.type === 'reader-transcript').at(-1);
+  assert.deepEqual(Array.from(transcript.sentences, s => s.text), blocks.map(b => b.text));
+  assert.equal(page.messages.filter(m => m.type === 'reader-state').at(-1).sentenceCount, 3);
+  assert.equal(page.shown('ai-reader-sentence'), blocks[0].text);
+  assert.equal(page.shown('ai-reader-word'), 'native');
+  assert.equal(page.spoken().length, 1);
+  page.event({ event: 'ended', seq });
+  await until(() => page.spoken().length === 2, 'the inserted page');
+  assert.equal(page.spoken()[1].text, blocks[1].text);
+  assert.equal(page.shown('ai-reader-sentence'), blocks[1].text);
+  page.event({ event: 'ended', seq: page.spoken()[1].seq });
+  await until(() => page.spoken().length === 3, 'the final native page');
+  assert.equal(page.spoken()[2].text, blocks[2].text);
+});
+
+test('mixed PDF OCR updates a paused local bookmark only after the new document key is ready', async (t) => {
+  const { page, blocks, refresh } = mixedPdf(t, { local: true });
+  page.control('start');
+  await until(() => page.spoken().length === 1, 'native PDF');
+  const { seq } = page.spoken()[0];
+  page.event({ event: 'started', seq });
+  page.control('pause');
+  await refresh();
+  assert.equal(page.messages.filter(m => m.type === 'reader-state').at(-1).status, 'paused');
+  const writes = page.messages.filter(m => m.type === 'write-position');
+  assert.deepEqual(writes.map(m => m.key), ['reader:native', 'reader:merged']);
+  assert.equal(writes.at(-1).entry.sentenceCount, 3);
+  assert.equal(page.shown('ai-reader-sentence'), blocks[0].text);
+  assert.equal(page.spoken().length, 1);
+  page.event({ event: 'ended', seq });
+  page.control('start');
+  await until(() => page.spoken().length === 2, 'resume at inserted page');
+  assert.equal(page.spoken()[1].text, blocks[1].text);
+});
+
+test('mixed PDF OCR that changes an earlier page pauses for an explicit restart and ignores late events', async (t) => {
+  const { page, blocks, refresh } = mixedPdf(t);
+  page.control('start');
+  await until(() => page.spoken().length === 1, 'first page');
+  page.control('next');
+  await until(() => page.spoken().length === 2, 'last native page');
+  const { seq } = page.spoken()[1];
+  page.event({ event: 'started', seq });
+  await refresh();
+  page.event({ event: 'ended', seq });
+  assert.equal(page.messages.filter(m => m.type === 'reader-state').at(-1).status, 'paused');
+  assert.equal(page.messages.some(m => m.type === 'reader-finished'), false);
+  assert.equal(page.shown('ai-reader-sentence'), null);
+  assert.equal(page.spoken().length, 2);
+  page.control('start');
+  await until(() => page.spoken().length === 3, 'explicit restart');
+  const last = page.spoken().at(-1);
+  assert.deepEqual([last.text, ...last.prefetch], blocks.map(b => b.text));
+});
 
 test('read to the end, the page tells the queue "finished" before it reports idle (which would pause the queue)', async () => {
   const page = fixture(OPENAI);

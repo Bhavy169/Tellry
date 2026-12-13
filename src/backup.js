@@ -30,15 +30,18 @@
 
 import {
   readPreferences, checkPreferences, applyPreferences, readServers, checkServers, applyServers, looserPreferences,
+  oversizedInstructions, MAX_STYLE_INSTRUCTIONS,
 } from './preferences.js';
 import { getSettings, updateSettingsAndKeys, originsFor } from './settings.js';
 import { syncProfiles } from './local-profiles.js';
+import { MAX_SITE_OVERRIDES } from './site-prefs.js';
 import { SecretsUnreadableError } from './secrets.js';
 
 export const BACKUP_FORMAT = 'narro-backup';
 export const BACKUP_VERSION = 1;
-/** A backup is a few kilobytes; anything far larger isn't one. */
-export const MAX_BACKUP_BYTES = 512 * 1024;
+// Allow 200 site overrides with 4,096-character instructions, 50 server voice lists,
+// pronunciation rules and JSON escaping. Bound the size of files read into memory.
+export const MAX_BACKUP_BYTES = 10 * 1024 * 1024;
 
 export class BackupError extends Error {
   constructor(code, message) {
@@ -46,6 +49,54 @@ export class BackupError extends Error {
     this.name = 'BackupError';
     this.code = code;
   }
+}
+
+// checkedTarget skips a whole voice for overlong instructions. Count it even though the
+// list passes validation. An entirely omitted list mustn't become a request to clear one.
+function excludeOversizedVoices(source, checked) {
+  let skipped = 0;
+  for (const path of ['fallbacks', 'siteOverrides']) {
+    const list = source?.[path];
+    if (!Array.isArray(list) || list.length === checked[path]?.length) continue;
+    let omitted = 0;
+    for (const entry of list) {
+      const voice = path === 'fallbacks' ? entry : entry?.voice;
+      if (voice?.engine !== 'openai' && voice?.engine !== 'openrouter') continue;
+      const text = voice.options?.instructions;
+      if (typeof text === 'string' && text.length > MAX_STYLE_INSTRUCTIONS) omitted++;
+    }
+    if (omitted && !checked[path]?.length) delete checked[path];
+    skipped += omitted;
+  }
+  return skipped;
+}
+
+// A site can still carry its rate without its server. Mark a partial list without
+// recording omitted hostnames, and never turn an entirely omitted list into a clear.
+function filterSiteOverrides(preferences, serverIds) {
+  if (!Array.isArray(preferences.siteOverrides)) return false;
+  let partial = false;
+  const kept = [];
+  for (const entry of preferences.siteOverrides) {
+    if (entry.voice?.engine === 'localServer' && !serverIds.has(entry.voice.profile)) {
+      partial = true;
+      if (entry.rate !== undefined) kept.push({ host: entry.host, rate: entry.rate });
+    } else {
+      kept.push(entry);
+    }
+  }
+  if (partial && !kept.length) delete preferences.siteOverrides;
+  else preferences.siteOverrides = kept;
+  return partial;
+}
+
+function mergeSiteOverrides(current, incoming) {
+  const sites = new Map(current.map((entry) => [entry.host, entry]));
+  for (const entry of incoming) {
+    if (sites.size >= MAX_SITE_OVERRIDES && !sites.has(entry.host)) continue;
+    sites.set(entry.host, { ...sites.get(entry.host), ...entry });
+  }
+  return [...sites.values()];
 }
 
 /**
@@ -64,15 +115,18 @@ export function createBackup(settings, { servers = false, now = Date.now(), vers
     preferences: readPreferences(settings ?? {}, 'backup'),
   };
   const notes = [];
+  const skippedVoices = excludeOversizedVoices(settings, backup.preferences);
+  if (oversizedInstructions(settings).length || skippedVoices) {
+    notes.push(`Style instructions longer than ${MAX_STYLE_INSTRUCTIONS.toLocaleString('en-GB')} characters were left out, along with any backup voices or site overrides that use them. They stay on this computer.`);
+  }
   const onServers = (backup.preferences.fallbacks || []).filter((target) => target.engine === 'localServer');
   if (!servers && onServers.length) {
     backup.preferences.fallbacks = backup.preferences.fallbacks.filter((target) => target.engine !== 'localServer');
     notes.push(`${onServers.length === 1 ? 'A backup voice on a saved server was' : `${onServers.length} backup voices on saved servers were`} left out, as saved servers aren't included.`);
   }
-  if (!servers && Array.isArray(backup.preferences.siteOverrides)) {
-    backup.preferences.siteOverrides = backup.preferences.siteOverrides
-      .map((entry) => (entry.voice?.engine === 'localServer' ? (entry.rate !== undefined ? { host: entry.host, rate: entry.rate } : null) : entry))
-      .filter(Boolean);
+  if (!servers && filterSiteOverrides(backup.preferences, new Set())) {
+    if (backup.preferences.siteOverrides) backup.partialSiteOverrides = true;
+    notes.push('Per-site voices on saved servers were left out. Site speeds are included.');
   }
   if (servers) {
     const copy = structuredClone(settings ?? {});
@@ -90,8 +144,25 @@ export function createBackup(settings, { servers = false, now = Date.now(), vers
   return { backup, notes };
 }
 
-/** The backup as the text of a file. */
-export const backupText = (backup) => `${JSON.stringify(backup, null, 2)}\n`;
+/** Apply the same limit before reading a file, parsing it or starting a download. */
+export function checkBackupSize(bytes) {
+  if (bytes > MAX_BACKUP_BYTES) {
+    throw new BackupError('too-large', `This file exceeds the ${MAX_BACKUP_BYTES / (1024 * 1024)} MiB backup limit. Tellry reads the whole file into memory to check it before restoring.`);
+  }
+}
+
+function checkBackupText(text) {
+  // Reject obviously oversized input before allocating an encoded copy.
+  checkBackupSize(text.length);
+  checkBackupSize(new TextEncoder().encode(text).byteLength);
+}
+
+/** The exact UTF-8 text handed to the downloader, including indentation and the final newline. */
+export function backupText(backup) {
+  const text = `${JSON.stringify(backup, null, 2)}\n`;
+  checkBackupText(text);
+  return text;
+}
 
 /** A file name for a backup made at `now`, such as tellry-backup-2026-12-03.json (local date). */
 export function backupFileName(now = Date.now()) {
@@ -106,11 +177,12 @@ export function backupFileName(now = Date.now()) {
  * check are left out and counted in `skipped`; keys and anything else unknown are ignored.
  *
  * @returns {{ createdAt: string, narro: string, preferences: object, servers: { profiles, active } | null,
- *   skipped: number, counts: { preferences: number, servers: number } }}
+ *   partialSiteOverrides: boolean, skipped: number, counts: { preferences: number, servers: number } }}
  */
 export function parseBackup(textOrBytes) {
+  if (typeof textOrBytes === 'string') checkBackupText(textOrBytes);
+  else checkBackupSize(textOrBytes.byteLength);
   const text = typeof textOrBytes === 'string' ? textOrBytes : new TextDecoder().decode(textOrBytes);
-  if (text.length > MAX_BACKUP_BYTES) throw new BackupError('too-large', 'This file is too large to be a Tellry backup.');
   let raw;
   try {
     raw = JSON.parse(text.replace(/^﻿/, ''));
@@ -122,6 +194,7 @@ export function parseBackup(textOrBytes) {
   if (raw.version > BACKUP_VERSION) throw new BackupError('newer-version', 'This backup was made by a newer version of Tellry. Update Tellry, then restore it.');
 
   const preferences = checkPreferences(raw.preferences, 'backup');
+  const skippedVoices = excludeOversizedVoices(raw.preferences, preferences.values);
   const servers = raw.servers === undefined ? null : checkServers(raw.servers);
   const createdAt = typeof raw.createdAt === 'string' && !Number.isNaN(Date.parse(raw.createdAt)) ? new Date(raw.createdAt).toISOString() : '';
   const narro = typeof raw.narro === 'string' && /^[0-9][0-9.]{0,20}$/.test(raw.narro) ? raw.narro : '';
@@ -129,8 +202,9 @@ export function parseBackup(textOrBytes) {
     createdAt,
     narro,
     preferences: preferences.values,
+    partialSiteOverrides: raw.partialSiteOverrides === true,
     servers: servers && servers.profiles.length ? { profiles: servers.profiles, active: servers.active } : null,
-    skipped: preferences.skipped + (servers?.skipped ?? 0),
+    skipped: preferences.skipped + skippedVoices + (servers?.skipped ?? 0),
     counts: { preferences: Object.keys(preferences.values).length, servers: servers?.profiles.length ?? 0 },
   };
 }
@@ -141,22 +215,15 @@ export function parseBackup(textOrBytes) {
 function restorable(preview, { preferences = true, servers = true } = {}) {
   const serverPart = servers && preview.servers ? preview.servers : null;
   const { engine, ...rest } = preferences ? preview.preferences : {};
+  const ids = new Set(serverPart?.profiles.map((p) => p.id) ?? []);
   let left = 0;
   if (Array.isArray(rest.fallbacks)) {
-    const ids = new Set(serverPart?.profiles.map((p) => p.id) ?? []);
     const kept = rest.fallbacks.filter((target) => target.engine !== 'localServer' || ids.has(target.profile));
     left = rest.fallbacks.length - kept.length;
     rest.fallbacks = kept;
   }
-  if (Array.isArray(rest.siteOverrides)) {
-    const ids = new Set(serverPart?.profiles.map((p) => p.id) ?? []);
-    rest.siteOverrides = rest.siteOverrides
-      .map((entry) => (entry.voice?.engine === 'localServer' && !ids.has(entry.voice.profile)
-        ? (entry.rate !== undefined ? { host: entry.host, rate: entry.rate } : null)
-        : entry))
-      .filter(Boolean);
-  }
-  return { serverPart, engine, rest, left };
+  const partialSiteOverrides = filterSiteOverrides(rest, ids) || preview.partialSiteOverrides;
+  return { serverPart, engine, rest, left, partialSiteOverrides };
 }
 
 /**
@@ -206,7 +273,7 @@ export function looserInBackup(preview, settings, { preferences = true, servers 
 export async function restoreBackup(preview, {
   preferences = true, servers = true, hasAccess = async () => false, chooseEngine = null, allowLooser = false,
 } = {}) {
-  const { serverPart, engine, rest, left } = restorable(preview, { preferences, servers });
+  const { serverPart, engine, rest, left, partialSiteOverrides } = restorable(preview, { preferences, servers });
   // What is placed, worked out again on the settings each time (the hold's are the ones that count).
   const place = (settings) => {
     if (serverPart) {
@@ -216,6 +283,9 @@ export async function restoreBackup(preview, {
     const agreed = Array.isArray(allowLooser) ? allowLooser : allowLooser === true || [];
     const held = looserPreferences(settings, rest, { agreed }).filter((path) => agreed !== true && !agreed.includes(path));
     const values = Object.fromEntries(Object.entries(rest).filter(([path]) => !held.includes(path)));
+    if (partialSiteOverrides && values.siteOverrides) {
+      values.siteOverrides = mergeSiteOverrides(settings.siteOverrides, values.siteOverrides);
+    }
     applyPreferences(settings, values);
     return { held, count: Object.keys(values).length };
   };

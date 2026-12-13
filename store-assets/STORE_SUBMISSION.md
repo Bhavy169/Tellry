@@ -11,62 +11,30 @@ Read the current webpage aloud with natural AI or on-device voices, with sentenc
 **Detailed description** (plain text; paste as is)
 
 ```text
-Tellry reads the web page you're on aloud in a natural voice and highlights each sentence as it's spoken, so you can listen, follow along, or look away and keep going. Use a voice that runs entirely in your browser (a one-time model download, then no text leaves your computer, and no account), or a cloud voice with your own API key.
+Tellry reads aloud while you follow the highlighted sentence on the page. Click the toolbar icon and choose Read this page, or select a passage to hear just that part. Tellry remembers where you stopped so you can pick up later.
 
-LISTEN TO ANY PAGE
-• Click the Tellry icon and press Read this page. Tellry finds the article and skips menus, sidebars and footers.
-• Each sentence is highlighted as it's read, and the page scrolls to keep it in view.
-• Sentences are voiced together, with short pauses between headings and paragraphs, so it sounds like someone reading rather than a list of sentences.
-• Pick where to start: click Start from… and choose a sentence, select text and right-click Read aloud from here, or Alt-click (Option-click on a Mac) any sentence while reading.
-• Tellry remembers your place on each page and picks up where you left off.
+Follow along at your own pace
 
-EASY TO CONTROL
-• A small player on the page: play/pause, previous and next sentence, and speed from 0.5× to 3× without changing the voice's pitch. Drag it anywhere; it remembers where you put it.
-• Keyboard keys while the player is showing: Alt+Shift+R to play or pause, Alt+Shift+← and → to move between sentences, Alt+Shift+S to stop. Tellry takes no keys from other pages or apps.
-• Control reading from any tab with the toolbar popup. A red ▶︎ on the icon shows which tab is reading, and it keeps reading when that tab is in the background.
-• If a voice service fails, the player says what went wrong, with a Retry button.
+Use the small player to pause, change speed or jump to another paragraph. Open the side panel to see a live transcript and click a sentence to hear it. You can also highlight individual words, dim surrounding text or turn on a reading ruler.
 
-VOICES THAT RUN IN YOUR BROWSER
-No account, no API key, and the text never leaves your computer. Each model downloads once and then works offline.
-• Kokoro: natural English voices, the default (92 MB download on CPU, 326 MB with WebGPU).
-• Supertonic 2: 10 voices in English, Spanish, French, Portuguese and Korean (263 MB).
-• Piper: voices in many languages, including German, French, Spanish, Italian, Portuguese and Hindi (63–121 MB per voice).
-• Kitten TTS 2: small, quick voices in several languages.
-They use about 500 MB to 1 GB of memory while reading. Kokoro and Supertonic use your graphics card through WebGPU when it's available. The settings show the exact download and memory for your choice.
+Read your documents
 
-CLOUD VOICES, WITH YOUR OWN KEY
-• OpenAI's speech models, with style instructions such as "calm audiobook narration".
-• ElevenLabs, with the voices in your own library.
-• Google Gemini text-to-speech voices.
-• OpenRouter: one key for speech models from many providers.
-• Or any OpenAI-compatible speech server on your own computer, such as Kokoro-FastAPI.
-• Your computer's built-in system voices work too (some are online voices, marked as such).
+Open an article or a document in Reader view and adjust the font, spacing and line length. Tellry can recognise text in scanned pages on your computer. You can also listen to an open Google Doc without saving a separate file.
 
-MORE WAYS TO READ
-• Side panel listening hub: keep Now Playing, a live clickable sentence transcript (click any sentence to jump there), your reading queue, and Continue Listening open beside any tab.
-• Google Docs: press Read on an open Google Doc to hear it in place without saving a file, with in-editor sentence highlighting on the canvas.
-• Reader view and local documents: open web articles, pasted text, or your own documents (including ebooks, Word documents, and text-based or scanned PDFs with on-device OCR) in a clean layout with adjustable typeface, size, spacing and line length. Atkinson Hyperlegible and OpenDyslexic are included.
-• Offline OCR beyond Kindle: right-click any image to read text inside it, or drag over any screen region to recognise and read it aloud completely offline.
-• Broader site support: reads content inside Shadow DOM trees and same-origin iframes while skipping cookie banners, newsletter widgets, and page chrome.
-• Listening controls: add pronunciation and skip rules (optionally skip URLs, citations or parentheticals), set a sleep timer (timed with optional fade-out, end of paragraph or end of page), and save per-site speed or voice overrides.
-• Reading queue: add pages and links, then hear them in order. Chrome asks for access to each site the first time.
-• Follow each word as it's spoken, dim the rest of the page or add a reading ruler, and choose the highlight colours.
-• Save as audio: make an MP3 of an article or document with the voice you chose, after seeing what it will cost.
-• Usage counts and a monthly spending limit for paid voices. They stay on your computer unless you choose to sync the usage counts.
-• A theme colour for Tellry's own controls, player and toolbar icon.
+Choose how you listen
 
-KINDLE CLOUD READER
-Tellry can read the book page you have open in Kindle Cloud Reader: it recognises the text on your computer, reads it with your chosen voice and turns to the next page. It never saves, copies or exports book text. English only for now. Tellry is not affiliated with or endorsed by Amazon.
+Start with a voice that runs in your browser. After a one-time model download, it works offline and the text stays on your device. You don’t need a Tellry account.
 
-PRIVATE BY DEFAULT
-• With an in-browser voice, nothing you read leaves your computer.
-• With a cloud voice, only the text you ask Tellry to read is sent, and only to the provider you chose, using your own key.
-• API keys stay in your browser, and leave it only when you ask: encrypted with your passphrase, in a file or in Chrome sync.
-• No accounts, no analytics, no servers of our own.
+If you prefer a cloud voice, connect your own provider with an API key. The provider receives the text it reads and may charge for speech. You can check estimated spending and set a monthly limit in settings.
+
+Listen later
+
+Add pages to your queue to hear them in order. Tellry asks for site access when needed. With a supported voice, you can also save an article as an MP3. Tellry shows an estimate or tells you when the cost is unknown before you start.
+
+Tellry is free and open source. It is an independent fork of Narro by swrdfish.
+
 Privacy policy: https://jayjay181818.github.io/Tellry/privacy.html
-
-FREE AND OPEN SOURCE
-Tellry is free and open source: its own code is MIT-licensed, and some bundled components (eSpeak NG and a port of phonemizer) are GPL-3.0-or-later. Source code for every version, including those components: https://github.com/jayjay181818/Tellry/releases. Tellry is an independent fork of the open-source Narro by swrdfish, and isn't made or endorsed by Narro's author.
+Source code and licences: https://github.com/jayjay181818/Tellry/releases
 ```
 
 ## Assets to upload

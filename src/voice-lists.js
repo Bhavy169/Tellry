@@ -22,7 +22,7 @@ import { parseVoiceList, voiceChoices as serverVoiceChoices, voiceNamesFrom, mod
 import { costText } from './cost.js';
 import { anySignal } from './any-signal.js';
 import { ENGINE_NAMES, CLOUD_ENGINES, IN_BROWSER_ENGINES, engineCost, engineIcon, modelName } from './engine-info.js';
-import { activeProfile, profileLabel } from './local-profiles.js';
+import { activeProfile, profileLabel, serverCost } from './local-profiles.js';
 import {
   KITTEN2_MODELS, KITTEN_LEGACY_MODEL, chooseKittenLanguage, chooseKittenModel, chooseKittenWeights, isKitten2, kitten2DownloadBytes,
   kitten2Languages, kitten2VoiceDescription, kitten2Voices,
@@ -292,7 +292,7 @@ export function describeVoice(settings, sources = {}) {
   const engine = settings.engine;
   const value = savedVoice(settings, engine);
   const choice = voiceChoices(engine, settings, sources).find((c) => c.value === value);
-  const cost = engineCost(engine);
+  const cost = engine === 'localServer' ? serverCost(settings) : engineCost(engine);
   const parts = [];
   let engineName = ENGINE_NAMES[engine] ?? engine;
   if (engine === 'localServer') {

@@ -16,9 +16,11 @@ function browser({ access = ['https://news.example/*', 'https://例え.jp/*'] } 
   let session = false;
   const pdfs = new Set(); // addresses that turn out to be PDFs
   const env = {
+    readerUrl: (url) => `chrome-extension://tellry/reader.html?pdf=${encodeURIComponent(url)}`,
     async getTab(id) {
       const tab = tabs.get(id);
-      return tab ? { id: tab.id, status: tab.status, active: tab.active, windowId: tab.windowId, url: tab.url } : null;
+      return tab ? { id: tab.id, status: tab.status, active: tab.active, windowId: tab.windowId,
+        url: tab.reader ? env.readerUrl(tab.url) : tab.url, pendingUrl: tab.pendingUrl } : null;
     },
     async openTab(url, { active, windowId, pdf }) {
       const tab = { id: nextTab++, url, status: 'loading', active, windowId: windowId ?? 1, reading: 0, ...(pdf ? { reader: true } : {}) };
@@ -34,7 +36,7 @@ function browser({ access = ['https://news.example/*', 'https://例え.jp/*'] } 
       if (pdfs.has(tab.url) && !tab.reader) return { code: 'pdf' }; // in Chrome's PDF viewer
       tab.reading++;
       tab.script = true; // Tellry's page script now runs in its document
-      return { ok: true };
+      return { ok: true, documentId: page(tab).documentId };
     },
     async stopReading(id) { log.push(['stop', id]); },
     async pauseReading(id) { log.push(['pause', id]); },
@@ -112,6 +114,199 @@ test('a full queue makes room by dropping the oldest finished pages', async () =
   const { items } = await queue.get();
   assert.equal(items.length, MAX_ITEMS);
   assert.equal(items[0].url, 'https://news.example/1', 'the skipped page made room');
+});
+
+test('Gmail conversations queue separately and only the requested thread can reuse a tab', async () => {
+  const b = browser({ access: ['https://mail.google.com/*'] });
+  const queue = newQueue(b);
+  const a = 'https://mail.google.com/mail/u/0/#inbox/threadA';
+  const other = 'https://mail.google.com/mail/u/0/#inbox/threadB';
+  const source = b.userTab(a);
+  const first = await queue.add({ url: a, tabId: source.id });
+  source.url = other;
+  assert.ok((await queue.add({ url: other, tabId: source.id })).ok);
+  assert.deepEqual(await queue.add({ url: a }), { code: 'duplicate', id: first.id });
+  await queue.play();
+  assert.equal(source.reading, 0);
+  await readThrough(queue, b, b.tab(a));
+  assert.equal(source.reading, 1);
+  assert.deepEqual(await statuses(queue), ['done', 'queued']);
+  await queue.readerState(page(source), 'playing');
+  source.url = a;
+  await queue.finished(page(source));
+  assert.deepEqual(await statuses(queue), ['done', 'queued'], 'a different conversation cannot finish this item');
+  assert.equal((await queue.get()).active, false);
+});
+
+test('Docs adding the first tab during load keeps the queued document, but a different tab or account does not', async () => {
+  const url = 'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit';
+  for (const suffix of ['?tab=t.0', '?tab=t.other', '?tab=t.0&authuser=1']) {
+    const b = browser({ access: ['https://docs.google.com/*'] });
+    const queue = newQueue(b);
+    await queue.add({ url });
+    await queue.play();
+    const tab = b.tab(url);
+    tab.url += suffix;
+    await readThrough(queue, b, tab);
+    const first = suffix === '?tab=t.0';
+    assert.equal(tab.reading, first ? 1 : 0, suffix);
+    assert.deepEqual(await statuses(queue), [first ? 'done' : 'queued'], suffix);
+  }
+});
+
+test('a completed redirect with a hidden address fails and advances only with access to the original web page', async () => {
+  const url = 'https://news.example/article';
+  const next = 'https://news.example/next';
+  for (const scenario of ['hidden', 'revoked', 'pending', 'pdf', 'closed']) {
+    const b = browser();
+    const queue = newQueue(b);
+    await queue.add({ url, pdf: scenario === 'pdf' });
+    await queue.add({ url: next });
+    await queue.play();
+    const tab = b.tab(url);
+    b.load(tab.id);
+    tab.url = undefined;
+    tab.reader = false; // even the reader context is unavailable
+    if (scenario === 'revoked') b.env.hasAccess = async () => false;
+    if (scenario === 'pending') tab.pendingUrl = url;
+    if (scenario === 'closed') b.tabs.delete(tab.id);
+    await queue.tabUpdated(tab.id, { status: 'complete' });
+    const view = await queue.get();
+    const hidden = scenario === 'hidden';
+    assert.equal(view.items[0].status, hidden ? 'failed' : 'queued', scenario);
+    assert.equal(view.items[0].error, hidden ? 'other-site' : undefined, scenario);
+    assert.equal(view.active, hidden, scenario);
+    assert.equal(!!b.tab(next), hidden, scenario);
+    assert.equal(tab.reading, 0);
+  }
+});
+
+test('replacements and permitted redirects during opening never receive Start or credit', async () => {
+  for (const replacement of ['https://news.example/inbox', 'https://elsewhere.example/login']) {
+    const b = browser({ access: ['https://news.example/*', 'https://elsewhere.example/*'] });
+    const queue = newQueue(b);
+    const url = 'https://news.example/article';
+    await queue.add({ url });
+    await queue.add({ url: 'https://news.example/next' });
+    await queue.play();
+    const tab = b.tab(url);
+    tab.url = replacement;
+    await queue.readerState(page(tab), 'playing', 'Wrong page');
+    await queue.finished(page(tab));
+    b.load(tab.id);
+    await queue.tabUpdated(tab.id, { status: 'complete' });
+    await queue.readerState(page(tab), 'playing', 'Wrong page');
+    await queue.finished(page(tab));
+    const view = await queue.get();
+    assert.deepEqual(b.log, [['open', url, true]]);
+    assert.equal(view.active, false);
+    assert.equal(view.current, null);
+    assert.equal(view.items[0].title, '');
+    assert.deepEqual(await statuses(queue), ['queued', 'queued']);
+    await queue.play();
+    assert.ok(b.tab(url) && b.tab(url).id !== tab.id);
+  }
+});
+
+test('worker recovery rechecks both an opening tab and one awaiting the first playback report', async () => {
+  for (const starting of [false, true]) {
+    const b = browser();
+    const queue = newQueue(b);
+    await queue.recover();
+    const url = 'https://news.example/article';
+    await queue.add({ url });
+    await queue.play();
+    const tab = b.tab(url);
+    b.load(tab.id);
+    if (starting) await queue.tabUpdated(tab.id, { status: 'complete' });
+    tab.url = 'https://news.example/inbox';
+    const recovered = newQueue(b);
+    await recovered.recover();
+    assert.equal(tab.reading, starting ? 1 : 0);
+    assert.equal((await recovered.get()).active, false);
+    assert.deepEqual(await statuses(recovered), ['queued']);
+  }
+});
+
+test('Stop and page idle release control even if the same tab starts reading again before Skip', async () => {
+  for (const action of ['stop', 'idle']) {
+    const b = browser();
+    const queue = newQueue(b);
+    const tab = b.userTab('https://news.example/article');
+    await queue.add({ url: tab.url, tabId: tab.id });
+    await queue.play();
+    await queue.readerState(page(tab), 'playing');
+    if (action === 'stop') await queue.stop();
+    else await queue.readerState(page(tab), 'idle');
+    await queue.readerState(page(tab), 'playing');
+    await queue.skip();
+    assert.deepEqual(b.log, action === 'stop' ? [['read', tab.id], ['stop', tab.id]] : [['read', tab.id]]);
+    assert.deepEqual(await statuses(queue), ['skipped']);
+  }
+});
+
+test('queue controls leave opening, displaced and unverified players alone', async () => {
+  for (const scenario of ['opening', 'route', 'pending', 'reload', 'missing-id']) {
+    for (const action of ['pause', 'stop', 'skip', 'remove', 'clear']) {
+      const b = browser();
+      const queue = newQueue(b);
+      const tab = b.userTab('https://news.example/article');
+      if (scenario === 'opening') tab.status = 'loading';
+      const { id } = await queue.add({ url: tab.url, tabId: tab.id });
+      await queue.play();
+      if (scenario === 'route') tab.url = 'https://news.example/inbox';
+      if (scenario === 'pending') tab.pendingUrl = 'https://news.example/inbox';
+      if (scenario === 'reload') b.navigate(tab.id);
+      if (scenario === 'missing-id') {
+        const saved = await b.store.get();
+        delete saved.current.documentId;
+        await b.store.set(saved);
+        await queue.readerState(page(tab, 'replacement'), 'playing');
+      }
+      await queue[action](action === 'clear' ? 'all' : id);
+      assert.deepEqual(b.log.filter(([what]) => what === 'stop' || what === 'pause'), [], `${action}: ${scenario}`);
+    }
+  }
+});
+
+test('Stop and Play after an in-place route change reopens the article without targeting the inbox', async () => {
+  const b = browser();
+  const queue = newQueue(b);
+  const url = 'https://news.example/article';
+  const tab = b.userTab(url);
+  await queue.add({ url, tabId: tab.id });
+  await queue.play();
+  await queue.readerState(page(tab), 'playing');
+  await queue.stop();
+  tab.url = 'https://news.example/inbox';
+  await queue.finished(page(tab));
+  await queue.play();
+  assert.equal(tab.reading, 1, 'only the initial Start');
+  assert.deepEqual(b.log.at(-1), ['open', url, true]);
+  await queue.finished(page(tab));
+  assert.deepEqual(await statuses(queue), ['queued']);
+  await readThrough(queue, b, b.tab(url));
+  assert.deepEqual(await statuses(queue), ['done']);
+});
+
+test('article anchors match at Start and a live document can update its address as reading continues', async () => {
+  const b = browser();
+  const queue = newQueue(b);
+  const url = 'https://news.example/article#top';
+  await queue.add({ url });
+  await queue.play();
+  const tab = b.tab(url);
+  tab.url = 'https://news.example/article#intro';
+  b.load(tab.id);
+  await queue.tabUpdated(tab.id, { status: 'complete' });
+  await queue.readerState(page(tab), 'playing');
+  tab.url = 'https://news.example/article?progress=2#part2';
+  await queue.tabUpdated(tab.id, { status: 'loading' });
+  await queue.tabUpdated(tab.id, { status: 'complete' });
+  assert.equal(tab.reading, 1);
+  assert.equal((await queue.get()).active, true);
+  await queue.finished(page(tab));
+  assert.deepEqual(await statuses(queue), ['done']);
 });
 
 test('pages are read one after another, each in a tab of its own', async () => {
@@ -344,12 +539,12 @@ test('reports from another page in the same tab, or of reading a selection, are 
   const one = b.tab('https://news.example/one');
   b.load(one.id);
   await queue.tabUpdated(one.id, { status: 'complete' });
-  await queue.readerState(page(one, 'doc-a'), 'playing');
+  await queue.readerState(page(one), 'playing');
   await queue.finished(page(one, 'doc-b'));
-  await queue.finished(page(one, 'doc-a'), { selection: true });
+  await queue.finished(page(one), { selection: true });
   await queue.finished({ tabId: 999, documentId: 'x' });
   assert.deepEqual(await statuses(queue), ['queued', 'queued']);
-  await queue.finished(page(one, 'doc-a'));
+  await queue.finished(page(one));
   assert.deepEqual(await statuses(queue), ['done', 'queued']);
 });
 
@@ -505,6 +700,70 @@ test('a PDF is read in reader view, whether it was known to be one or turns out 
   await readThrough(queue, b, reader);
   assert.deepEqual(await statuses(queue), ['done', 'done']);
   assert.equal(b.log.filter(([what]) => what === 'open').length, 3, 'one page opened twice, once');
+});
+
+test('Pause while opening persists through completion and worker recovery until Play', async () => {
+  const b = browser();
+  let queue = newQueue(b);
+  await queue.recover();
+  const url = 'https://news.example/slow';
+  const { id } = await queue.add({ url });
+  await queue.play();
+  const tab = b.tab(url);
+  await queue.pause();
+  assert.equal((await b.store.get()).active, false);
+  assert.deepEqual(b.views.at(-1).current, { id, phase: 'opening', paused: true });
+  b.load(tab.id);
+  await queue.tabUpdated(tab.id, { status: 'complete' });
+  queue = newQueue(b);
+  await queue.recover();
+  await queue.tabUpdated(tab.id, { status: 'complete' });
+  assert.deepEqual(b.log, [['open', url, true]]);
+  assert.equal((await queue.get()).current.paused, true);
+  await queue.play();
+  assert.equal(tab.reading, 1);
+  assert.equal(b.tabs.size, 1);
+  assert.equal((await queue.get()).current.phase, 'starting');
+  assert.ok(!(await queue.get()).current.paused);
+});
+
+test('Play before the paused tab commits waits for its address without opening a second tab', async () => {
+  const b = browser();
+  const queue = newQueue(b);
+  const url = 'https://news.example/article';
+  await queue.add({ url });
+  await queue.play();
+  const tab = b.tab(url);
+  tab.url = undefined;
+  tab.pendingUrl = url;
+  await queue.pause();
+  await queue.play();
+  assert.deepEqual(b.log, [['open', url, true]]);
+  tab.url = url;
+  delete tab.pendingUrl;
+  await readThrough(queue, b, tab);
+  assert.equal(tab.reading, 1);
+  assert.deepEqual(await statuses(queue), ['done']);
+});
+
+test('Pause is durable before the tab command and prevents recovery from repeating Start', async () => {
+  const b = browser();
+  const queue = newQueue(b);
+  await queue.recover();
+  const tab = b.userTab('https://news.example/article');
+  await queue.add({ url: tab.url, tabId: tab.id });
+  await queue.play();
+  let saved;
+  b.env.pauseReading = async () => { saved = await b.store.get(); };
+  await queue.pause();
+  assert.equal(saved.current.paused, true);
+  const recovered = newQueue(b);
+  await recovered.recover();
+  await recovered.finished(page(tab));
+  assert.equal(tab.reading, 1);
+  assert.deepEqual(await statuses(recovered), ['queued']);
+  await recovered.play();
+  assert.equal(tab.reading, 2);
 });
 
 test('Stop while a page is still opening: it never starts reading when it loads, or when the worker restarts; Play reads it', async () => {

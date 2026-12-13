@@ -159,6 +159,11 @@ test('sidepanel-state: tab navigation, status badges, URL safety, tab matching a
   assert.equal(findMatchingTab(tabs, 'https://example.com/story#bottom')?.id, 1);
   assert.equal(findMatchingTab(tabs, `https://docs.google.com/document/d/${docId}/edit?tab=t.0`)?.id, 2);
   assert.equal(findMatchingTab(tabs, 'https://other.example/new'), null);
+  const thread = 'https://mail.google.com/mail/u/0/#inbox/threadA';
+  const other = 'https://mail.google.com/mail/u/0/#inbox/threadB';
+  assert.equal(findMatchingTab([{ id: 3, url: other }], thread), null);
+  assert.equal(findMatchingTab([{ id: 3, url: thread, pendingUrl: other }], thread), null);
+  assert.equal(findMatchingTab([{ id: 3, url: other }, { id: 4, url: thread }], thread)?.id, 4);
 
   assert.equal(displayTitle({ title: 'My Doc', url: 'https://example.com' }), 'My Doc');
   assert.equal(displayTitle({ title: '', url: 'https://example.com/hello%20world' }), 'example.com/hello world');
@@ -458,7 +463,7 @@ test('side panel follow-scroll pauses on manual scroll away and resumes via Back
   }
 });
 
-test('side panel tabs support keyboard arrows, Queue embeds queue controls, and Recent resumes/removes positions', async () => {
+test('side panel tabs support keyboard arrows, Queue embeds queue controls, and Recent opens pages and removes positions', async () => {
   const now = Date.now();
   const positions = {
     'https://example.com/open-article': {
@@ -531,17 +536,20 @@ test('side panel tabs support keyboard arrows, Queue embeds queue controls, and 
     assert.equal(rows[0].querySelector('.sp-recent-preview'), null, 'no body text preview rendered');
     assert.equal(rows[0].querySelector('[role="progressbar"]').getAttribute('aria-valuenow'), '40');
 
-    // Resume on an already-open tab focuses it instead of creating a duplicate
-    rows[0].querySelector('button[data-action="resume"]').click();
+    const openButtons = rows.map((row) => row.querySelector('button[data-action="open"]'));
+    assert.deepEqual(openButtons.map((b) => b.textContent), ['Open page', 'Open page']);
+    assert.equal(openButtons[0].getAttribute('aria-label'), 'Open page: <b>Already Open Article</b>');
+    openButtons[0].click();
     await wait();
     assert.deepEqual(sp.record.tabsUpdated.at(-1), [22, { active: true }]);
     assert.deepEqual(sp.record.windowsUpdated.at(-1), [3, { focused: true }]);
     assert.equal(sp.record.tabsCreated.length, 0);
 
-    // Resume on a closed page opens a new tab
-    rows[1].querySelector('button[data-action="resume"]').click();
+    // A closed page opens in a new tab without changing playback.
+    openButtons[1].click();
     await wait();
     assert.deepEqual(sp.record.tabsCreated.at(-1), { url: 'https://example.com/closed-article', active: true });
+    assert.equal(sp.record.messages.some((m) => ['start-reading', 'remote-control'].includes(m.type)), false);
 
     // Remove deletes the item from storage and updates UI
     rows[0].querySelector('button[data-action="remove"]').click();
@@ -585,7 +593,62 @@ test('popup entry point opens side panel when supported and handles absence grac
   assert.equal(withApi.record.closed, 1);
 });
 
-test('side panel shows per-site override rate, focuses active reading tab on Resume without tabs.url, and guides activeTab clicks', async () => {
+test('Resume targets the paused Gmail tab and ignores its old transcript after a route change', async () => {
+  const url = 'https://mail.google.com/mail/u/0/#inbox/threadA';
+  const tab = { id: 44, windowId: 9, url };
+  const sp = await openSidePanel({
+    readerState: { tabId: tab.id, status: 'paused', title: 'Thread A' },
+    transcript: {
+      tabId: tab.id, url, title: 'Thread A', source: 'page', updatedAt: 5000,
+      sentences: [{ text: 'Hello.', paragraphIndex: 0 }], totalSentences: 1, truncated: false,
+    },
+    positions: { [url]: { sentence: 'fp', index: 0, time: Date.now(), title: 'Thread A', url } },
+    openTabs: [tab],
+  });
+  try {
+    sp.$('#tab-recent').click();
+    const button = sp.$('#sp-recent-list button[data-action="open"]');
+    const sent = [];
+    sp.window.chrome.tabs.sendMessage = async (...args) => {
+      sent.push(structuredClone(args));
+      return { ok: true };
+    };
+    assert.equal(button.textContent, 'Resume');
+    button.click();
+    await wait();
+    assert.deepEqual(sp.record.tabsUpdated, [[44, { active: true }]]);
+    assert.deepEqual(sent, [[44, { type: 'control', action: 'resume-recent', expectedUrl: url }, { frameId: 0 }]]);
+    tab.url = 'https://mail.google.com/mail/u/0/#inbox/threadB';
+    button.click();
+    await wait();
+    assert.equal(sp.record.tabsUpdated.length, 1);
+    assert.deepEqual(sp.record.tabsCreated, [{ url, active: true }]);
+    // Chrome can hide the address in tabs.query even though the reading script is still alive.
+    const currentUrl = tab.url;
+    delete tab.url;
+    sp.window.chrome.tabs.sendMessage = async (id, msg) => {
+      assert.equal(id, tab.id);
+      assert.equal(msg.type, 'ping');
+      return { pong: true, url: currentUrl };
+    };
+    button.click();
+    await wait();
+    assert.equal(sp.record.tabsUpdated.length, 1);
+    assert.equal(sp.record.tabsCreated.length, 2);
+    assert.equal(sent.length, 1);
+    assert.equal(sp.record.messages.some((m) => ['start-reading', 'remote-control'].includes(m.type)), false);
+    await sp.profile.session.set({ readerState: { tabId: tab.id, status: 'playing' } });
+    await wait();
+    assert.equal(sp.$('#sp-recent-list button[data-action="open"]').textContent, 'Open page');
+    await sp.profile.session.set({ readerState: { tabId: tab.id, status: 'paused' } });
+    await wait();
+    assert.equal(sp.$('#sp-recent-list button[data-action="open"]').textContent, 'Resume');
+  } finally {
+    sp.close();
+  }
+});
+
+test('side panel shows per-site override rate, opens the playing tab without tabs.url, and guides activeTab clicks', async () => {
   const settings = {
     engine: 'kokoro',
     rate: 1.0,
@@ -638,12 +701,13 @@ test('side panel shows per-site override rate, focuses active reading tab on Res
   try {
     assert.equal(sp.$('#sp-rate').textContent, '1.6×', 'displays per-site speed override for reading host');
 
-    // Resume focuses the active reading tab via session transcript URL instead of creating a duplicate tab.
+    // Open page focuses the playing tab via the session transcript without toggling playback.
     sp.$('#tab-recent').click();
-    sp.$('#sp-recent-list button[data-action="resume"]').click();
+    sp.$('#sp-recent-list button[data-action="open"]').click();
     await wait();
     assert.deepEqual(sp.record.tabsUpdated.at(-1), [44, { active: true }]);
     assert.equal(sp.record.tabsCreated.length, 0);
+    assert.equal(sp.record.messages.some((m) => ['start-reading', 'remote-control'].includes(m.type)), false);
 
     // Clicking Read active tab without activeTab shows clear toolbar-icon guidance.
     sp.$('#sp-read-active').click();
