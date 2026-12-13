@@ -43,3 +43,21 @@ For the linked Chrome checks, set `CHROME_FOR_TESTING` to a Chrome for Testing e
 and run the script against `dist`, for example `node scripts/smoke-spending.mjs dist`.
 These checks use temporary profiles and simulated speech. The sync tests use separate local
 fixtures. The store tests replace network calls with controlled responses.
+
+## Additional 3.1.1 review checks
+
+- [Playback](../test/background.test.js) covers a system voice resuming, an immediate
+  Pause after a worker restart and keeping private text out of the shared reader.
+  [Selection retries](../test/selection.test.js) stay within the selected passage.
+- [Queue control](../test/reading-queue.test.js) checks the current document before
+  stopping it, handles redirects without a visible address and recognises the default
+  Google Docs tab. [Reader tests](../test/word-highlight.test.js) cover changes during playback.
+- [Spending](../test/spending.test.js) and [engine tests](../test/engines.test.js)
+  cover permission to retry when the policy changes during a delay.
+- [Sync](../test/pref-sync.test.js) protects a failed first server upload.
+  [Backups](../test/backup.test.js) keep omitted site overrides.
+  [Key removal](../test/backup-section.test.js) can be retried with sync off.
+- [Export cleanup](../test/export-ui-flow.test.js) remains actionable after a lost
+  reply or a reload. [Update checks](../test/update-check.test.js) distinguish requests
+  started in the same millisecond. [Store tests](../test/cws-publish.test.js) reject
+  mismatched package versions using simulated responses.

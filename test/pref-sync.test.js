@@ -863,6 +863,75 @@ test('the reconciler waits for quiet, runs one at a time, and runs once more if 
 
 const failingSync = (sync, message = 'Chrome sync is unavailable') => ({ ...sync, set: async () => { throw new Error(message); } });
 
+test('a refused first server upload on enable keeps the local endpoint and key through a competing publish and retry', async () => {
+  const sync = sharedSync();
+  const desk = deskAt('http://localhost:8880/v1');
+  const a = await computer(desk, { keys: { [DESK]: KEY } });
+  const b = await computer({ ...deskAt('http://localhost:9999/v1'), rate: 1.5 });
+  assert.equal((await on(a, failingSync(sync), { servers: true })).error, 'unavailable');
+  assert.equal(sync.peek(SYNC_ITEM), undefined);
+  assert.deepEqual((await status(a)).left, [], 'the list fit');
+  await on(b, sync, { servers: true });
+  await a.change((s) => { s.localServer.voice = 'updated'; });
+
+  const retry = await step(a, failingSync(sync, 'MAX_WRITE_OPERATIONS_PER_MINUTE'));
+  assert.equal(await a.vault().get(DESK), KEY);
+  assert.equal(retry.error, 'quota');
+  assert.equal(a.settings().rate, 1.5);
+  assert.equal(a.settings().localServer.baseUrl, desk.localServer.baseUrl);
+  assert.equal(a.local.data.get(SYNC_STATE_KEY).baseServers, null);
+  assert.deepEqual(await step(a, sync), { taken: [], sent: true, error: null });
+  const item = sync.peek(SYNC_ITEM);
+  assert.equal(item.servers.profiles[0].baseUrl, desk.localServer.baseUrl);
+  assert.equal(item.servers.profiles[0].voice, 'updated');
+  assert.deepEqual(a.local.data.get(SYNC_STATE_KEY).baseServers, item.servers.profiles);
+  assert.equal(a.local.data.get(SYNC_STATE_KEY).pendingServerUpload, false);
+  assert.equal(Object.hasOwn(item, 'pendingServerUpload'), false);
+  assert.doesNotMatch(JSON.stringify(item), /CANARY/);
+  await step(b, sync);
+  assert.equal(b.settings().localServer.baseUrl, desk.localServer.baseUrl);
+  assert.equal(await b.vault().get(DESK), '');
+  assert.equal(await a.vault().get(DESK), KEY);
+  assert.equal((await step(a, sync)).sent, false);
+});
+
+test('a first server added after enable survives a refused reconcile and another computer publishing first', async () => {
+  const sync = sharedSync();
+  const a = await computer({ localServer: { ...DEFAULT_SETTINGS.localServer, baseUrl: '' } });
+  await on(a, sync, { servers: true });
+  assert.equal(sync.peek(SYNC_ITEM).servers, undefined);
+  const desk = deskAt('http://localhost:8880/v1');
+  await a.change((s) => { Object.assign(s, desk); });
+  await a.vault().set(DESK, KEY);
+  assert.equal((await step(a, failingSync(sync))).error, 'unavailable');
+  const b = await computer(deskAt('http://localhost:9999/v1'));
+  await on(b, sync, { servers: true });
+  assert.deepEqual(await step(a, sync), { taken: [], sent: true, error: null });
+  assert.deepEqual(sync.peek(SYNC_ITEM).servers.profiles, desk.localServerProfiles);
+  assert.equal(await a.vault().get(DESK), KEY);
+
+  // Once agreed, a later remote move must be taken with the usual key protection.
+  await step(b, sync);
+  await b.change((s) => { s.localServer.baseUrl = 'http://localhost:7777/v1'; });
+  await step(b, sync);
+  assert.deepEqual(await step(a, sync), { taken: ['servers'], sent: false, error: null });
+  assert.equal(a.settings().localServer.baseUrl, 'http://localhost:7777/v1');
+  assert.equal(await a.vault().get(DESK), '');
+});
+
+test('a failed preferences-only write gives no priority to local servers on the first pull', async () => {
+  const sync = sharedSync();
+  const a = await computer({ localServer: { ...DEFAULT_SETTINGS.localServer, baseUrl: '' } });
+  assert.equal((await on(a, failingSync(sync), { servers: true })).error, 'unavailable');
+  await a.change((s) => { Object.assign(s, deskAt('http://localhost:8880/v1')); });
+  await a.vault().set(DESK, KEY);
+  const b = await computer(deskAt('http://localhost:9999/v1'));
+  await on(b, sync, { servers: true });
+  assert.deepEqual(await step(a, sync), { taken: ['servers'], sent: false, error: null });
+  assert.equal(a.settings().localServer.baseUrl, b.settings().localServer.baseUrl);
+  assert.equal(await a.vault().get(DESK), '', 'the key must not follow the moved endpoint');
+});
+
 test('a refused upload keeps first-enable omissions pending until the shortened values actually reach sync', async () => {
   const sync = sharedSync();
   const large = deskAt('http://localhost:8880/v1');

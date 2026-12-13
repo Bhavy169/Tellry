@@ -146,6 +146,7 @@ export function createMessageExportClient({ runtime = globalThis.chrome?.runtime
       // A stopped export's status has its own `error` (why it stopped); an error without `failed`
       // is the asking that went wrong.
       if (reply.exportId != null && reply.exportId !== exportId) return failed();
+      if (reply.code === 'cleanup-pending') return { id: exportId, state: 'stopped', code: reply.code, message: reply.error };
       if (!reply.unknown && !reply.running && !reply.done && !reply.failed) return failed({ message: reply.error });
       return pageExport(reply, exportId);
     },
@@ -157,6 +158,7 @@ export function createMessageExportClient({ runtime = globalThis.chrome?.runtime
       // The cleanup may have succeeded even if its reply was lost. Keep the
       // handle for another attempt unless the runner confirms it is gone.
       const status = await ask(send, { type: 'export-status', exportId });
+      if (status.code === 'cleanup-pending') return { code: status.code, message: status.error };
       if (status.unknown === true) return { ok: true };
       return failed({ message: reply.error || 'Deletion could not be confirmed. Try Delete again.' });
     },

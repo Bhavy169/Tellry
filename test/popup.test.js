@@ -78,6 +78,14 @@ test("on a page Chrome keeps extensions out of, Open in reader view stays where 
   assert.equal(page.$('#open-pdf').disabled, false, 'a PDF can be opened from anywhere');
 });
 
+test('Incognito keeps private documents out of the shared reader', async () => {
+  const page = await openPage('popup.html', { tab: { id: 7, incognito: true, url: 'https://example.com/story' } });
+  for (const id of ['open-reader', 'open-pdf', 'open-file']) {
+    assert.equal(page.$('#' + id).disabled, true);
+    assert.match(page.$('#' + id).title, /Incognito/);
+  }
+});
+
 test('Open a PDF opens the reader page with the PDF picker, beside the tab, and closes', async () => {
   const page = await openPage('popup.html', { tab: { id: 7, index: 3, url: 'https://example.com/story', windowId: 1, title: 'Story' } });
   const button = page.$('#open-pdf');

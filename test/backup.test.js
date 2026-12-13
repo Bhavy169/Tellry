@@ -741,6 +741,60 @@ test('1.8: a backup voice on a saved server is restored only with that server fr
   assert.equal(withServers.left, 0);
 });
 
+test('filtered site overrides never clear the list, but an explicit empty list still does', async () => {
+  const existing = [{ host: 'keep.example', rate: 1.4 }];
+  const siteOverrides = [{ host: 'private.example', voice: serverBackup('default') }];
+  await env.reset({ ...serverSettings(), siteOverrides: existing });
+  const { backup } = createBackup({ siteOverrides });
+  assert.equal(backup.preferences.siteOverrides, undefined);
+  assert.doesNotMatch(backupText(backup), /private\.example/);
+  const filtered = await restoreBackup(parseBackup(file({ preferences: { siteOverrides } })));
+  assert.equal(filtered.restored.preferences, 0);
+  assert.deepEqual(env.settings().siteOverrides, existing);
+  await restoreBackup(parseBackup(file({ preferences: { siteOverrides: [] } })));
+  assert.deepEqual(env.settings().siteOverrides, []);
+});
+
+test('filtered site overrides preserve omitted hosts and voices at export and when servers are declined', async () => {
+  const existing = [
+    { host: 'keep.example', rate: 1.4 },
+    { host: 'rate.example', rate: 1.2, voice: kokoroBackup },
+    { host: 'other.example', rate: 1.1 },
+  ];
+  const siteOverrides = [
+    { host: 'keep.example', voice: serverBackup('default') },
+    { host: 'rate.example', rate: 1.8, voice: serverBackup('default') },
+    { host: 'new.example', rate: 1.7 },
+  ];
+  for (const servers of [false, true]) {
+    await env.reset({ ...serverSettings(), siteOverrides: existing });
+    const { backup } = createBackup({ ...serverSettings(), siteOverrides }, { servers });
+    const preview = parseBackup(backupText(backup));
+    const result = await restoreBackup(preview, { servers: false });
+    assert.deepEqual(result.held, []);
+    assert.deepEqual(env.settings().siteOverrides, [
+      existing[0], { ...existing[1], rate: 1.8 }, existing[2], siteOverrides[2],
+    ]);
+    if (servers) {
+      assert.deepEqual((await restoreBackup(preview)).held, ['siteOverrides']);
+      await restoreBackup(preview, { allowLooser: ['siteOverrides'] });
+      assert.deepEqual(env.settings().siteOverrides, siteOverrides);
+    }
+  }
+});
+
+test('a partial restore at the site limit updates matching hosts without evicting existing ones', async () => {
+  const existing = Array.from({ length: MAX_SITE_OVERRIDES }, (_, i) => ({ host: `site${i}.example`, rate: 1.2 }));
+  await env.reset({ siteOverrides: existing });
+  const siteOverrides = [
+    { host: 'site0.example', voice: serverBackup('missing') },
+    { host: 'new.example', rate: 1.5 },
+    { host: 'site1.example', rate: 1.8 },
+  ];
+  await restoreBackup(parseBackup(file({ preferences: { siteOverrides } })));
+  assert.deepEqual(env.settings().siteOverrides, [existing[0], siteOverrides[2], ...existing.slice(2)]);
+});
+
 test('1.8: a restore never agrees to spend here: paid previews, backups without asking and a looser limit wait for a yes', async () => {
   const looser = {
     rate: 1.7,

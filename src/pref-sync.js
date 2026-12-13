@@ -79,6 +79,7 @@ const serverList = (profiles) => (Array.isArray(profiles) && profiles.length ? p
 function cleanState(raw) {
   const state = {
     baseVersion: raw?.baseVersion === BASE_VERSION ? BASE_VERSION : 0,
+    pendingServerUpload: false,
     enabled: false, servers: false, base: null, baseServers: null, syncedAt: 0, error: null, failures: 0, left: [], unsent: 0, held: null, needsAccess: null,
   };
   if (!raw || typeof raw !== 'object') return state;
@@ -86,6 +87,7 @@ function cleanState(raw) {
   state.servers = state.enabled && raw.servers === true;
   if (raw.base && typeof raw.base === 'object') state.base = checkPreferences(raw.base, 'sync').values;
   if (Array.isArray(raw.baseServers)) state.baseServers = serverList(checkServers({ profiles: raw.baseServers }).profiles) ?? null;
+  state.pendingServerUpload = state.servers && !state.baseServers && raw.pendingServerUpload === true;
   if (Number.isFinite(raw.syncedAt)) state.syncedAt = raw.syncedAt;
   if (typeof raw.error === 'string') state.error = raw.error;
   if (state.error && Number.isInteger(raw.failures) && raw.failures > 0) state.failures = raw.failures;
@@ -256,7 +258,8 @@ function agreedPreferences(merged, left, prior) {
 }
 
 async function publish(sync, remote, { prefs, servers, keep, now, pending, tooLong }) {
-  if (remote.kind === 'ours' && same(remote.prefs, prefs) && (servers === undefined || same(remote.servers, servers))) {
+  const serversChanged = servers !== undefined && !same(servers, remote.servers);
+  if (remote.kind === 'ours' && same(remote.prefs, prefs) && !serversChanged) {
     return { sent: false, error: null, left: tooLong };
   }
   // Preserve even an unreadable remote value when this computer's instructions can't travel.
@@ -267,10 +270,10 @@ async function publish(sync, remote, { prefs, servers, keep, now, pending, tooLo
   // Fitting this time doesn't mean Chrome has accepted the write. Keep earlier omissions
   // pending until sent or already present in the synced copy.
   const failed = (error) => {
-    const stillPending = pending.filter((path) => path === 'servers'
-      ? servers !== undefined && !same(servers, remote.servers)
-      : !same(prefs[path], remote.prefs[path]));
-    return { sent: false, error, left: [...new Set([...stillPending, ...left])] };
+    const stillPending = pending.filter((path) => path === 'servers' ? serversChanged : !same(prefs[path], remote.prefs[path]));
+    // Before the first agreement, distinguish a refused server upload from an ordinary first
+    // pull. Keep this local and separate from `left`, which reports size omissions.
+    return { sent: false, error, pendingServerUpload: serversChanged, left: [...new Set([...stillPending, ...left])] };
   };
   if (!item) return failed('quota');
   // Only the unsent fields differ. Don't write a new revision for the same content.
@@ -340,7 +343,7 @@ async function takeIntoSettings(values, servers, here) {
 
 const mergeValue = (mine, theirs, agreed, unsent = false) => {
   if (theirs === undefined || same(mine, theirs)) return mine;
-  // A first upload may have left this field out. Another computer filling the gap with its
+  // A first upload may have failed or left this field out. Another computer filling the gap with its
   // own value cannot establish what we last agreed or erase our pending edit.
   if (unsent && agreed === undefined && mine !== undefined) return mine;
   if (same(mine, agreed)) return theirs; // changed elsewhere only
@@ -418,7 +421,7 @@ export function enableSync({ local, sync, prefer, servers = false, hasAccess = n
       if (taken.movedTo && !(await asked(hasAccess, taken.movedTo))) needsAccess = { engine: 'localServer', origins: taken.movedTo };
     }
     const keep = keepThis ? {} : unreadable(remote, here.prefs, here.prefs);
-    const { error, left } = await publish(sync, remote, {
+    const { error, left, pendingServerUpload = false } = await publish(sync, remote, {
       prefs, servers: list, keep, now, pending: previous.left, tooLong: here.tooLong,
     });
     // Choosing this computer's settings can't make an unsent change the new baseline.
@@ -427,6 +430,7 @@ export function enableSync({ local, sync, prefer, servers = false, hasAccess = n
     const baseServers = error || left.includes('servers') ? theirServers ?? here.agreed : list;
     const state = {
       baseVersion: BASE_VERSION, enabled: true, servers, base, baseServers: servers && !held ? baseServers ?? null : null,
+      pendingServerUpload: !baseServers && pendingServerUpload,
       syncedAt: error || left.length ? previous.syncedAt : now, error, failures: failuresAfter(previous.enabled ? previous : { error: null }, error), left,
       unsent: here.unsent, held, needsAccess,
     };
@@ -489,7 +493,7 @@ export function reconcile({ local, sync, hasAccess = null, now = Date.now(), loc
     const merged = mergePreferences(here.prefs, remote.prefs, base, state.left);
     const take = Object.fromEntries(Object.entries(merged).filter(([path, value]) => !same(here.prefs[path], value)));
     const list = state.servers
-      ? mergeValue(here.servers, remote.servers, state.baseServers ?? undefined, state.left.includes('servers'))
+      ? mergeValue(here.servers, remote.servers, state.baseServers ?? undefined, state.pendingServerUpload || state.left.includes('servers'))
       : undefined;
     const takeServers = list !== undefined && !same(here.servers, list) ? list : null;
     // Everything taken is the synced value, so what's written leaves it as it is. A setting changed
@@ -511,7 +515,7 @@ export function reconcile({ local, sync, hasAccess = null, now = Date.now(), loc
     if (taken.movedTo && !(await asked(hasAccess, taken.movedTo))) state.needsAccess = { engine: 'localServer', origins: taken.movedTo };
 
     const keep = unreadable(remote, here.prefs, base);
-    const { sent, error, left } = await publish(sync, remote, {
+    const { sent, error, left, pendingServerUpload = false } = await publish(sync, remote, {
       prefs: merged, servers: list, keep, now, pending: state.left, tooLong: here.tooLong,
     });
     state.error = error;
@@ -521,6 +525,7 @@ export function reconcile({ local, sync, hasAccess = null, now = Date.now(), loc
     // Servers that wait for the keys keep the last agreed list, so they're taken once they can be.
     state.base = error ? { ...base, ...take } : agreedPreferences(merged, left, state.base ?? {});
     if (state.servers && !state.held && (takeServers || (!error && !left.includes('servers')))) state.baseServers = list ?? null;
+    state.pendingServerUpload = !state.baseServers && pendingServerUpload;
     if (!error && !left.length) state.syncedAt = now;
     state.failures = failuresAfter(previous, state.error);
     const takenNames = [...taken.applied, ...(taken.servers ? ['servers'] : [])];

@@ -98,7 +98,8 @@ export function readState(raw) {
   const latest = state.latest && typeof state.latest === 'object'
     ? releaseFrom({ tag_name: state.latest.tag, draft: false, prerelease: false }) : null;
   const dismissed = parseVersion(state.dismissed) ? versionText(parseVersion(state.dismissed)) : '';
-  return { checkedAt, seen, latest, dismissed };
+  const request = typeof state.request === 'string' && /^[a-f0-9-]{36}$/.test(state.request) ? state.request : null;
+  return { checkedAt, seen, latest, dismissed, ...(request ? { request } : {}) };
 }
 
 async function loadState(storage) {
@@ -154,28 +155,33 @@ export async function checkForUpdate({ storage, manifest, getSettings, ask, at =
   try {
     if (!asks(manifest)) return { result: 'off', state: null };
     const version = String(manifest.version);
+    const request = crypto.randomUUID();
     const early = await withLock(LOCK, async () => {
       const state = await loadState(storage);
       if (!asked) {
         if ((await getSettings())?.notifyUpdates === false) return { result: 'off', state };
         if (state.seen !== version) {
           const started = { ...state, checkedAt: at, seen: version };
+          delete started.request;
           await storage.set({ [UPDATE_KEY]: started });
           return { result: 'started', state: started };
         }
         if (!checkDue(state, at)) return { result: 'waiting', state };
       }
-      await storage.set({ [UPDATE_KEY]: { ...state, checkedAt: at, seen: version } });
+      await storage.set({ [UPDATE_KEY]: { ...state, checkedAt: at, seen: version, request } });
       return null;
     }, locks);
     if (early) return early;
     const release = releaseFrom(await Promise.resolve().then(ask).catch(() => null));
     return await withLock(LOCK, async () => {
       const state = await loadState(storage);
-      // The clock moved back, or Check now was pressed, while this check waited for its answer: the
-      // later stamp's check writes, and this answer, maybe older, is dropped.
-      if (state.checkedAt !== at) return { result: 'overtaken', state };
-      if (!release) return { result: 'failed', state };
+      // Two pages can press Check now in the same millisecond.
+      if (state.request !== request) return { result: 'overtaken', state };
+      delete state.request;
+      if (!release) {
+        await storage.set({ [UPDATE_KEY]: state });
+        return { result: 'failed', state };
+      }
       const next = { ...state, latest: release };
       await storage.set({ [UPDATE_KEY]: next });
       const newer = compareVersions(parseVersion(release.version), ownVersion(manifest)) > 0;

@@ -10,6 +10,7 @@
 // Kept free of Chrome: `env` does the browser's part (see background.js), so this can be tested
 // with a simulated browser, restarts included.
 
+import { googleDocAt, sameDoc } from './google-docs.js';
 import { pageIdentity, usesFragmentRoute } from './page-identity.js';
 
 export const MAX_ITEMS = 200;
@@ -82,8 +83,8 @@ export function chainLock() {
  *     Tellry's reader view
  *   startReading(tabId, matches) -> { ok: true, documentId } | { code: 'needs-access' | 'unreadable' | 'page-changed' | 'pdf' }, 'pdf'
  *     when the tab shows a PDF in Chrome's viewer (read in reader view instead); must be safe to repeat
- *   stopReading(tabId), pauseReading(tabId)
- *   pageAlive(tabId, documentId?) -> whether Tellry's page script still runs there (in that document)
+ *   stopReading(tabId, documentId), pauseReading(tabId, documentId)
+ *   pageAlive(tabId, documentId?, matches?) -> whether that document answers at the expected address
  *   hasAccess(url) -> boolean
  *   isNewSession() -> true the first time it's asked after the browser (or Tellry) starts
  *   broadcast(view)
@@ -122,11 +123,29 @@ export function createReadingQueue({ store, env, lock = chainLock(), now = () =>
   function matchesPage(item, address) {
     if (item.pdf) return address === env.readerUrl(item.url);
     const url = queueUrl(address);
-    return !!url && pageIdentity(url) === pageIdentity(item.url);
+    if (!url) return false;
+    // Docs can add ?tab=t.0 as the editor opens. Keep the account and document tab pinned.
+    const doc = googleDocAt(item.url);
+    if (doc) return new URL(url).origin === new URL(item.url).origin && sameDoc(doc, googleDocAt(url));
+    return pageIdentity(url) === pageIdentity(item.url);
   }
 
   const matchesTab = (item, tab) => tab && matchesPage(item, tab.url)
     && (!tab.pendingUrl || matchesPage(item, tab.pendingUrl));
+
+  // After Stop or idle the tab is only a hint for Play. Even a live document
+  // can switch routes, so check both the tab and the script that received Start.
+  async function ownsPlayback(state) {
+    const { current } = state;
+    if (!state.active || !current?.documentId || current.tabId == null || current.phase === 'opening') return false;
+    const item = itemOf(state, current.id);
+    return matchesTab(item, await env.getTab(current.tabId))
+      && env.pageAlive(current.tabId, current.documentId, (address) => matchesPage(item, address));
+  }
+
+  async function stopCurrent(state) {
+    if (await ownsPlayback(state)) await env.stopReading(state.current.tabId, state.current.documentId);
+  }
 
   // Leave a displaced item queued. Automatically reopening it here could loop on a redirect.
   function waitForPlay(state) {
@@ -138,8 +157,11 @@ export function createReadingQueue({ store, env, lock = chainLock(), now = () =>
     const current = state.current;
     let result;
     if (!matchesTab(item, tab)) {
-      // Keep the existing error for a redirect to a site outside Tellry's access.
-      if (queueUrl(tab?.url) && originPattern(tab.url) !== originPattern(item.url) && !(await env.hasAccess(tab.url))) {
+      // Chrome hides the destination of a redirect outside our access. Only infer
+      // that once loading is complete and we still have access to the original.
+      const hidden = tab?.status === 'complete' && !tab.url && !tab.pendingUrl && !item.pdf;
+      if ((hidden && await env.hasAccess(item.url))
+        || (queueUrl(tab?.url) && originPattern(tab.url) !== originPattern(item.url) && !(await env.hasAccess(tab.url)))) {
         result = { code: 'other-site' };
       } else {
         return waitForPlay(state);
@@ -152,7 +174,8 @@ export function createReadingQueue({ store, env, lock = chainLock(), now = () =>
     }
     if (result?.code === 'page-changed') return waitForPlay(state);
     if (result?.ok) {
-      if (result.documentId) current.documentId = result.documentId;
+      if (!result.documentId) return waitForPlay(state);
+      current.documentId = result.documentId;
       if (current.phase !== 'reading') current.phase = 'starting';
       return;
     }
@@ -232,7 +255,8 @@ export function createReadingQueue({ store, env, lock = chainLock(), now = () =>
   const fromCurrentPage = (state, { tabId, documentId }) => {
     const { current } = state;
     if (!state.active || !current || current.phase === 'opening' || current.tabId !== tabId) return false;
-    return !current.documentId || current.documentId === documentId;
+    // Only Start can establish ownership, never a report from a replacement.
+    return !!current.documentId && current.documentId === documentId;
   };
 
   const api = {
@@ -266,7 +290,7 @@ export function createReadingQueue({ store, env, lock = chainLock(), now = () =>
       if (index < 0) return { code: 'not-found' };
       if (state.current?.id === id) {
         const { tabId } = state.current;
-        if (tabId != null) await env.stopReading(tabId);
+        await stopCurrent(state);
         const placement = await placementAfter(tabId);
         state.items.splice(index, 1);
         state.current = null;
@@ -298,7 +322,7 @@ export function createReadingQueue({ store, env, lock = chainLock(), now = () =>
     /** 'finished' removes done, skipped and failed pages; 'all' empties the queue and stops it. */
     clear: (which = 'finished') => transact(async (state) => {
       if (which === 'all') {
-        if (state.current?.tabId != null) await env.stopReading(state.current.tabId);
+        await stopCurrent(state);
         Object.assign(state, emptyState());
       } else {
         state.items = state.items.filter((item) => !FINISHED.has(item.status) || item.id === state.current?.id);
@@ -335,15 +359,18 @@ export function createReadingQueue({ store, env, lock = chainLock(), now = () =>
       // While opening there is no player to pause. Only an explicit Play may start it.
       if (current.phase === 'opening') state.active = false;
       await save();
-      if (current.phase !== 'opening' && current.tabId != null) await env.pauseReading(current.tabId);
+      if (current.phase !== 'opening') {
+        if (await ownsPlayback(state)) await env.pauseReading(current.tabId, current.documentId);
+        else waitForPlay(state);
+      }
       return { ok: true };
     }),
 
     /** Stops reading; the page being read stays first in the queue. */
     stop: () => transact(async (state) => {
+      await stopCurrent(state);
       state.active = false;
       if (state.current) delete state.current.paused;
-      if (state.current?.tabId != null) await env.stopReading(state.current.tabId);
       return { ok: true };
     }),
 
@@ -355,7 +382,7 @@ export function createReadingQueue({ store, env, lock = chainLock(), now = () =>
         next.status = 'skipped';
         return { ok: true };
       }
-      if (state.current.tabId != null) await env.stopReading(state.current.tabId);
+      await stopCurrent(state);
       await moveOn(state, save, 'skipped');
       return { ok: true };
     }),
@@ -390,7 +417,7 @@ export function createReadingQueue({ store, env, lock = chainLock(), now = () =>
       const { current } = state;
       if (status !== 'idle') {
         if (status === 'playing') delete current.paused;
-        if (current.phase !== 'reading') Object.assign(current, { phase: 'reading', documentId: sender.documentId || null });
+        current.phase = 'reading';
         const item = itemOf(state, current.id);
         if (item && !item.title && title) item.title = cleanTitle(title);
       } else {

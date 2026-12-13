@@ -72,6 +72,19 @@ test('Usage: a system voice sentence is counted when it starts, with no model an
   assert.equal(today['system|'].ms, 0);
 });
 
+test('private tabs never copy article or OCR text into the ordinary reader cache', async (t) => {
+  const sender = senders.tab(55);
+  sender.tab.incognito = true;
+  t.mock.method(fake.chrome.tabs, 'get', async () => sender.tab);
+  const session = fake.chrome.storage.session;
+  const before = await session.get(null);
+  const article = await send({ type: 'open-reader', tabId: 55 }, senders.options);
+  const ocr = await send({ type: 'open-ocr-reader', blocks: [{ kind: 'p', text: 'Private sample' }] }, sender);
+  assert.equal(article.code, 'private-reader');
+  assert.equal(ocr.code, 'private-reader');
+  assert.deepEqual(await session.get(null), before);
+});
+
 test('Usage: a system voice counts the time it spoke as heard, leaving out pauses', async (t) => {
   await local.set({ settings: { engine: 'system', rate: 2 } });
   await send({ type: 'speak', seq: 2, text: 'Another sentence.' }, senders.tab(5));
@@ -85,6 +98,7 @@ test('Usage: a system voice counts the time it spoke as heard, leaving out pause
   options.onEvent({ type: 'pause' });
   clock += 300; // paused: not heard
   options.onEvent({ type: 'resume' });
+  assert.equal(fake.sentToTabs.at(-1).msg.event, 'started', 'resume clears the loading indicator');
   clock += 60;
   options.onEvent({ type: 'end' });
   options.onEvent({ type: 'end' }); // told once, however many end events arrive
@@ -547,6 +561,28 @@ test('a removed backup cannot resume its paused audio even when the main engine 
   assert.deepEqual(await send({ type: 'resume', seq: 24 }, senders.tab(9)), { resumed: false });
   assert.equal(fake.runtimeMessages.slice(before).some(m => m.cmd === 'resume'), false);
   await send({ type: 'stop' }, senders.tab(9));
+});
+
+test('Pause overtakes Resume when only the stored clip identifies the speaking tab', async (t) => {
+  const sender = senders.tab(9);
+  await fake.chrome.storage.session.set({ readerTab: 9 });
+  await send({ type: 'stop' }, sender);
+  await local.set({ settings: { engine: 'kokoro' } });
+  await fake.chrome.storage.session.set({ readerTab: 9, readingSpeech: { tabId: 9, seq: 10, voice: voiceIdentity(await getSettings()) } });
+  const commands = [];
+  let finish;
+  t.mock.method(fake.chrome.runtime, 'sendMessage', async (msg) => {
+    commands.push(msg.cmd);
+    if (msg.cmd === 'preview-stop') await new Promise(resolve => { finish = resolve; });
+    return { resumed: true };
+  });
+  const pending = send({ type: 'resume', seq: 10 }, sender);
+  await t.waitFor(() => assert.ok(finish));
+  await send({ type: 'pause' }, sender);
+  finish();
+  assert.equal((await pending).resumed, false);
+  assert.ok(!commands.includes('resume'));
+  await fake.chrome.storage.session.remove(['readerTab', 'readingSpeech']);
 });
 
 test('resume stops previews and invalidates a pending request before new audio is requested', async (t) => {

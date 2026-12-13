@@ -109,7 +109,8 @@ export function extractHtmlBlocks(root, {
 
   let buffer = '';
   let bufferKind = 'p';
-  let inOpeningIndex = !!tocFragments;
+  let indexPhase = tocFragments ? 'entries' : null;
+  let pendingHeading = null;
   let hasUnlinkedText = false;
 
   function truncatePrefix(text, limit) {
@@ -127,29 +128,58 @@ export function extractHtmlBlocks(root, {
     return slice.trim();
   }
 
-  function flush() {
-    if (!buffer) return;
-    const text = buffer.replace(/\s+/g, ' ').trim();
-    buffer = '';
-    // Older indexes may just be a label and a series of links outside a semantic nav.
-    // Stop using that heuristic as soon as a chapter heading or prose starts.
-    const tocEntry = inOpeningIndex && (TOC_LABEL_RE.test(text) || (!hasUnlinkedText && !HEADING_RE.test(bufferKind)));
-    hasUnlinkedText = false;
-    if (tocEntry || !LETTER.test(text)) return;
-    inOpeningIndex = false;
+  function appendBlock(kind, text) {
     if (state.blocks.length >= maxBlocks || state.chars + text.length > maxChars) {
       if (state.blocks.length === 0 && maxBlocks > 0 && maxChars > 0) {
         const prefix = truncatePrefix(text, maxChars);
         if (LETTER.test(prefix)) {
           state.chars += prefix.length;
-          state.blocks.push({ kind: bufferKind, text: prefix });
+          state.blocks.push({ kind, text: prefix });
         }
       }
       state.truncated = true;
       return;
     }
     state.chars += text.length;
-    state.blocks.push({ kind: bufferKind, text });
+    state.blocks.push({ kind, text });
+  }
+
+  function skipIndexEntry() {
+    indexPhase = 'entries';
+    pendingHeading = null;
+  }
+
+  function finishIndex() {
+    indexPhase = null;
+    if (pendingHeading) {
+      appendBlock(pendingHeading.kind, pendingHeading.text);
+      pendingHeading = null;
+    }
+  }
+
+  function flush() {
+    if (!buffer) return;
+    const text = buffer.replace(/\s+/g, ' ').trim();
+    buffer = '';
+    const linked = !hasUnlinkedText;
+    hasUnlinkedText = false;
+    if (!LETTER.test(text)) return;
+    if (indexPhase) {
+      const heading = HEADING_RE.test(bufferKind);
+      if (TOC_LABEL_RE.test(text) || (linked && !heading)) {
+        skipIndexEntry();
+        return;
+      }
+      // A guide can use an arbitrary heading for its index. Only discard it if
+      // the next block confirms navigation. Headings after links start the chapter.
+      if (indexPhase === 'guide-start' && heading && !linked) {
+        pendingHeading = { kind: bufferKind, text };
+        indexPhase = 'entries';
+        return;
+      }
+      finishIndex();
+    }
+    if (!state.truncated) appendBlock(bufferKind, text);
   }
 
   function walk(node, contextKind, insideMain, inLink = false) {
@@ -157,18 +187,34 @@ export function extractHtmlBlocks(root, {
     if (node.nodeType === 3) { // TEXT_NODE
       if (!buffer) bufferKind = contextKind;
       buffer += node.data || '';
-      if (inOpeningIndex && !inLink && LETTER.test(node.data)) hasUnlinkedText = true;
+      if (indexPhase && !inLink && LETTER.test(node.data)) hasUnlinkedText = true;
       return;
     }
     if (node.nodeType !== 1) return; // ELEMENT_NODE
 
     const tag = tagOf(node);
     const nextMain = insideMain || tag === 'main' || tag === 'article' || node.getAttribute?.('role') === 'main';
-    if (node !== root && isSkippedElement(node, { epub, insideMain: nextMain })) return;
-    // When the guide points to a wider wrapper, let the nested navigation skip itself.
-    if (tocFragments?.size && tag !== 'body' && tocFragments.has(node.getAttribute('id'))
-        && !node.querySelector('nav, [role="navigation"], [role="doc-toc"], article, main')) return;
-    const nextLink = inLink || (inOpeningIndex && tag === 'a' && node.hasAttribute('href'));
+    if (node !== root && isSkippedElement(node, { epub, insideMain: nextMain })) {
+      if (indexPhase === 'guide-start' || pendingHeading) {
+        const role = (node.getAttribute('role') || '').trim().toLowerCase();
+        if (tag === 'nav' || role === 'navigation' || role === 'doc-toc' || epubTypesOf(node).includes('toc')) {
+          skipIndexEntry();
+        }
+      }
+      return;
+    }
+    // A guide identifies the start of an index. Its entries and the chapter
+    // can be children of the target or siblings following it.
+    if (tocFragments?.size && tocFragments.has(node.getAttribute('id'))) {
+      flush();
+      if (!pendingHeading) indexPhase = 'guide-start';
+    }
+    // A nested reading landmark's heading belongs to the chapter, even if
+    // its first paragraph is entirely linked.
+    if (indexPhase === 'guide-start' && (tag === 'main' || tag === 'article' || node.getAttribute('role') === 'main')) {
+      indexPhase = 'entries';
+    }
+    const nextLink = inLink || (indexPhase && tag === 'a' && node.hasAttribute('href'));
 
     if (tag === 'br') {
       if (HEADING_RE.test(contextKind)) {
@@ -206,6 +252,7 @@ export function extractHtmlBlocks(root, {
     walk(child, 'p', startMain);
   }
   flush();
+  finishIndex();
   return state;
 }
 

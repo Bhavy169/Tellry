@@ -4,7 +4,7 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
-## Unreleased
+## 3.1.1 (13 December 2026)
 
 - **Voices and spending.** Switching to a free voice respects the current site's settings. The
   picker shows the selected server and its cost, and checks both again before a preview. New
@@ -25,8 +25,15 @@ explains the fork's changes in more depth.
 - **Backups and sync.** Large backups use the same size check in both directions. Settings
   that exceed Chrome's sync quota stay on this computer and show as unsent. Removing synced
   keys also accounts for uploads already in progress.
-- **Publishing.** The store helper checks the extension package and rollout settings before
-  withdrawing an existing review.
+- **Additional safeguards.** Retrying a failed selection stays within the selected text.
+  Paid retries check the current limit again. If Tellry cannot confirm the policy, paid
+  speech waits for a retry. Reader view stays off in Incognito so private text cannot
+  replace a regular tab's document. Reading web pages in place is still available.
+- **Recovery.** A failed first sync keeps local servers and their keys. You can retry
+  removing synced keys after turning sync off, or deleting a temporary MP3 after reopening
+  settings. Restoring a partial backup preserves omitted site voices.
+- **Publishing.** The store helper checks the extension package, requested version and
+  rollout settings before withdrawing an existing review.
 
 ## 3.1.0 (11 December 2026)
 

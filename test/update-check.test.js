@@ -232,7 +232,7 @@ test('a check waiting its turn reads the switch when its turn comes, and asks no
   assert.deepEqual(await stateIn(storage), YESTERDAY, 'not even stamped');
 });
 
-test('an answer overtaken by a later check is dropped, not written over it', async () => {
+for (const offset of [-3_600_000, 0]) test(`an overtaken answer cannot overwrite a newer check (clock offset ${offset})`, async () => {
   const storage = storageArea();
   const locks = inProcessLocks();
   await storage.set({ [UPDATE_KEY]: YESTERDAY });
@@ -242,13 +242,12 @@ test('an answer overtaken by a later check is dropped, not written over it', asy
     ask: () => new Promise((resolve) => { answerFirst = resolve; }),
   });
   await until(() => answerFirst, 'the first check to ask');
-  // The clock went back an hour while the first waited: the stamp is in the future, so the next page
-  // to open checks again, and hears 2.2.0.
-  const second = await checkForUpdate({ storage, locks, manifest: UNPACKED, getSettings: getting(ON), at: NOW - 3_600_000, ask: async () => RELEASE('v2.2.0') });
+  // A clock change triggers an automatic check. Manual checks may share a timestamp.
+  const second = await checkForUpdate({ storage, locks, manifest: UNPACKED, getSettings: getting(ON), at: NOW + offset, asked: offset === 0, ask: async () => RELEASE('v2.2.0') });
   assert.equal(second.result, 'newer');
   answerFirst(RELEASE('v2.1.0'));
   assert.equal((await first).result, 'overtaken');
-  assert.deepEqual(await stateIn(storage), { checkedAt: NOW - 3_600_000, seen: '2.0.1', latest: KNOWN('2.2.0'), dismissed: '' });
+  assert.deepEqual(await stateIn(storage), { checkedAt: NOW + offset, seen: '2.0.1', latest: KNOWN('2.2.0'), dismissed: '' });
 });
 
 // --- What comes back ---

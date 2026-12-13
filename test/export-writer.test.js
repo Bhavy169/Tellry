@@ -571,6 +571,7 @@ test('a persistent removal failure is reported and retried without retaining the
   r.folder.removeEntry = async () => { throw new Error('File in use'); };
   const reply = await r.exports.release('e1');
   assert.equal(reply.released, false);
+  assert.equal(r.exports.status('e1').code, 'cleanup-pending', 'a lost reply must not look like successful removal');
   assert.ok(reply.error);
   assert.equal(r.urls.size, 0);
   assert.equal(r.exports.remaining('e1'), null);
@@ -578,4 +579,5 @@ test('a persistent removal failure is reported and retried without retaining the
   r.folder.removeEntry = remove;
   await [...r.timers.values()][0].fn();
   assert.equal(r.folder.files.size + r.timers.size, 0);
+  assert.deepEqual(r.exports.status('e1'), { unknown: true });
 });

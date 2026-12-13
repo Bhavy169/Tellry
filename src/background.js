@@ -539,7 +539,10 @@ function systemSpeak(tabId, seq, text, settings, lang = 'en') {
     enqueue: false,
     onEvent: (e) => {
       if (e.type === 'pause') stopClock();
-      else if (e.type === 'resume') speakingSince = Date.now();
+      else if (e.type === 'resume') {
+        speakingSince = Date.now();
+        toTab(tabId, { type: 'tts-event', seq, event: 'started' });
+      }
       else if (['end', 'interrupted', 'cancelled', 'error'].includes(e.type)) tellHeard();
       if (e.type === 'start') {
         // System voices are free and report no length; a sentence is counted made when it starts.
@@ -565,7 +568,9 @@ async function handleFromTab(msg, tabId, title, tabUrl) {
   if (msg.type === 'speak') {
     speakingTab = tabId;
     speechTurn++;
-  } else if ((msg.type === 'pause' || msg.type === 'stop') && speakingTab === tabId) {
+  } else if ((msg.type === 'pause' || msg.type === 'stop') && (speakingTab === tabId || speakingTab === null)) {
+    // After a worker restart the paused clip survives in session storage but
+    // speakingTab is empty. Invalidate any pending resume before the first await.
     speechTurn++;
   }
   const turn = speechTurn;
@@ -583,7 +588,7 @@ async function handleFromTab(msg, tabId, title, tabUrl) {
       // audio stopped already, and nothing would stop this sentence.
       if (overtaken()) return { ok: true };
       ++previewVersion;
-      systemPreview = false; // Both speaking paths stop chrome.tts before starting.
+      if (systemPreview) endSystemPreview(true);
       await claimTab(tabId);
       if (overtaken()) return { ok: true };
       const saved = (await chrome.storage.session.get(FALLBACK_KEY))[FALLBACK_KEY];
@@ -690,7 +695,7 @@ async function handleFromTab(msg, tabId, title, tabUrl) {
       await toOffscreen({ cmd: 'pause' }, { create: false });
       return { ok: true };
     case 'resume': {
-      await stopPreview();
+      await stopPreview(true);
       const voice = await readingVoice(tabId, settings);
       const clip = (await chrome.storage.session.get(SPEAKING_KEY))[SPEAKING_KEY];
       if (overtaken() || clip?.tabId !== tabId || clip.seq !== msg.seq || clip.voice !== voiceIdentity(voice)) {
@@ -1093,17 +1098,22 @@ const PREVIEW_ACCESS_ERRORS = {
   'no-access': 'Tellry has no access to this voice yet.',
 };
 
-async function stopPreview() {
+async function stopPreview(interrupted = false) {
   ++previewVersion;
-  await haltPreview();
+  await haltPreview(interrupted);
 }
 
-async function haltPreview() {
+function endSystemPreview(interrupted) {
   if (systemPreview) {
     systemPreview = false;
     chrome.tts.stop();
+    if (interrupted) chrome.runtime.sendMessage({ target: 'pages', type: 'preview-ended' }).catch(() => {});
   }
-  await toOffscreen({ cmd: 'preview-stop' }, { create: false });
+}
+
+async function haltPreview(interrupted = false) {
+  endSystemPreview(interrupted);
+  await toOffscreen({ cmd: 'preview-stop', interrupted }, { create: false });
 }
 
 // --- Entry points: popup, keyboard shortcuts, context menu --------------------------------------
@@ -1144,6 +1154,7 @@ async function startImageOcr(tabId, srcUrl) {
 }
 
 async function openOcrReader(tab, senderUrl, { title = '', blocks = [] } = {}) {
+  if (tab?.incognito) return PRIVATE_READER;
   const uniqueUrl = `https://ocr.tellry.local/${crypto.randomUUID()}`;
   const id = await readerDocId(uniqueUrl);
   const doc = readerDocOf({
@@ -1171,6 +1182,9 @@ async function openOcrReader(tab, senderUrl, { title = '', blocks = [] } = {}) {
 // page opens at the same reader address and reading picks up where it stopped.
 
 const READER_PAGE = chrome.runtime.getURL('reader.html');
+// In spanning mode Chrome cannot open an extension page in an incognito tab.
+// Refuse before putting private text in the shared reader cache or URLs in a new tab.
+const PRIVATE_READER = { code: 'private-reader', error: 'Reader view is unavailable in Incognito. You can still read web pages in place.' };
 // Reader documents take at most this share of chrome.storage.session, which also keeps the
 // reading state and the export quote.
 const READER_SHARE = 0.4;
@@ -1217,6 +1231,7 @@ const noSiteAccess = (error) => /cannot access|permission|host/i.test(String(err
  * reading control ('toggle', 'pick', …) to start once its text is in, for Tellry's Read on the PDF.
  */
 async function openPdfReader(tab, url, { read = '' } = {}) {
+  if (tab.incognito) return PRIVATE_READER;
   const start = read === 'pick' ? 'pick' : read ? 'toggle' : '';
   const query = `pdf=${encodeURIComponent(url ?? '')}${start ? `&read=${start}` : ''}`;
   await chrome.tabs.create({ url: `${READER_PAGE}?${query}`, index: tab.index + 1, openerTabId: tab.id, windowId: tab.windowId });
@@ -1227,6 +1242,7 @@ async function openPdfReader(tab, url, { read = '' } = {}) {
 async function openReader(tabId) {
   const tab = Number.isInteger(tabId) ? await chrome.tabs.get(tabId).catch(() => null) : null;
   if (!tab) return { code: 'not-found' };
+  if (tab.incognito) return PRIVATE_READER;
   if (tab.url?.startsWith(READER_PAGE)) return { ok: true, already: true };
   if (tab.url?.startsWith('file:') && isPdfUrl(tab.url)) return openPdfReader(tab, tab.url);
   try {
@@ -1258,6 +1274,7 @@ async function openReader(tabId) {
 
 // From the context menu there's nowhere else to say why a page didn't open: the reader page says.
 async function openReaderFromMenu(tab) {
+  if (tab.incognito) return;
   const result = await openReader(tab.id).catch(() => ({ code: 'unreadable' }));
   if (result.ok) return;
   const problem = ['no-text', 'unsupported-page', 'too-long', 'needs-access', 'google-docs'].includes(result.code) ? result.code : 'unreadable';
@@ -1346,24 +1363,35 @@ const queue = createReadingQueue({
       // Bind Start and the ensuing status reports to the top document. A navigation
       // between this check and delivery must never send Start to its replacement.
       let documentId;
+      let expectedUrl = page.url;
       if (page.url.startsWith(READER_PAGE)) {
         const contexts = await chrome.runtime.getContexts({ contextTypes: ['TAB'], tabIds: [tabId] }).catch(() => []);
         documentId = contexts.find((context) => context.documentUrl === page.url)?.documentId;
       } else {
         const [top] = await chrome.scripting.executeScript({ target: { tabId }, func: () => location.href }).catch(() => []);
-        if (matches(top?.result)) documentId = top.documentId;
+        if (matches(top?.result)) {
+          documentId = top.documentId;
+          // Docs may have added its first tab since the ping. Start checks the exact query.
+          if (googleDocAt(page.url)) expectedUrl = top.result;
+        }
       }
       if (!documentId) return { code: 'page-changed' };
-      const command = { type: 'control', action: 'start', expectedUrl: page.url };
-      const res = await chrome.tabs.sendMessage(tabId, command, { documentId }).catch(() => null);
+      const start = (url) => chrome.tabs.sendMessage(tabId, { type: 'control', action: 'start', expectedUrl: url }, { documentId }).catch(() => null);
+      let res = await start(expectedUrl);
+      // If Docs normalized the URL during delivery, retry one explicit rejection
+      // only after the same document confirms the new address still matches.
+      if (res?.code === 'page-changed' && googleDocAt(expectedUrl)) {
+        const live = await chrome.tabs.sendMessage(tabId, { type: 'ping' }, { documentId }).catch(() => null);
+        if (live?.pong && live.url !== expectedUrl && matches(live.url)) res = await start(live.url);
+      }
       if (!res || res.code === 'page-changed') return { code: 'page-changed' };
       return res.ok ? { ok: true, documentId } : { code: 'unreadable' };
     },
-    stopReading: (tabId) => toTab(tabId, { type: 'control', action: 'stop' }),
-    pauseReading: (tabId) => toTab(tabId, { type: 'control', action: 'pause' }),
-    // Tellry's script is injected on demand, so a new document in the tab has none to answer.
-    pageAlive: (tabId, documentId) => chrome.tabs.sendMessage(tabId, { type: 'ping' }, documentId ? { documentId } : { frameId: 0 })
-      .then((res) => !!res?.pong, () => false),
+    // Navigation can replace the document even between the ping and the control.
+    stopReading: (tabId, documentId) => chrome.tabs.sendMessage(tabId, { type: 'control', action: 'stop' }, { documentId }).catch(() => {}),
+    pauseReading: (tabId, documentId) => chrome.tabs.sendMessage(tabId, { type: 'control', action: 'pause' }, { documentId }).catch(() => {}),
+    pageAlive: (tabId, documentId, matches) => chrome.tabs.sendMessage(tabId, { type: 'ping' }, documentId ? { documentId } : { frameId: 0 })
+      .then((res) => !!res?.pong && (!matches || matches(res.url)), () => false),
     hasAccess: (url) => chrome.permissions.contains({ origins: [originPattern(url)] }).catch(() => false),
     // chrome.storage.session empties when Chrome (or Tellry) restarts, not when this worker does.
     async isNewSession() {

@@ -194,25 +194,27 @@ export function budgetNotice(status, told) {
 }
 
 /**
- * Runs `synthesize()` if the limit allows the voice. `check({ engine })` asks the service
- * worker for the current limit whenever the voice may cost money. The settings captured
- * at the start of a clip may predate a new limit or a change of policy. When the limit
- * stops paid voices ('stop' or 'fallback'), a new paid request needs the worker's yes: no answer, or
- * one that isn't a yes, raises `budget-unavailable` and nothing is sent.
+ * Runs `synthesize(beforeRetry)` if the limit allows the voice. Check again after each
+ * retry delay. Unlike an export authorised in the worker with freshly loaded settings,
+ * offscreen speech needs a live policy even to know whether a failed check can be ignored.
  */
-export async function withinBudget(settings, synthesize, { check, onNotice } = {}) {
-  const budget = budgetSettings(settings);
-  if (requiresBudgetCheck(settings)) {
+export async function withinBudget(settings, synthesize, { check, onNotice, requireLivePolicy = false } = {}) {
+  if (!requiresBudgetCheck(settings)) return synthesize();
+  async function authorize() {
     let answer = null;
     try {
       answer = await check({ engine: settings.engine });
     } catch {}
     if (answer?.notice) onNotice?.(answer.notice);
-    const whenReached = answer?.whenReached ?? budget.whenReached;
+    const whenReached = answer?.whenReached ?? budgetSettings(settings).whenReached;
     if (answer?.allow === false) throw Object.assign(new Error(answer.message || 'The spending limit is reached.'), { code: 'budget-reached', whenReached });
-    if (stopsAtLimit(whenReached) && answer?.allow !== true) {
+    const warnOnly = requireLivePolicy
+      ? answer?.unavailable === true && answer.whenReached === 'warn'
+      : whenReached === 'warn';
+    if (answer?.allow !== true && !warnOnly) {
       throw Object.assign(new Error("Tellry couldn't check this month's spending limit, so nothing was sent to the paid voice."), { code: 'budget-unavailable', whenReached });
     }
   }
-  return synthesize();
+  await authorize();
+  return synthesize(authorize);
 }

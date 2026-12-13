@@ -36,7 +36,7 @@ function browser({ access = ['https://news.example/*', 'https://例え.jp/*'] } 
       if (pdfs.has(tab.url) && !tab.reader) return { code: 'pdf' }; // in Chrome's PDF viewer
       tab.reading++;
       tab.script = true; // Tellry's page script now runs in its document
-      return { ok: true };
+      return { ok: true, documentId: page(tab).documentId };
     },
     async stopReading(id) { log.push(['stop', id]); },
     async pauseReading(id) { log.push(['pause', id]); },
@@ -138,8 +138,51 @@ test('Gmail conversations queue separately and only the requested thread can reu
   assert.equal((await queue.get()).active, false);
 });
 
+test('Docs adding the first tab during load keeps the queued document, but a different tab or account does not', async () => {
+  const url = 'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit';
+  for (const suffix of ['?tab=t.0', '?tab=t.other', '?tab=t.0&authuser=1']) {
+    const b = browser({ access: ['https://docs.google.com/*'] });
+    const queue = newQueue(b);
+    await queue.add({ url });
+    await queue.play();
+    const tab = b.tab(url);
+    tab.url += suffix;
+    await readThrough(queue, b, tab);
+    const first = suffix === '?tab=t.0';
+    assert.equal(tab.reading, first ? 1 : 0, suffix);
+    assert.deepEqual(await statuses(queue), [first ? 'done' : 'queued'], suffix);
+  }
+});
+
+test('a completed redirect with a hidden address fails and advances only with access to the original web page', async () => {
+  const url = 'https://news.example/article';
+  const next = 'https://news.example/next';
+  for (const scenario of ['hidden', 'revoked', 'pending', 'pdf', 'closed']) {
+    const b = browser();
+    const queue = newQueue(b);
+    await queue.add({ url, pdf: scenario === 'pdf' });
+    await queue.add({ url: next });
+    await queue.play();
+    const tab = b.tab(url);
+    b.load(tab.id);
+    tab.url = undefined;
+    tab.reader = false; // even the reader context is unavailable
+    if (scenario === 'revoked') b.env.hasAccess = async () => false;
+    if (scenario === 'pending') tab.pendingUrl = url;
+    if (scenario === 'closed') b.tabs.delete(tab.id);
+    await queue.tabUpdated(tab.id, { status: 'complete' });
+    const view = await queue.get();
+    const hidden = scenario === 'hidden';
+    assert.equal(view.items[0].status, hidden ? 'failed' : 'queued', scenario);
+    assert.equal(view.items[0].error, hidden ? 'other-site' : undefined, scenario);
+    assert.equal(view.active, hidden, scenario);
+    assert.equal(!!b.tab(next), hidden, scenario);
+    assert.equal(tab.reading, 0);
+  }
+});
+
 test('replacements and permitted redirects during opening never receive Start or credit', async () => {
-  for (const replacement of ['https://news.example/inbox', 'https://elsewhere.example/login', undefined]) {
+  for (const replacement of ['https://news.example/inbox', 'https://elsewhere.example/login']) {
     const b = browser({ access: ['https://news.example/*', 'https://elsewhere.example/*'] });
     const queue = newQueue(b);
     const url = 'https://news.example/article';
@@ -182,6 +225,47 @@ test('worker recovery rechecks both an opening tab and one awaiting the first pl
     assert.equal(tab.reading, starting ? 1 : 0);
     assert.equal((await recovered.get()).active, false);
     assert.deepEqual(await statuses(recovered), ['queued']);
+  }
+});
+
+test('Stop and page idle release control even if the same tab starts reading again before Skip', async () => {
+  for (const action of ['stop', 'idle']) {
+    const b = browser();
+    const queue = newQueue(b);
+    const tab = b.userTab('https://news.example/article');
+    await queue.add({ url: tab.url, tabId: tab.id });
+    await queue.play();
+    await queue.readerState(page(tab), 'playing');
+    if (action === 'stop') await queue.stop();
+    else await queue.readerState(page(tab), 'idle');
+    await queue.readerState(page(tab), 'playing');
+    await queue.skip();
+    assert.deepEqual(b.log, action === 'stop' ? [['read', tab.id], ['stop', tab.id]] : [['read', tab.id]]);
+    assert.deepEqual(await statuses(queue), ['skipped']);
+  }
+});
+
+test('queue controls leave opening, displaced and unverified players alone', async () => {
+  for (const scenario of ['opening', 'route', 'pending', 'reload', 'missing-id']) {
+    for (const action of ['pause', 'stop', 'skip', 'remove', 'clear']) {
+      const b = browser();
+      const queue = newQueue(b);
+      const tab = b.userTab('https://news.example/article');
+      if (scenario === 'opening') tab.status = 'loading';
+      const { id } = await queue.add({ url: tab.url, tabId: tab.id });
+      await queue.play();
+      if (scenario === 'route') tab.url = 'https://news.example/inbox';
+      if (scenario === 'pending') tab.pendingUrl = 'https://news.example/inbox';
+      if (scenario === 'reload') b.navigate(tab.id);
+      if (scenario === 'missing-id') {
+        const saved = await b.store.get();
+        delete saved.current.documentId;
+        await b.store.set(saved);
+        await queue.readerState(page(tab, 'replacement'), 'playing');
+      }
+      await queue[action](action === 'clear' ? 'all' : id);
+      assert.deepEqual(b.log.filter(([what]) => what === 'stop' || what === 'pause'), [], `${action}: ${scenario}`);
+    }
   }
 });
 
@@ -455,12 +539,12 @@ test('reports from another page in the same tab, or of reading a selection, are 
   const one = b.tab('https://news.example/one');
   b.load(one.id);
   await queue.tabUpdated(one.id, { status: 'complete' });
-  await queue.readerState(page(one, 'doc-a'), 'playing');
+  await queue.readerState(page(one), 'playing');
   await queue.finished(page(one, 'doc-b'));
-  await queue.finished(page(one, 'doc-a'), { selection: true });
+  await queue.finished(page(one), { selection: true });
   await queue.finished({ tabId: 999, documentId: 'x' });
   assert.deepEqual(await statuses(queue), ['queued', 'queued']);
-  await queue.finished(page(one, 'doc-a'));
+  await queue.finished(page(one));
   assert.deepEqual(await statuses(queue), ['done', 'queued']);
 });
 

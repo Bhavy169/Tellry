@@ -354,6 +354,17 @@ test('a failed Delete offers another deletion without offering the revoked file 
   assert.deepEqual(w.urls.revoked, w.urls.made);
   assert.deepEqual(tab.rows()[0].buttons, ['Delete']);
   assert.match(tab.rows()[0].status, /couldn't be removed/);
+  const reopened = await openTab(w);
+  assert.deepEqual(reopened.rows()[0].buttons, ['Delete']);
+  const send = w.runtime.sendMessage;
+  w.runtime.sendMessage = async msg => {
+    const reply = await send(msg);
+    return msg.type === 'export-release' ? undefined : reply;
+  };
+  await reopened.pressRow(0, 'Delete');
+  assert.deepEqual(reopened.rows()[0].buttons, ['Delete']);
+  assert.match(reopened.rows()[0].status, /couldn't be removed/);
+  w.runtime.sendMessage = send;
   locked = false;
   await tab.pressRow(0, 'Delete');
   assert.deepEqual(tab.rows(), []);

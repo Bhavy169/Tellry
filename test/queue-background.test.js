@@ -32,6 +32,7 @@ const queue = (action, fields) => send({ type: 'queue', action, ...fields }, sen
 const article = 'https://news.example/article';
 const inbox = 'https://news.example/inbox';
 const starts = [];
+const controls = [];
 let tab, pingUrl, documentUrl;
 
 before(async () => {
@@ -47,6 +48,7 @@ before(async () => {
   chrome.tabs.sendMessage = async (tabId, msg, target) => {
     if (msg.type === 'ping') return { pong: true, url: pingUrl ?? tab.url };
     if (msg.action === 'start') starts.push({ tabId, target, expectedUrl: msg.expectedUrl });
+    if (msg.action === 'stop' || msg.action === 'pause') controls.push({ tabId, action: msg.action, target });
     return { ok: true };
   };
   chrome.scripting.executeScript = async () => [{ documentId: 'top', result: documentUrl ?? tab.url }];
@@ -56,6 +58,7 @@ before(async () => {
 beforeEach(async () => {
   await queue('clear', { which: 'all' });
   starts.length = 0;
+  controls.length = 0;
   pingUrl = documentUrl = null;
 });
 
@@ -87,6 +90,56 @@ test('Start and completion belong to the verified document even before its first
   assert.equal((await queue('get')).items[0].status, 'done');
 });
 
+test('Pause and Skip target only the document that received Start, before its first status report', async () => {
+  await queue('add', { url: article });
+  await queue('play');
+  await queue('pause');
+  await queue('skip');
+  assert.deepEqual(controls, [
+    { tabId: 17, action: 'pause', target: { documentId: 'top' } },
+    { tabId: 17, action: 'stop', target: { documentId: 'top' } },
+  ]);
+});
+
+test('Skip leaves a changed route alone even if the tab still reports the queued URL', async () => {
+  await queue('add', { url: article });
+  await queue('play');
+  pingUrl = inbox;
+  await queue('skip');
+  assert.deepEqual(controls, []);
+  assert.equal((await queue('get')).items[0].status, 'skipped');
+});
+
+test('Start expects the live Docs address when Docs adds its first tab after the ping', async () => {
+  const url = 'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit';
+  await queue('add', { url });
+  documentUrl = url + '?tab=t.0';
+  await queue('play');
+  assert.deepEqual(starts, [{ tabId: 17, target: { documentId: 'top' }, expectedUrl: documentUrl }]);
+});
+
+test('a late Docs URL change can retry Start only on the same document and Docs tab', async (t) => {
+  const url = 'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit';
+  const sendMessage = chrome.tabs.sendMessage;
+  let destination = url + '?tab=t.other';
+  t.mock.method(chrome.tabs, 'sendMessage', async (id, msg, target) => {
+    if (msg.action === 'start' && msg.expectedUrl === url) {
+      pingUrl = destination;
+      return { code: 'page-changed' };
+    }
+    if (pingUrl && msg.type === 'ping') assert.deepEqual(target, { documentId: 'top' });
+    return sendMessage(id, msg, target);
+  });
+  await queue('add', { url });
+  await queue('play');
+  assert.deepEqual(starts, []);
+  assert.equal((await queue('get')).active, false);
+  pingUrl = null;
+  destination = url + '?tab=t.0';
+  await queue('play');
+  assert.deepEqual(starts, [{ tabId: 17, target: { documentId: 'top' }, expectedUrl: destination }]);
+});
+
 test('a receiver reporting a route change leaves the item waiting for Play', async (t) => {
   const sendMessage = chrome.tabs.sendMessage;
   t.mock.method(chrome.tabs, 'sendMessage', async (id, msg, target) => {
@@ -111,6 +164,7 @@ test('a queued PDF targets its own Reader document even when Chrome hides the ta
   assert.equal(tab.url, reader);
   assert.deepEqual(starts, [{ tabId: 17, target: { documentId: 'reader' }, expectedUrl: reader }]);
   await queue('stop');
+  assert.deepEqual(controls, [{ tabId: 17, action: 'stop', target: { documentId: 'reader' } }]);
   pingUrl = reader + '2';
   await queue('play');
   assert.equal(starts.length, 1, 'no Start for a different Reader document');

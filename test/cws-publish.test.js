@@ -215,6 +215,7 @@ test('replacement preflight rejects invalid rollouts and malformed packages befo
     manifest_version: 3, name: 'Tellry', version: '3.1.0', ...fields,
   }) }]);
   for (const invalid of [
+    { expectedVersion: '3.1.1' },
     { deployPercentage: 101 }, { deployPercentage: 1.5 }, { mode: 'wrong' },
     { zipBytes: FAKE_ZIP.slice(0, 40) }, { zipBytes: makeZip([{ name: 'manifest.json', data: '{}' }]) },
     { zipBytes: withManifest({ version: '3.1.beta' }) }, { zipBytes: withManifest({ name: ' ' }) },
@@ -233,6 +234,20 @@ test('replacement preflight rejects invalid rollouts and malformed packages befo
     }), /deployPercentage|mode|valid ZIP/);
     assert.deepEqual(requests, []);
   }
+});
+
+test('a mismatched upload response stops before publishing', async () => {
+  const requests = [];
+  await assert.rejects(deployExtension({
+    publisherId: PUB_ID, itemId: ITEM_ID, zipBytes: FAKE_ZIP, expectedVersion: '3.1.0',
+    auth: { accessToken: 'tok' }, log() {},
+    fetchImpl: async url => {
+      requests.push(url);
+      return jsonResponse(url.endsWith(':upload') ? { uploadState: 'SUCCEEDED', crxVersion: '3.0.0' } : {});
+    },
+  }), /Publication stopped/);
+  assert.equal(requests.length, 2);
+  assert.equal(parseArgs(['--expected-version', '3.1.1']).expectedVersion, '3.1.1');
 });
 
 test('deployExtension rejects non-ZIP buffers and parseArgs handles CLI flags', async () => {

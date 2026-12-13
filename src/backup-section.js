@@ -37,6 +37,8 @@ import {
 } from './section-kit.js';
 
 const MAX_KEYS_FILE_BYTES = 1024 * 1024;
+// Only the failed parts of an explicit deletion, so reopening the page needs no sync access.
+const PENDING_SYNC_DELETE = 'pendingSyncDelete';
 
 const dateText = (iso) => {
   const time = Date.parse(iso);
@@ -202,6 +204,7 @@ export function mountBackups(panel, context, deps = {}) {
           keep('offConfirm', x('button', { type: 'button', class: 'primary', 'data-action': 'sync-off' }, 'Turn off sync')),
           keep('offCancel', x('button', { type: 'button', class: 'secondary' }, 'Cancel'))))),
       status('syncStatus'),
+      keep('retryDelete', x('button', { type: 'button', class: 'secondary', 'data-action': 'sync-retry-delete', hidden: true }, 'Retry deletion')),
       keep('syncAccess', x('button', { type: 'button', class: 'secondary ds-access', hidden: true }))),
 
     keep('keysSync', x('details', { class: 'group ds-group ds-fold ds-keys-sync', hidden: true },
@@ -421,8 +424,29 @@ export function mountBackups(panel, context, deps = {}) {
 
   // --- Chrome sync -------------------------------------------------------------------------------
 
+  let retryTarget = null;
+  async function pendingDeletion() {
+    const pending = (await local.get(PENDING_SYNC_DELETE))[PENDING_SYNC_DELETE];
+    const keys = pending?.keys === true;
+    const usage = pending?.usage === true;
+    if (!keys && !usage) return null;
+    return { keys, usage, label: and([keys && 'API keys', usage && "all computers' usage counts"].filter(Boolean)) };
+  }
+
+  async function deleteSyncedData({ keys, usage }) {
+    // A refusal for one item mustn't prevent deleting the other, or repeat a successful deletion.
+    const failedKeys = keys && await removeKeysFromSync({ sync, ...withLocks }).then(() => false, () => true);
+    const failedUsage = usage && await removeAllUsageFromSync({ sync, ...withLocks }).then(() => false, () => true);
+    if (failedKeys || failedUsage) {
+      await local.set({ [PENDING_SYNC_DELETE]: { keys: failedKeys, usage: failedUsage } });
+      return false;
+    }
+    await local.remove(PENDING_SYNC_DELETE);
+    return true;
+  }
+
   async function renderSync() {
-    const [state, usage] = await Promise.all([syncStatus(local), usageSyncStatus(local)]);
+    const [state, usage, pending] = await Promise.all([syncStatus(local), usageSyncStatus(local), pendingDeletion()]);
     if (destroyed) return;
     el.syncOn.checked = state.enabled;
     el.syncServersRow.hidden = !state.enabled;
@@ -432,11 +456,17 @@ export function mountBackups(panel, context, deps = {}) {
     el.syncUsageHelp.hidden = !state.enabled;
     el.syncUsage.checked = usage.enabled;
     el.keysSync.hidden = !state.enabled;
+    retryTarget = state.enabled ? null : pending;
+    el.retryDelete.hidden = !retryTarget;
     // Sync turned off elsewhere (another tab) while the "Turn off sync?" panel was open: it's closed.
     if (!state.enabled) el.offPanel.hidden = true;
     renderUsageSync(usage);
     if (state.enabled) renderSyncedKeys().catch(() => {});
     const lines = [];
+    if (retryTarget) {
+      lines.push(`Sync is off. Chrome couldn't delete ${retryTarget.label} from sync.`);
+      el.retryDelete.textContent = `Retry deleting ${retryTarget.label} from Chrome sync`;
+    }
     const inStep = state.syncedAt && !state.error && !state.held && !state.left.length && !state.unsent;
     if (state.enabled) lines.push(inStep ? `On. In step since ${timeText(state.syncedAt)}.` : 'On.');
     if (state.error) lines.push(SYNC_ERRORS[state.error] ?? SYNC_ERRORS.unavailable);
@@ -452,7 +482,7 @@ export function mountBackups(panel, context, deps = {}) {
       lines.push(`${plural(state.unsent, 'saved server')} ${one ? "isn't" : "aren't"} synced: Tellry can't send ${one ? "it as it's" : "them as they're"} saved (an address without http:// or https://, say). ${one ? 'It stays' : 'They stay'} on this computer.`);
     }
     if (state.needsAccess) lines.push(accessWords(state.needsAccess));
-    say(el.syncStatus, lines.join(' '), Boolean(state.error));
+    say(el.syncStatus, lines.join(' '), Boolean(state.error || retryTarget));
     showAccess(el.syncAccess, 'sync', state.needsAccess);
   }
 
@@ -475,6 +505,7 @@ export function mountBackups(panel, context, deps = {}) {
     say(el.syncStatus, '');
     try {
       await enableSync({ local, sync, prefer, servers, hasAccess, now: now(), ...withLocks });
+      await local.remove(PENDING_SYNC_DELETE);
       el.choose.hidden = true;
     } catch (problem) {
       if (problem instanceof SyncError && problem.code === 'choose') {
@@ -533,9 +564,10 @@ export function mountBackups(panel, context, deps = {}) {
     try {
       await disableSync({ local, sync, forget: forgetting, ...withLocks });
       // After sync is off, so a send of keys or usage under way can't put them back afterwards.
-      if (forgetting) {
-        await removeKeysFromSync({ sync, ...withLocks });
-        await removeAllUsageFromSync({ sync, ...withLocks });
+      if (forgetting && !(await deleteSyncedData({ keys: true, usage: true }))) {
+        await renderSync();
+        el.retryDelete.focus();
+        return;
       }
     } catch {
       await renderSync().catch(() => {});
@@ -548,6 +580,19 @@ export function mountBackups(panel, context, deps = {}) {
     say(el.syncStatus, usageGone ? done : `${done} This computer's usage is still in Chrome sync; Tellry tries again shortly.`, !usageGone);
     el.syncOn.focus();
   }));
+  on(el.retryDelete, 'click', () => busy(el.retryDelete, async () => {
+    const target = retryTarget;
+    if (!target) return;
+    const [state, pending] = await Promise.all([syncStatus(local), pendingDeletion()]);
+    // Another page may have completed part of the deletion or turned sync back on.
+    if (state.enabled || pending?.keys !== target.keys || pending?.usage !== target.usage) return renderSync();
+    const deleted = await deleteSyncedData(pending);
+    await renderSync();
+    if (deleted && !el.syncOn.checked && !retryTarget) {
+      say(el.syncStatus, `Sync is off. Tellry deleted ${target.label} from Chrome sync.`);
+      el.syncOn.focus();
+    }
+  }).catch(failed("Couldn't retry deletion")));
   on(el.syncServers, 'change', () => {
     const servers = el.syncServers.checked;
     el.syncServers.checked = !servers; // changed once it is
@@ -731,7 +776,7 @@ export function mountBackups(panel, context, deps = {}) {
   // --- Following changes ---------------------------------------------------------------------------
 
   events.watch(onChanged, (changes, area) => {
-    if (area === 'local' && (SYNC_STATE_KEY in changes || SHARE_STATE_KEY in changes)) renderSync().catch(() => {});
+    if (area === 'local' && (SYNC_STATE_KEY in changes || SHARE_STATE_KEY in changes || PENDING_SYNC_DELETE in changes)) renderSync().catch(() => {});
     if (area === 'sync' && isKeysSyncChange(changes) && !el.keysSync.hidden) renderSyncedKeys().catch(() => {});
     // Settings changed elsewhere while a backup is shown: what it would spend more on is said anew.
     if (area === 'local' && 'settings' in changes && preview) {

@@ -155,7 +155,7 @@ jobs:
         run: |
           args=(--mode "$MODE")
           if [ "$MODE" != "status" ]; then
-            args+=(--zip "$ZIP_PATH")
+            args+=(--zip "$ZIP_PATH" --expected-version "${RELEASE_TAG#v}")
           fi
           if [ "$CANCEL_PENDING" = "true" ]; then
             args+=(--cancel-pending)

@@ -457,8 +457,10 @@ const READER_PROBLEMS = {
 
 function setUpPageTools() {
   const reader = $('#open-reader');
-  reader.disabled = onReaderPage || !canRead(activeTab);
-  reader.title = onReaderPage ? 'This is reader view.' : reader.disabled ? "Chrome doesn't let extensions read this page." : '';
+  const privateTab = !!activeTab?.incognito;
+  const privateHint = 'Reader view is unavailable in Incognito. You can still read web pages in place.';
+  reader.disabled = privateTab || onReaderPage || !canRead(activeTab);
+  reader.title = privateTab ? privateHint : onReaderPage ? 'This is reader view.' : reader.disabled ? "Chrome doesn't let extensions read this page." : '';
   reader.addEventListener('click', async () => {
     reader.disabled = true;
     setStatus('Opening in reader view…');
@@ -471,7 +473,8 @@ function setUpPageTools() {
   });
   // A PDF from this computer or the web, in reader view.
   const pdf = $('#open-pdf');
-  pdf.disabled = false;
+  pdf.disabled = privateTab;
+  if (privateTab) pdf.title = privateHint;
   pdf.addEventListener('click', async () => {
     const index = Number.isInteger(activeTab?.index) ? activeTab.index + 1 : undefined;
     await Promise.resolve(chrome.tabs.create({ url: `${READER_PAGE}?pdf`, index })).catch(() => {});
@@ -480,7 +483,8 @@ function setUpPageTools() {
   // A local document (EPUB, Word, Markdown, text, HTML, PDF) or pasted text, in reader view.
   const file = $('#open-file');
   if (file) {
-    file.disabled = false;
+    file.disabled = privateTab;
+    if (privateTab) file.title = privateHint;
     file.addEventListener('click', async () => {
       const index = Number.isInteger(activeTab?.index) ? activeTab.index + 1 : undefined;
       await Promise.resolve(chrome.tabs.create({ url: `${READER_PAGE}?open`, index })).catch(() => {});

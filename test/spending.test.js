@@ -262,7 +262,7 @@ test('a reached stop limit refuses the clip before any request and reports the n
   assert.equal(await withinBudget(settings, synthesize, { check: async () => ({ allow: true }) }), 'clip');
 });
 
-test('a paid clip needs a positive budget decision in stop mode; warning mode tolerates an unavailable check', async () => {
+test('only a current warning policy tolerates an unavailable spending ledger', async () => {
   for (const check of [
     async () => { throw new Error('worker asleep'); },
     async () => null,
@@ -275,8 +275,14 @@ test('a paid clip needs a positive budget decision in stop mode; warning mode to
     await assert.rejects(withinBudget(settings, synthesize, { check }), { code: 'budget-unavailable' });
     assert.equal(calls, 0);
     settings.budget.whenReached = 'warn';
+    await assert.rejects(withinBudget(settings, synthesize, { check, requireLivePolicy: true }), { code: 'budget-unavailable' });
+    assert.equal(calls, 0, 'a stale warning policy cannot authorise speech');
+    // The worker itself has fresh settings when authorising exports.
     assert.equal(await withinBudget(settings, synthesize, { check }), 1);
   }
+  const stale = { engine: 'gemini', budget: { monthlyLimit: 5, whenReached: 'stop' } };
+  const check = async () => ({ unavailable: true, whenReached: 'warn' });
+  assert.equal(await withinBudget(stale, () => 'clip', { check, requireLivePolicy: true }), 'clip');
 });
 
 // --- Switching to a free fallback at the limit, and servers marked paid --------------------------

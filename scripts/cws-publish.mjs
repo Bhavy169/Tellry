@@ -188,7 +188,7 @@ function packageBytes(input) {
 
 // The bundled offline dictionaries put Tellry above the document reader's
 // normal 50 MiB archive limit. Verify the package before withdrawing a review.
-async function preflightPackage(input) {
+async function preflightPackage(input, expectedVersion) {
   try {
     const limit = 256 * 1024 * 1024;
     const bytes = packageBytes(input);
@@ -199,6 +199,9 @@ async function preflightPackage(input) {
         version.length > 4 || !version.some(n => Number(n) > 0) ||
         version.some(n => !/^(0|[1-9]\d{0,4})$/.test(n) || Number(n) > 65535)) {
       throw new Error('Invalid extension manifest.');
+    }
+    if (expectedVersion != null && manifest.version !== expectedVersion) {
+      throw new Error(`Expected release ${expectedVersion}, found manifest version ${manifest.version}.`);
     }
     // Check the entry points the Tellry build declares before cancelling a review.
     const pages = [manifest.background?.service_worker, manifest.action?.default_popup,
@@ -212,7 +215,7 @@ async function preflightPackage(input) {
     for (const path of zip.list()) {
       if (path !== 'manifest.json') await zip.readBytes(path);
     }
-    return bytes;
+    return { bytes, version: manifest.version };
   } catch (error) {
     throw new Error(`Expected a valid ZIP extension package. ${error.message}`, { cause: error });
   }
@@ -310,6 +313,7 @@ export async function deployExtension({
   itemId,
   zipBytes,
   mode = 'publish',
+  expectedVersion = null,
   cancelPending = false,
   deployPercentage = null,
   skipReview = false,
@@ -327,7 +331,9 @@ export async function deployExtension({
   const target = validateTarget({ publisherId, itemId });
   if (mode !== 'status') {
     rolloutPercentage(deployPercentage);
-    zipBytes = await preflightPackage(zipBytes);
+    const pkg = await preflightPackage(zipBytes, expectedVersion);
+    zipBytes = pkg.bytes;
+    expectedVersion = pkg.version;
   }
   const accessToken = await getAccessToken({ ...auth, fetchImpl });
 
@@ -363,6 +369,9 @@ export async function deployExtension({
     maxPolls,
     pollIntervalMs,
   });
+  if (upload.crxVersion && upload.crxVersion !== expectedVersion) {
+    throw new Error(`Upload reported version ${upload.crxVersion}, expected ${expectedVersion}. Publication stopped.`);
+  }
   log(`Upload complete: state=${finalUploadState}, version=${upload.crxVersion ?? 'unknown'}`);
 
   if (mode === 'upload-only') {
@@ -404,6 +413,7 @@ export function parseArgs(argv) {
       return argv[i];
     };
     if (arg === '--zip') opts.zipPath = next();
+    else if (arg === '--expected-version') opts.expectedVersion = next();
     else if (arg === '--mode') opts.mode = next();
     else if (arg === '--publisher-id') opts.publisherId = next();
     else if (arg === '--item-id') opts.itemId = next();
@@ -438,6 +448,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
       itemId,
       zipBytes,
       mode: opts.mode,
+      expectedVersion: opts.expectedVersion,
       cancelPending: opts.cancelPending,
       deployPercentage: opts.deployPercentage,
       skipReview: opts.skipReview,

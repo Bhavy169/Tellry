@@ -554,6 +554,66 @@ test('sync: usage and encrypted keys go to Chrome sync only when chosen, and lea
   assert.equal(env.local.data.get(SHARE_STATE_KEY).enabled, false);
 });
 
+async function failKeyDeletion(t) {
+  const { SYNC_PREFIX } = await import('../src/usage-share.js');
+  const usage = SYNC_PREFIX + 'other';
+  await env.local.set({ [SYNC_STATE_KEY]: { enabled: true } });
+  await env.sync.set({ [SYNC_ITEM]: {}, [KEYS_SYNC_ITEM]: { v: 1 }, [usage]: {} });
+  const page = await fixture();
+  const remove = env.sync.remove;
+  const failure = t.mock.method(env.sync, 'remove', async (keys) => {
+    if ([].concat(keys).includes(KEYS_SYNC_ITEM)) throw new Error('quota');
+    return remove(keys);
+  });
+  page.byId('sync-on').click();
+  page.byId('forget').checked = true;
+  await page.click('[data-action="sync-off"]');
+  return { page, failure, usage, retry: '[data-action="sync-retry-delete"]' };
+}
+
+test('sync: a failed key deletion can be retried while off, even after reopening the section', async (t) => {
+  const { page: first, failure, usage, retry } = await failKeyDeletion(t);
+  assert.equal(first.byId('sync-on').checked, false);
+  assert.equal(env.sync.data.has(SYNC_ITEM), false);
+  assert.ok(env.sync.data.has(KEYS_SYNC_ITEM));
+  assert.ok(first.$(retry) && !first.$(retry).closest('[hidden], details'), 'retry is visible outside the hidden keys panel');
+  assert.match(first.byId('syncStatus').textContent, /keys/i);
+  assert.equal(env.sync.data.has(usage), false, 'key failure does not skip usage deletion');
+  first.section.destroy();
+
+  const { $, click, byId, sync } = await fixture();
+  assert.deepEqual(sync.calls, [], 'reopening does not access Chrome sync');
+  assert.equal($(retry).hidden, false);
+  await click(retry);
+  assert.equal($(retry).hidden, false, 'still available after another failure');
+  failure.mock.restore();
+  await click(retry);
+  assert.deepEqual(sync.calls, ['remove', 'remove'], 'only retry key removal');
+  assert.equal(env.sync.data.has(KEYS_SYNC_ITEM), false);
+  assert.equal(byId('sync-on').checked, false);
+  assert.equal($(retry).hidden, true);
+  assert.match(byId('syncStatus').textContent, /deleted/);
+  assert.equal(await env.vault().get('openai'), KEY);
+});
+
+test('sync: turning sync back on retires a failed deletion, even after turning it off again', async (t) => {
+  const { page: { byId, click, $, sync }, failure, retry } = await failKeyDeletion(t);
+  failure.mock.restore();
+  assert.equal($(retry).hidden, false);
+  await click('#section-backups-sync-on');
+  assert.equal(byId('sync-on').checked, true);
+  assert.equal($(retry).hidden, true);
+  await env.sync.set({ [KEYS_SYNC_ITEM]: { v: 1 } });
+  byId('sync-on').click();
+  await click('[data-action="sync-off"]');
+  assert.equal(byId('sync-on').checked, false);
+  assert.equal($(retry).hidden, true);
+  sync.calls.length = 0;
+  await click(retry);
+  assert.deepEqual(sync.calls, []);
+  assert.ok(env.sync.data.has(KEYS_SYNC_ITEM));
+});
+
 test('the separate Remove action follows a Put click even while the computer name is being looked up', async () => {
   await env.local.set({ [SYNC_STATE_KEY]: { enabled: true } });
   const { byId, click, type, sync } = await fixture({ locks: inProcessLocks() });

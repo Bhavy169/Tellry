@@ -34,6 +34,7 @@ import {
 } from './preferences.js';
 import { getSettings, updateSettingsAndKeys, originsFor } from './settings.js';
 import { syncProfiles } from './local-profiles.js';
+import { MAX_SITE_OVERRIDES } from './site-prefs.js';
 import { SecretsUnreadableError } from './secrets.js';
 
 export const BACKUP_FORMAT = 'narro-backup';
@@ -70,6 +71,34 @@ function excludeOversizedVoices(source, checked) {
   return skipped;
 }
 
+// A site can still carry its rate without its server. Mark a partial list without
+// recording omitted hostnames, and never turn an entirely omitted list into a clear.
+function filterSiteOverrides(preferences, serverIds) {
+  if (!Array.isArray(preferences.siteOverrides)) return false;
+  let partial = false;
+  const kept = [];
+  for (const entry of preferences.siteOverrides) {
+    if (entry.voice?.engine === 'localServer' && !serverIds.has(entry.voice.profile)) {
+      partial = true;
+      if (entry.rate !== undefined) kept.push({ host: entry.host, rate: entry.rate });
+    } else {
+      kept.push(entry);
+    }
+  }
+  if (partial && !kept.length) delete preferences.siteOverrides;
+  else preferences.siteOverrides = kept;
+  return partial;
+}
+
+function mergeSiteOverrides(current, incoming) {
+  const sites = new Map(current.map((entry) => [entry.host, entry]));
+  for (const entry of incoming) {
+    if (sites.size >= MAX_SITE_OVERRIDES && !sites.has(entry.host)) continue;
+    sites.set(entry.host, { ...sites.get(entry.host), ...entry });
+  }
+  return [...sites.values()];
+}
+
 /**
  * A backup of `settings` (as getSettings gives them). `servers` (off by default) adds the saved local
  * servers, without keys, and with any user name, password, query or fragment removed from their
@@ -95,10 +124,9 @@ export function createBackup(settings, { servers = false, now = Date.now(), vers
     backup.preferences.fallbacks = backup.preferences.fallbacks.filter((target) => target.engine !== 'localServer');
     notes.push(`${onServers.length === 1 ? 'A backup voice on a saved server was' : `${onServers.length} backup voices on saved servers were`} left out, as saved servers aren't included.`);
   }
-  if (!servers && Array.isArray(backup.preferences.siteOverrides)) {
-    backup.preferences.siteOverrides = backup.preferences.siteOverrides
-      .map((entry) => (entry.voice?.engine === 'localServer' ? (entry.rate !== undefined ? { host: entry.host, rate: entry.rate } : null) : entry))
-      .filter(Boolean);
+  if (!servers && filterSiteOverrides(backup.preferences, new Set())) {
+    if (backup.preferences.siteOverrides) backup.partialSiteOverrides = true;
+    notes.push('Per-site voices on saved servers were left out. Site speeds are included.');
   }
   if (servers) {
     const copy = structuredClone(settings ?? {});
@@ -149,7 +177,7 @@ export function backupFileName(now = Date.now()) {
  * check are left out and counted in `skipped`; keys and anything else unknown are ignored.
  *
  * @returns {{ createdAt: string, narro: string, preferences: object, servers: { profiles, active } | null,
- *   skipped: number, counts: { preferences: number, servers: number } }}
+ *   partialSiteOverrides: boolean, skipped: number, counts: { preferences: number, servers: number } }}
  */
 export function parseBackup(textOrBytes) {
   if (typeof textOrBytes === 'string') checkBackupText(textOrBytes);
@@ -174,6 +202,7 @@ export function parseBackup(textOrBytes) {
     createdAt,
     narro,
     preferences: preferences.values,
+    partialSiteOverrides: raw.partialSiteOverrides === true,
     servers: servers && servers.profiles.length ? { profiles: servers.profiles, active: servers.active } : null,
     skipped: preferences.skipped + skippedVoices + (servers?.skipped ?? 0),
     counts: { preferences: Object.keys(preferences.values).length, servers: servers?.profiles.length ?? 0 },
@@ -186,22 +215,15 @@ export function parseBackup(textOrBytes) {
 function restorable(preview, { preferences = true, servers = true } = {}) {
   const serverPart = servers && preview.servers ? preview.servers : null;
   const { engine, ...rest } = preferences ? preview.preferences : {};
+  const ids = new Set(serverPart?.profiles.map((p) => p.id) ?? []);
   let left = 0;
   if (Array.isArray(rest.fallbacks)) {
-    const ids = new Set(serverPart?.profiles.map((p) => p.id) ?? []);
     const kept = rest.fallbacks.filter((target) => target.engine !== 'localServer' || ids.has(target.profile));
     left = rest.fallbacks.length - kept.length;
     rest.fallbacks = kept;
   }
-  if (Array.isArray(rest.siteOverrides)) {
-    const ids = new Set(serverPart?.profiles.map((p) => p.id) ?? []);
-    rest.siteOverrides = rest.siteOverrides
-      .map((entry) => (entry.voice?.engine === 'localServer' && !ids.has(entry.voice.profile)
-        ? (entry.rate !== undefined ? { host: entry.host, rate: entry.rate } : null)
-        : entry))
-      .filter(Boolean);
-  }
-  return { serverPart, engine, rest, left };
+  const partialSiteOverrides = filterSiteOverrides(rest, ids) || preview.partialSiteOverrides;
+  return { serverPart, engine, rest, left, partialSiteOverrides };
 }
 
 /**
@@ -251,7 +273,7 @@ export function looserInBackup(preview, settings, { preferences = true, servers 
 export async function restoreBackup(preview, {
   preferences = true, servers = true, hasAccess = async () => false, chooseEngine = null, allowLooser = false,
 } = {}) {
-  const { serverPart, engine, rest, left } = restorable(preview, { preferences, servers });
+  const { serverPart, engine, rest, left, partialSiteOverrides } = restorable(preview, { preferences, servers });
   // What is placed, worked out again on the settings each time (the hold's are the ones that count).
   const place = (settings) => {
     if (serverPart) {
@@ -261,6 +283,9 @@ export async function restoreBackup(preview, {
     const agreed = Array.isArray(allowLooser) ? allowLooser : allowLooser === true || [];
     const held = looserPreferences(settings, rest, { agreed }).filter((path) => agreed !== true && !agreed.includes(path));
     const values = Object.fromEntries(Object.entries(rest).filter(([path]) => !held.includes(path)));
+    if (partialSiteOverrides && values.siteOverrides) {
+      values.siteOverrides = mergeSiteOverrides(settings.siteOverrides, values.siteOverrides);
+    }
     applyPreferences(settings, values);
     return { held, count: Object.keys(values).length };
   };

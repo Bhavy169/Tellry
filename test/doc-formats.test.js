@@ -219,6 +219,75 @@ for (const { version, properties, guide, index } of [
   });
 }
 
+test('EPUB 2.0: a plain guide div can contain both index links and the only chapter', async () => {
+  const epub = makeEpub({
+    version: '2.0', guide: '<reference type="toc" href="opening.xhtml#toc"/>',
+    chapters: [{
+      id: 'opening', href: 'opening.xhtml',
+      data: `<html xmlns="http://www.w3.org/1999/xhtml"><body><div id="toc">
+        <p><a href="#one">Start here</a></p><p><a href="#end">Jump to the end</a></p>
+        <h1 id="one"><a href="#one">Chapter One</a></h1>
+        <p>Read <a href="#end">on</a> with me.</p>
+        <p id="end"><a href="#one">Back to the river.</a></p>
+      </div></body></html>`,
+    }],
+  });
+  const expected = [
+    { kind: 'h1', text: 'Chapter One' },
+    { kind: 'p', text: 'Read on with me.' },
+    { kind: 'p', text: 'Back to the river.' },
+  ];
+  const maxChars = expected.reduce((sum, block) => sum + block.text.length, 0);
+  const doc = await extractEpub(epub, { DOMParser, maxBlocks: expected.length, maxChars });
+  assert.deepEqual(doc.blocks, expected);
+  assert.equal(doc.truncated, false);
+});
+
+test('EPUB 2.0: a guide div after front matter strips its labeled index and keeps the chapter in order', async () => {
+  const epub = makeEpub({
+    version: '2.0', guide: '<reference type="toc" href="opening.xhtml#toc"/>',
+    chapters: [
+      {
+        id: 'opening', href: 'opening.xhtml',
+        data: `<html><body><p>Dedication.</p><div id="toc">
+          <h2>In this volume</h2><ol><li><a href="#one">Start here</a></li></ol>
+          <h2 id="one">The crossing</h2><p>The river rose.</p>
+        </div></body></html>`,
+      },
+      { id: 'two', href: 'second.xhtml', data: '<html><body><p>Second chapter.</p></body></html>' },
+    ],
+  });
+  const doc = await extractEpub(epub, { DOMParser, maxBlocks: 4 });
+  assert.deepEqual(doc.blocks, [
+    { kind: 'p', text: 'Dedication.' },
+    { kind: 'h2', text: 'The crossing' },
+    { kind: 'p', text: 'The river rose.' },
+    { kind: 'p', text: 'Second chapter.' },
+  ]);
+  assert.equal(doc.truncated, false);
+});
+
+for (const [description, body] of [
+  ['skips a guide heading followed by sibling links',
+    '<h2 id="toc">In this volume</h2><p><a href="#one">Start here</a></p><h1 id="one">The crossing</h1><p>The river rose.</p>'],
+  ['keeps a guide heading followed by prose',
+    '<div id="toc"><h1>The crossing</h1><p>The river rose.</p></div>'],
+  ['keeps an article heading followed by a fully linked paragraph',
+    '<div id="toc"><article><h1>The crossing</h1><p><a href="notes.xhtml">The river rose.</a></p></article></div>'],
+]) {
+  test(`EPUB 2.0: ${description}`, async () => {
+    const epub = makeEpub({
+      version: '2.0', guide: '<reference type="toc" href="opening.xhtml#toc"/>',
+      chapters: [{ id: 'opening', href: 'opening.xhtml', data: `<html><body>${body}</body></html>` }],
+    });
+    const doc = await extractEpub(epub, { DOMParser });
+    assert.deepEqual(doc.blocks, [
+      { kind: 'h1', text: 'The crossing' },
+      { kind: 'p', text: 'The river rose.' },
+    ]);
+  });
+}
+
 test('EPUB: a guide anchor around both a navigation section and a chapter keeps the chapter', async () => {
   const epub = makeEpub({
     version: '2.0', guide: '<reference type="toc" href="opening.xhtml#book%2Dstart"/>',

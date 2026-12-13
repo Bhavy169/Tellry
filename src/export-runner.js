@@ -139,6 +139,7 @@ export function createExportRunner({
   }
 
   function status(exportId) {
+    if (deleting.has(exportId)) return { exportId, ...cleanupPending() };
     if (running?.exportId === exportId) {
       const { completedClips, totalClips, seconds } = running;
       return { running: true, exportId, completedClips, totalClips, seconds };
@@ -164,6 +165,7 @@ export function createExportRunner({
   // A failed deletion must leave a way to retry, even on expiry with no page open. Keep only
   // the file name and cleanup task, never the URL, audio or unsaved text.
   const deleting = new Map();
+  const cleanupPending = () => ({ released: false, code: 'cleanup-pending', error: "The temporary MP3 couldn't be removed. Tellry will try again." });
 
   async function remove(exportId, name) {
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -177,7 +179,7 @@ export function createExportRunner({
     }
     const timer = setTimer(() => release(exportId), 60_000);
     deleting.set(exportId, { name, timer });
-    return { released: false, code: 'cleanup-pending', error: "The temporary MP3 couldn't be removed. Tellry will try again." };
+    return cleanupPending();
   }
 
   /** Revokes a finished export's URL and deletes its file. Resolves { released, error? }. */
