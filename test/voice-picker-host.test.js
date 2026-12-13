@@ -99,14 +99,14 @@ test('an open backup chooser follows address and cost changes and only sends the
   original.click();
   await wait();
   assert.match(c.doc.querySelector('dialog .vp-status').textContent, /address or cost changed/);
-  assert.ok(c.doc.querySelector('dialog .vp-desc').textContent.includes(endpoint));
+  assert.equal(c.doc.querySelector('dialog .vp-desc').textContent, `Free · your server · ${endpoint} · m`);
   assert.ok(!original.isConnected);
   original.click();
   c.state.settings = saved(endpoint, 'paid');
   await c.refresh();
   assert.equal(search.value, 'other');
   assert.match(button().title, /paid/i);
-  assert.ok(button().getAttribute('aria-label').includes(endpoint));
+  assert.equal(button().getAttribute('aria-label'), `Preview other (Your server · Desktop), paid, ${endpoint}`);
   const requests = () => seen.messages.slice(start).filter((m) => m.type === 'preview');
   assert.deepEqual(requests(), [], 'a refresh never accepts an old click or plays a new preview');
   button().click();

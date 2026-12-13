@@ -124,7 +124,7 @@ test('an open backup dialog follows a saved server moved and repriced in another
     ...s, localServer: { ...s.localServer, baseUrl: next }, localServerProfiles: [moved],
   }));
   await until(() => preview()?.title.includes('paid'), 'new terms in the already open chooser');
-  assert.ok(preview().closest('.vp-voice').textContent.includes(next));
+  assert.equal(preview().closest('.vp-voice').querySelector('.vp-desc').textContent, `Paid · your server · ${next} · m`);
   const requests = () => page.record.messages.filter((m) => m.type === 'preview');
   assert.equal(requests().length, 0);
   preview().click();
