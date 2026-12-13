@@ -1,8 +1,9 @@
+import './pdf-node-runtime.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
-import { GlobalWorkerOptions } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { GlobalWorkerOptions } from 'pdfjs-dist/build/pdf.mjs';
 import { extractPdfText } from '../src/pdf-extract.js';
 import { ocrPdfPages, pageRenderScale } from '../src/pdf-ocr.js';
 import { MAX_READER_CHARS } from '../src/reader-doc.js';
