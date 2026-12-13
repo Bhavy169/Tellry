@@ -6,6 +6,9 @@ explains the fork's changes in more depth.
 
 ## 3.1.1 (13 December 2026)
 
+- **Chrome 147 or later is required.** PDF reading and offline OCR now use the modern
+  PDF.js library. The PDF code ships unminified and no longer includes Internet Explorer workarounds.
+
 - **Voices and spending.** Switching to a free voice respects the current site's settings. The
   picker shows the selected server and its cost, and checks both again before a preview. New
   clips check the latest spending limit. A backup chosen for one paragraph stops there.

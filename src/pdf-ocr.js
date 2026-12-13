@@ -1,8 +1,7 @@
 // Renders scanned PDF pages one-by-one onto a canvas via PDF.js and recognises them locally
 // through Tellry's offscreen Tesseract.js engine ('ocr-page-image'). Built as its own module and
 // loaded lazily by Reader view only when the user runs offline OCR on a PDF.
-import './pdf-polyfills.js';
-import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { getDocument } from 'pdfjs-dist/build/pdf.mjs';
 import { configurePdf, fetchPdf, MAX_PDF_BYTES } from './pdf-extract.js';
 import { parsePageRange } from './pdf-text.js';
 import { ocrResultToBlocks } from './ocr-text.js';

@@ -96,10 +96,10 @@ for (const f of ['ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep
   cpSync(`node_modules/@huggingface/transformers/dist/${f}`, `${out}/ort/${f}`);
 }
 
-// PDF.js (its legacy build, for Chrome 116): the character maps, standard font data, and pure-JS
+// PDF.js (modern build): the character maps, standard font data, and pure-JS
 // JPEG 2000 / JBIG2 image decoders (for offline OCR of scanned PDFs when useWasm is false). The
-// library is bundled into pdf-extract.js and pdf-ocr.js, and its worker into pdf/pdf.worker.min.mjs
-// (all below, with a polyfill), loaded only when a PDF is read.
+// library is bundled into pdf-extract.js and pdf-ocr.js, and its worker into pdf/pdf.worker.mjs
+// (all below), loaded only when a PDF is read.
 mkdirSync(`${out}/pdf/wasm`, { recursive: true });
 cpSync('node_modules/pdfjs-dist/cmaps', `${out}/pdf/cmaps`, { recursive: true });
 cpSync('node_modules/pdfjs-dist/standard_fonts', `${out}/pdf/standard_fonts`, { recursive: true });
@@ -117,7 +117,8 @@ cpSync('src/LGPL-3.0.txt', `${out}/LAMEJS-LGPL-3.0.txt`);
 cpSync('node_modules/@breezystack/lamejs/LICENSE', `${out}/LAMEJS-NOTICE.txt`);
 cpSync('node_modules/pdfjs-dist/LICENSE', `${out}/pdf/PDFJS-LICENSE`);
 
-const common = { bundle: true, target: 'chrome116', logLevel: 'info', legalComments: 'none', alias: ESPEAK_ALIAS, metafile: !watch, plugins: [localFallbacks, kokoroName] };
+const { minimum_chrome_version } = JSON.parse(readFileSync('manifest.json', 'utf8'));
+const common = { bundle: true, target: `chrome${minimum_chrome_version}`, logLevel: 'info', legalComments: 'none', alias: ESPEAK_ALIAS, metafile: !watch, plugins: [localFallbacks, kokoroName] };
 const contexts = await Promise.all([
   // Content scripts can't be modules.
   esbuild.context({ ...common, entryPoints: ['src/content.js'], outfile: `${out}/content.js`, format: 'iife' }),
@@ -126,8 +127,9 @@ const contexts = await Promise.all([
   esbuild.context({ ...common, entryPoints: ['src/update-frame.js'], outdir: out, format: 'iife' }),
   esbuild.context({ ...common, entryPoints: ['src/background.js', 'src/options.js', 'src/popup.js', 'src/reader.js', 'src/sidepanel.js', 'src/welcome.js'], outdir: out, format: 'esm' }),
   esbuild.context({ ...common, entryPoints: ['src/offscreen.js'], outdir: out, format: 'esm' }),
-  esbuild.context({ ...common, entryPoints: ['src/pdf-extract.js', 'src/pdf-ocr.js'], outdir: out, format: 'esm', minify: true }),
-  esbuild.context({ ...common, entryPoints: ['src/pdf-worker.js'], outfile: `${out}/pdf/pdf.worker.min.mjs`, format: 'esm', minify: true }),
+  // Keep the PDF code readable in the actual store ZIP, including the worker.
+  esbuild.context({ ...common, entryPoints: ['src/pdf-extract.js', 'src/pdf-ocr.js'], outdir: out, format: 'esm', minify: false }),
+  esbuild.context({ ...common, entryPoints: ['src/pdf-worker.js'], outfile: `${out}/pdf/pdf.worker.mjs`, format: 'esm', minify: false }),
   // The MP3 encoder for exports holds lamejs (LGPL-3.0): kept in a file of its own, unminified.
   esbuild.context({ ...common, entryPoints: ['src/export-worker.js'], outdir: out, format: 'esm', legalComments: 'inline' }),
   // The in-browser voices (Kokoro, Supertonic, Piper + transformers.js) only load when used.
@@ -143,6 +145,12 @@ if (watch) {
   // `phonemizer` package, kokoro-js's prebuilt kokoro.web.js, which inlines it), and no shipped code
   // file may carry eSpeak's data directory or Emscripten bindings outside dist/espeak/.
   const inputs = results.flatMap((r) => Object.keys(r.metafile.inputs));
+  const legacyPdf = inputs.filter((f) => /pdfjs-dist[\\/]legacy[\\/]/.test(f));
+  const legacyCode = readdirSync(out, { recursive: true })
+    .filter((f) => /\.(m?js|html)$/.test(f) && /\bIE_PROTO\b|parentWindow\.Object|\bActiveXObject\b/.test(readFileSync(`${out}/${f}`, 'utf8')));
+  if (legacyPdf.length || legacyCode.length) {
+    throw new Error(`Unexpected legacy browser code in package: ${[...legacyPdf, ...legacyCode].join(', ')}`);
+  }
   const otherEspeak = inputs.filter((f) => /node_modules[\\/](phonemizer[\\/]|kokoro-js[\\/]dist[\\/]kokoro\.web\.js)/.test(f));
   const espeakCode = readdirSync(out, { recursive: true })
     .filter((f) => /\.(m?js|wasm|html)$/.test(f) && !/^espeak[\\/]/.test(f))

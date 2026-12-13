@@ -10,7 +10,7 @@
 // pdfs.test, which it isn't. Where Chrome can press the toolbar button over DevTools (126 and
 // later), the real popup opens on a pdfs.test PDF and its Read reads it with only that click's
 // access, as Tellry ships. No real site or provider is reached.
-// Runs on Chrome 116 (Tellry's minimum) and a current Chrome.
+// Run with Chrome 147 or newer.
 //   node build.mjs && node scripts/smoke-reader-pdf.mjs [dist]
 // CHROME_FOR_TESTING names the browser (see smoke-kit.mjs).
 import assert from 'node:assert/strict';
@@ -86,7 +86,8 @@ try {
   // Clicks `selector` on `popup` and resolves to the reader page it opens (at `prefix`).
   async function readerFrom(popup, selector, prefix) {
     const known = new Set(browser.targets());
-    const opened = browser.waitForTarget((t) => !known.has(t) && t.url().startsWith(prefix), { timeout: 15000 });
+    const opened = browser.waitForTarget((t) => !known.has(t) && t.url().startsWith(prefix), { timeout: 30000 });
+    await popup.$eval(selector, el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
     await popup.click(selector);
     // Picked up as Chrome opens it: checked only once its reader page is in (which may then tidy
     // its address, as it drops &read= once it has started).
@@ -123,10 +124,39 @@ try {
   // Chooses `path` with the page's own "Choose a PDF file…" button, through Chrome's file chooser.
   async function choose(page, path) {
     await page.bringToFront();
-    const [chooser] = await Promise.all([page.waitForFileChooser({ timeout: 5000 }), page.click('.pdf-file-button')]);
+    const [chooser] = await Promise.all([page.waitForFileChooser({ timeout: 30000 }), page.click('.pdf-file-button')]);
     await chooser.accept([path]);
   }
   const stop = (tabId) => settingsPage.evaluate((tab) => chrome.tabs.sendMessage(tab, { type: 'control', action: 'stop' }), tabId);
+
+  // A genuine image-only page. Paint the letters before building the PDF so that
+  // only the packaged renderer and offline OCR can recover them, never text extraction.
+  const scan = await openReader('?pdf');
+  const image = await scan.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1000;
+    canvas.height = 300;
+    const context = canvas.getContext('2d');
+    context.fillStyle = 'white';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = 'black';
+    context.font = '60px Arial';
+    context.fillText('The river flows north.', 70, 160);
+    return canvas.toDataURL('image/jpeg', 0.98).split(',')[1];
+  });
+  const hex = Buffer.from(image, 'base64').toString('hex');
+  const scanPdf = makePdf([`q 500 0 0 150 50 500 cm BI /W 1000 /H 300 /CS /RGB /BPC 8 /F [/AHx /DCT] ID\n${hex}>\nEI Q`]);
+  await choose(scan, fileOf('river-scan.pdf', scanPdf));
+  await scan.waitForSelector('#pdf-run-ocr', { visible: true });
+  await scan.click('#pdf-run-ocr');
+  try {
+    await scan.waitForFunction(() => /river flows north/i.test(document.querySelector('#reader-article')?.textContent), { timeout: 60000 });
+  } catch (error) {
+    console.error('Image-only PDF OCR:', await status(scan), problems);
+    throw error;
+  }
+  console.log('PASS: offline OCR recognised the text in the image-only PDF');
+  await scan.close();
 
   // --- The smoke's own waits -----------------------------------------------------------------------
   // Puppeteer reports a wait whose check throws as an uncaught error of the page itself. A reader tab

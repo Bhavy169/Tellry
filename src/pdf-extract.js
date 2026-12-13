@@ -1,11 +1,7 @@
 // Reads the text of a PDF with PDF.js, packaged with Tellry (dist/pdf/): no page is drawn, no font
 // is loaded into the page and no script in the PDF runs. Built as its own module and loaded only
 // when a PDF is read (see offscreen.js).
-//
-// PDF.js's legacy build, since Tellry supports Chrome 116 and the current build needs newer
-// features; even the legacy build needs one polyfill there, loaded first.
-import './pdf-polyfills.js';
-import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist/build/pdf.mjs';
 import { pageBlocks, parsePageRange, pdfSentences } from './pdf-text.js';
 
 export const MAX_PDF_BYTES = 100 * 1024 * 1024;
@@ -18,7 +14,7 @@ const pdfError = (code, message) => Object.assign(new Error(message), { code });
  */
 export function configurePdf(base) {
   if (!base) return {};
-  GlobalWorkerOptions.workerSrc = `${base}pdf.worker.min.mjs`;
+  GlobalWorkerOptions.workerSrc = `${base}pdf.worker.mjs`;
   return { cMapUrl: `${base}cmaps/`, standardFontDataUrl: `${base}standard_fonts/` };
 }
 

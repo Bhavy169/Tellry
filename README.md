@@ -145,9 +145,10 @@ a small Piper voice needs about as much as Kokoro. Kokoro and Supertonic use Web
 
 ## Install
 
-Tellry is not on the Chrome Web Store yet. The original project's listing installs the
-original version, Narro, without this fork's changes, so install Tellry by loading it as an unpacked
-extension. Either download a release, which needs nothing else, or build it yourself. The voices
+Tellry 3.1.1 requires Chrome 147 or newer.
+
+Install [Tellry from the Chrome Web Store](https://chromewebstore.google.com/detail/oldghehkhfmajhkcldgidjecopckgjdl)
+or load it as an unpacked extension using the steps below. Either download a release, which needs nothing else, or build it yourself. The voices
 that run in your browser are downloaded by the extension itself, the first time you use them.
 
 ### 1a. Download a release
