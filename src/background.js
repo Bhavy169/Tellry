@@ -1,6 +1,7 @@
 // Service worker: routes messages between the page (content script), the offscreen audio
 // player, and chrome.tts. Kept stateless apart from chrome.storage.session so it survives restarts.
 import { getSettings, updateSettings, originsFor } from './settings.js';
+import { serverRefusal } from './server-transport.js';
 import { createEngineAccess } from './engine-choice.js';
 import { secrets, withEngineKey, SecretsLockedError, KEY_LOCK_ALARM } from './secrets.js';
 import { KEYS_LOCKED_MESSAGE } from './key-modes.js';
@@ -602,6 +603,8 @@ async function handleFromTab(msg, tabId, title, tabUrl) {
       }
       const voice = await readingVoice(tabId, settings); // a backup, once one has taken over
       if (overtaken()) return { ok: true };
+      const blocked = serverRefusal(voice);
+      if (blocked) return blocked;
       if (msg.expectedFreeEngine && (voice.engine !== msg.expectedFreeEngine || requiresBudgetCheck(voice))) {
         return { error: 'The voice changed. Choose a free voice and try again.' };
       }
@@ -671,13 +674,13 @@ async function handleFromTab(msg, tabId, title, tabUrl) {
     }
     case 'cached': {
       const voice = await readingVoice(tabId, settings);
-      if (voice.engine === 'system' || !Array.isArray(msg.texts)) return { index: -1 };
+      if (voice.engine === 'system' || serverRefusal(voice) || !Array.isArray(msg.texts)) return { index: -1 };
       return (await toOffscreen({ cmd: 'cached', texts: msg.texts, settings: voice }, { create: false })) ?? { index: -1 };
     }
     case 'prefetch':
       if (Array.isArray(msg.texts)) {
         const voice = await readingVoice(tabId, settings);
-        if (voice.engine === 'system') return { ok: true };
+        if (voice.engine === 'system' || serverRefusal(voice)) return { ok: true };
         const changes = keyChanges;
         const speech = await withEngineKey(voice).catch((error) => {
           if (error instanceof SecretsLockedError) return null; // nothing to warm while locked
@@ -1041,6 +1044,8 @@ async function playPreview(msg) {
   const settings = await getSettings();
   const voice = msg.target ? targetSettings(settings, msg.target) : settings;
   if (!voice) return { error: 'That voice is no longer available.', code: 'unknown-voice' };
+  const blocked = serverRefusal(voice);
+  if (blocked) return blocked;
   const sampleUrl = voice.engine === 'elevenlabs' ? safeSampleUrl(msg.sampleUrl) : null;
   const tier = previewTier(voice, { sampleUrl });
   const decision = previewDecision(tier, msg.trigger === 'auto' ? 'auto' : 'explicit', previewPrefs(settings), {

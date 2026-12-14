@@ -15,6 +15,7 @@
 // lists that come from a provider or the browser once loaded (see the load* functions below). Pure
 // apart from those loaders. A saved choice missing from a list is always kept, never changed unasked.
 
+import { SERVER_FETCH, serverRequestUrl, serverTransport } from './server-transport.js';
 import {
   DEFAULT_SETTINGS, openaiVoicesFor, isShutDown, GEMINI_VOICES, KOKORO_VOICES, SUPERTONIC_VOICES, SUPERTONIC_LANGUAGES, KITTEN_VOICES,
 } from './settings.js';
@@ -371,13 +372,13 @@ export const LOCAL_LOOKUP_TIMEOUT = 5000;
  * header makes Chrome check with the server first.
  */
 export async function loadLocalServerLists(server, { signal, fetch: get = fetch, timeout = LOCAL_LOOKUP_TIMEOUT } = {}) {
-  const base = String(server?.baseUrl ?? '').replace(/\/+$/, '');
-  if (!base) return { voices: [], models: [] };
+  const { url } = serverTransport(server?.baseUrl);
+  if (!url) return { voices: [], models: [] };
   const headers = server.apiKey ? { Authorization: `Bearer ${server.apiKey}` } : {};
   const combined = anySignal([AbortSignal.timeout(timeout), signal]);
   const read = async (path, pick) => {
     try {
-      const res = await get(`${base}${path}`, { headers, signal: combined });
+      const res = await get(serverRequestUrl(url, path), { ...SERVER_FETCH, headers, signal: combined });
       return res.ok ? pick(await res.json()) : [];
     } catch {
       return [];

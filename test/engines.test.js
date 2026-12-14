@@ -656,13 +656,13 @@ test('Local server: a blend goes written as the saved server joins voices; anyth
 
 test("Local server: a blend it turns down is 'voice-blend', so the player can say what to change; nothing else is", async (t) => {
   // Servers no test here has had speech from: a blend another test read with isn't one it turns down.
-  const localai = (overrides) => localServer({ baseUrl: 'http://localai.test:8080/v1', ...overrides });
+  const localai = (overrides) => localServer({ baseUrl: 'https://localai.test:8080/v1', ...overrides });
   // LocalAI, given a + blend: a 500, tried again as any 500 is.
   fakeFetch(() => new Response(JSON.stringify({ error: { code: 500, message: 'Entry Not Found' } }), { status: 500 }));
   await assert.rejects(withClock(t, () => synthesize(localai(), 'Hello.')), (error) => error.status === 500 && error.code === 'voice-blend');
   // Kokoro-FastAPI, given a comma blend: a 400.
   fakeFetch(() => new Response(JSON.stringify({ detail: "Voice 'af_bella,af_sky' not found" }), { status: 400 }));
-  await assert.rejects(synthesize(localServer({ baseUrl: 'http://fastapi.test:8880/v1', voice: 'af_bella,af_sky' }), 'Hello.'), (error) => error.code === 'voice-blend');
+  await assert.rejects(synthesize(localServer({ baseUrl: 'https://fastapi.test:8880/v1', voice: 'af_bella,af_sky' }), 'Hello.'), (error) => error.code === 'voice-blend');
   // Not about a blend: a single voice, a key turned down.
   fakeFetch(() => new Response(JSON.stringify({ detail: 'Internal error' }), { status: 500 }));
   await assert.rejects(withClock(t, () => synthesize(localai({ voice: 'af_heart' }), 'Hello.')), (error) => error.status === 500 && error.code === undefined);
@@ -673,7 +673,7 @@ test("Local server: a blend it turns down is 'voice-blend', so the player can sa
 test('Local server: the voice on the wire is the blend written as the server writes blends', async () => {
   const sent = async (overrides) => {
     const calls = fakeFetch(() => mp3());
-    await synthesize(localServer({ baseUrl: 'http://wire.test:8880/v1', ...overrides }), 'Hello.');
+    await synthesize(localServer({ baseUrl: 'https://wire.test:8880/v1', ...overrides }), 'Hello.');
     return calls[0].body.voice;
   };
   assert.equal(await sent({}), 'af_bella+af_sky', 'none chosen: as written');
@@ -687,12 +687,12 @@ test('Local server: the voice on the wire is the blend written as the server wri
 test("Local server: a blend Tellry wouldn't write another way isn't blamed", async () => {
   fakeFetch(() => new Response(JSON.stringify({ detail: 'Bad voice' }), { status: 400 }));
   for (const voice of ['af_bella(0)+af_sky', 'af_bella+af_sky,am_adam']) {
-    await assert.rejects(synthesize(localServer({ baseUrl: 'http://odd.test:8880/v1', voice }), 'Hello.'), (error) => error.status === 400 && error.code === undefined, voice);
+    await assert.rejects(synthesize(localServer({ baseUrl: 'https://odd.test:8880/v1', voice }), 'Hello.'), (error) => error.status === 400 && error.code === undefined, voice);
   }
 });
 
 test('Local server: a blend that has already been read with is not blamed when the server fails later', async (t) => {
-  const server = localServer({ baseUrl: 'http://flaky.test:8880/v1', voice: 'af_bella(2)+af_sky' });
+  const server = localServer({ baseUrl: 'https://flaky.test:8880/v1', voice: 'af_bella(2)+af_sky' });
   fakeFetch(() => mp3());
   await synthesize(server, 'Hello.');
   fakeFetch(() => new Response(JSON.stringify({ detail: 'CUDA out of memory' }), { status: 500 }));

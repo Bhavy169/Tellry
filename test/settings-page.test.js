@@ -98,7 +98,7 @@ test('a local server is never called free: its cost is unknown', async () => {
   const server = card(page, 'localServer');
   assert.match(server.querySelector('.f-price').textContent, /^Cost unknown/);
   assert.match(server.querySelector('.f-price').textContent, /can't tell which/);
-  assert.match(server.querySelector('.f-offline').textContent, /only if the server is on your network/);
+  assert.match(server.querySelector('.f-offline').textContent, /Depends on your server/);
   assert.equal(server.querySelector('.f-download').textContent.startsWith('Nothing in Chrome'), true);
 
   page.$('[data-filter="free"]').click();
@@ -107,7 +107,8 @@ test('a local server is never called free: its cost is unknown', async () => {
   assert.equal(card(page, 'kokoro').hidden, false);
   assert.match(page.$('#engine-status').textContent, /^\d+ engines shown\./);
   page.$('[data-filter="offline"]').click();
-  assert.equal(server.hidden, false, 'works offline on your network');
+  assert.equal(server.hidden, true, 'the server may forward text over the internet');
+  assert.equal(card(page, 'system').hidden, true);
   assert.equal(card(page, 'gemini').hidden, true);
   page.$('[data-filter="cloud"]').click();
   assert.deepEqual(page.$$('.card').filter((el) => !el.hidden).map((el) => el.dataset.engine), ['openai', 'gemini', 'elevenlabs', 'openrouter']);

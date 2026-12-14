@@ -24,9 +24,9 @@ const SAVE_DELAY = 300; // saves wait 250 ms for more edits
 const KEY_DELAY = 350; // a key is sent 300 ms after typing stops
 const PASS = 'correct horse battery';
 
-const ONE = 'http://one.test:8880/v1';
-const TWO = 'http://two.test:8880/v1';
-const ELSEWHERE = 'http://elsewhere.test:8880/v1';
+const ONE = 'https://one.test:8880/v1';
+const TWO = 'https://two.test:8880/v1';
+const ELSEWHERE = 'https://elsewhere.test:8880/v1';
 const P1 = profileSecretId('p1');
 const P2 = profileSecretId('p2');
 const server = (id, baseUrl) => ({ id, name: id, baseUrl, model: 'kokoro', voice: 'af_heart', voices: '' });
@@ -242,7 +242,7 @@ test('a typed key already on its way when the server moves is checked against th
 });
 
 test('a key typed with an address changed on this page goes with that address', async () => {
-  const three = 'http://three.test:8880/v1';
+  const three = 'https://three.test:8880/v1';
   const profile = await browserProfile({ settings: servers(), keys: { [P1]: 'key-one' } });
   const page = await open(profile);
   await page.keysShown('key-one');

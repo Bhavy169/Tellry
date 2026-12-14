@@ -169,25 +169,25 @@ test('the engine changed elsewhere after the choice: the grant leaves it', async
 
 test('a local server: its address edited, or its saved server switched or deleted, before the grant', async () => {
   const servers = {
-    localServer: { ...DEFAULT_SETTINGS.localServer, baseUrl: 'http://192.168.1.20:8880/v1' },
+    localServer: { ...DEFAULT_SETTINGS.localServer, baseUrl: 'https://192.168.1.20:8880/v1' },
     localServerProfiles: [
-      { id: 'a', name: '', baseUrl: 'http://192.168.1.20:8880/v1', model: 'kokoro', voices: '', voice: 'af_heart' },
-      { id: 'b', name: '', baseUrl: 'http://192.168.1.20:8880/v1', model: 'kokoro', voices: '', voice: 'af_bella' },
+      { id: 'a', name: '', baseUrl: 'https://192.168.1.20:8880/v1', model: 'kokoro', voices: '', voice: 'af_heart' },
+      { id: 'b', name: '', baseUrl: 'https://192.168.1.20:8880/v1', model: 'kokoro', voices: '', voice: 'af_bella' },
     ],
     activeLocalProfile: 'b',
   };
   const cases = [
-    ['the address moved to another host', (s) => { s.localServer.baseUrl = 'http://192.168.1.99:8880/v1'; s.localServerProfiles[1].baseUrl = s.localServer.baseUrl; }, DONE.moved, 'kokoro'],
+    ['the address moved to another host', (s) => { s.localServer.baseUrl = 'https://192.168.1.99:8880/v1'; s.localServerProfiles[1].baseUrl = s.localServer.baseUrl; }, DONE.moved, 'kokoro'],
     ['another saved server put in use (same host)', (s) => { s.activeLocalProfile = 'a'; }, DONE.switched, 'kokoro'],
     ['the saved server deleted', (s) => { s.localServerProfiles.splice(1, 1); s.activeLocalProfile = 'a'; }, DONE.removed, 'kokoro'],
-    ['same host, different service port', (s) => { s.localServer.baseUrl = 'http://192.168.1.20:8881/v1'; }, DONE.moved, 'kokoro'],
-    ['only the path changed (the same access)', (s) => { s.localServer.baseUrl = 'http://192.168.1.20:8880/v2'; }, 'applied', 'localServer'],
+    ['same host, different service port', (s) => { s.localServer.baseUrl = 'https://192.168.1.20:8881/v1'; }, DONE.moved, 'kokoro'],
+    ['only the path changed (the same access)', (s) => { s.localServer.baseUrl = 'https://192.168.1.20:8880/v2'; }, 'applied', 'localServer'],
   ];
   for (const [what, change, outcome, engine] of cases) {
     const b = browser({ engine: 'kokoro', ...structuredClone(servers) });
     choose(b, 'localServer');
     await tick();
-    assert.deepEqual((await b.slot()).origins, ['http://192.168.1.20/*']);
+    assert.deepEqual((await b.slot()).origins, ['https://192.168.1.20/*']);
     assert.equal((await b.slot()).server, 'b');
     b.store.set(change); // the settings page, while Chrome asks
     b.permissions.prompts[0].allow();

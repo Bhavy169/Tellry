@@ -17,6 +17,7 @@ body { background: var(--bg); }
 .popup .pbar, .popup .pseg { height: 18px; }
 
 /* Read the selection or the page */
+#message-privacy { margin: 0; font-size: 12px; line-height: 1.4; }
 .read-actions { display: grid; gap: 5px; }
 .read-actions .btn.big { min-height: 40px; }
 .read-actions .row { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }

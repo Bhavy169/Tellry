@@ -4,6 +4,7 @@ import { secrets, withoutSecrets, serverKeysToForget } from './secrets.js';
 import { settingsPatch, applySettingsPatch, rebaseSettings } from './settings-patch.js';
 import { DEFAULT_MODEL_IDLE_MINUTES, modelIdleMinutes } from './model-idle.js';
 import { syncProfiles } from './local-profiles.js';
+import { serverTransport } from './server-transport.js';
 import { DISPLAY_DEFAULTS, displayOf } from './reading-display.js';
 import { SPEECH_RULES_DEFAULTS, normalizeSpeechRules } from './speech-rules.js';
 import { normalizeSiteOverrides } from './site-prefs.js';
@@ -135,17 +136,12 @@ export const ENGINE_ORIGINS = {
 /**
  * The host access an engine needs, as match patterns, or null when it needs none. A local server
  * needs access to the host in its address, on any port (a match pattern can't name a port); an
- * address that isn't http:// or https:// gets null, and fails when it's used.
+ * address blocked by the transport policy gets no permission prompt.
  */
 export function originsFor(settings, engine = settings?.engine) {
   if (engine !== 'localServer') return ENGINE_ORIGINS[engine] || null;
-  let url;
-  try {
-    url = new URL(settings?.localServer?.baseUrl || '');
-  } catch {
-    return null;
-  }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  const { url } = serverTransport(settings?.localServer?.baseUrl);
+  if (!url) return null;
   return [`${url.protocol}//${url.hostname}/*`];
 }
 

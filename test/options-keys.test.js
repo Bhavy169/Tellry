@@ -150,8 +150,8 @@ test('a restart locks the keys; a reset deletes them only once its box is ticked
 });
 
 test('switching servers never pairs one server\'s key with another server\'s address', async () => {
-  const one = 'http://one.test:8880/v1';
-  const two = 'http://two.test:8880/v1';
+  const one = 'https://one.test:8880/v1';
+  const two = 'https://two.test:8880/v1';
   const server = (id, baseUrl, apiKey) => ({ id, name: id, baseUrl, model: 'kokoro', voice: 'af_heart', voices: '', apiKey });
   const browser = await browserProfile({ settings: {
     engine: 'localServer',

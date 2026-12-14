@@ -11,6 +11,7 @@ import {
   isReadableIframe,
   querySelectorAllDeep,
 } from './text.js';
+import { MESSAGE_HOSTS } from './message-hosts.js';
 
 function hostMatches(host, patterns) {
   if (!host) return false;
@@ -129,7 +130,7 @@ const RULES = [
   },
   {
     name: 'gmail',
-    hosts: ['mail.google.com'],
+    hosts: MESSAGE_HOSTS.gmail,
     strictRoots: true,
     skipEditable: true,
     includeIframes: true,
@@ -171,7 +172,7 @@ const RULES = [
   },
   {
     name: 'outlook',
-    hosts: ['outlook.live.com', 'outlook.office.com', 'outlook.office365.com', 'outlook.cloud.microsoft'],
+    hosts: MESSAGE_HOSTS.outlook,
     strictRoots: true,
     skipEditable: true,
     includeIframes: true,
@@ -207,7 +208,7 @@ const RULES = [
   },
   {
     name: 'protonmail',
-    hosts: ['mail.proton.me', 'mail.protonmail.com'],
+    hosts: MESSAGE_HOSTS.protonmail,
     strictRoots: true,
     skipEditable: true,
     includeIframes: true,

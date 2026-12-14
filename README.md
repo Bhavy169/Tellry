@@ -4,7 +4,7 @@
 
 # Tellry
 
-**Read any web page aloud with on device AI voices. Supports Kindle online reader.**
+**Listen to web pages and documents with sentence highlighting.**
 
 [Install](#install) · [Features](#features) · [Privacy](#privacy) · [Report an issue](https://github.com/jayjay181818/Tellry/issues/new/choose) · [Changelog](CHANGELOG.md) · [What this fork changes](FORK_CHANGES.md)
 
@@ -12,7 +12,7 @@
 
 </div>
 
-> **Tellry is a fork of [Narro by swrdfish](https://github.com/swrdfish/Narro)**, renamed so the two aren't confused: Narro's history, and credit for it, stay with the original. Tellry adds the speech models OpenAI and Google released in 2026, shows what each model costs, retires models on schedule and can read just the text you select. It isn't on the Chrome Web Store yet: download it from [Releases](https://github.com/jayjay181818/Tellry/releases) or build it, then load it as an unpacked extension, see [Install](#install). [What's different, and why](FORK_CHANGES.md)
+> **Tellry is an independent fork of [Narro by swrdfish](https://github.com/swrdfish/Narro).** See [what changed and why](FORK_CHANGES.md) or [install Tellry](#install).
 
 Tellry is a Chrome extension that reads the page you're on and highlights each sentence as it's
 spoken. Use a cloud voice with your own API key, or a voice that runs entirely in your browser,
@@ -49,8 +49,8 @@ with no account and no server. It also supports Kindle Online Reader.
 | | Supertonic 2 | 10 voices in English, Spanish, French, Portuguese and Korean |
 | | Piper | Popular [piper-voices](https://huggingface.co/rhasspy/piper-voices) in several languages |
 | | Kitten TTS | Nano 0.8 has eight English voices. Kitten TTS 2 Nano supports eight languages and Mini supports 16, including Japanese. Set the model, language and weights in the voice chooser. |
-| **Other** | Local server | Any OpenAI-compatible `/v1/audio/speech` server, e.g. [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI), on this computer or another on your network; save several servers or models and switch between them |
-| | System voices | Your computer's built-in voices |
+| **Other** | Local server | An OpenAI-compatible `/v1/audio/speech` server such as [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI). HTTPS is required except on localhost or loopback. |
+| | System voices | Chrome can offer both local and online voices. |
 
 Open the chooser from the toolbar popup, the player's voice button or **Settings → Voices**.
 Search by name, language or accent. Available filters follow the voices listed for the engine.
@@ -98,7 +98,7 @@ a small Piper voice needs about as much as Kokoro. Kokoro and Supertonic use Web
 - **Follow words as they are spoken.** In Display, turn on word highlighting, choose colours, dim the surrounding text or add a reading ruler. Timing accuracy depends on the voice. Word highlighting, dimming and the ruler apply to page text; Kindle and Google Docs show a sentence highlight overlay on the page.
 - **Theme colour.** In Display, choose green, teal, blue, purple, pink or graphite for Tellry's own controls, the player and the toolbar icon. The highlight colours are a separate choice.
 - **Reader view, PDFs and local documents.** Choose **Open in reader view** from the popup to read web pages, text-based or scanned PDFs (with offline OCR), local **EPUB**, **DOCX**, **Markdown**, **HTML**, and **plain text** files (via file picker or drag-and-drop), or pasted text/Markdown. Adjust the font, size, spacing and line width under **Text**.
-- **Broader website compatibility.** Reads content inside open Shadow DOM trees, slots, and same-origin iframes, with site-aware extraction for newsrooms, Wikipedia, Substack, Medium, GitHub, Reddit, Notion, Gmail, Outlook, and documentation sites while skipping cookie banners, newsletter boxes, and share chrome.
+- **Chat and email.** On supported sites, Tellry looks for messages in the conversation. The popup can remind you when a voice may send messages to a provider. To hear only a passage, select it and choose **Read selection aloud**.
 - **Offline OCR beyond Kindle.** Recognise text entirely on your computer from scanned PDFs, right-clicked images (**Read text in image**), or any drag-selected area of a tab (**Read screen region (OCR)**), with one-click handoff to Reader view.
 - **Listening controls.** Under **Settings → Listening**, configure pronunciation and skip rules (with a live **Try it** preview; optionally skip URLs, citations, or parentheticals), a **sleep timer** (timed with optional gentle fade-out, end of paragraph, or end of page), and **per-site voice & speed overrides** from the popup or Settings.
 - **Reading queue.** Use **Add to queue** in the popup to read several pages in order. Move or remove pages in the queue. It is saved on this computer.
@@ -145,7 +145,7 @@ a small Piper voice needs about as much as Kokoro. Kokoro and Supertonic use Web
 
 ## Install
 
-Tellry 3.1.1 requires Chrome 147 or newer.
+Tellry 3.1.2 requires Chrome 147 or newer.
 
 Install [Tellry from the Chrome Web Store](https://chromewebstore.google.com/detail/oldghehkhfmajhkcldgidjecopckgjdl)
 or load it as an unpacked extension using the steps below. Either download a release, which needs nothing else, or build it yourself. The voices
@@ -228,12 +228,13 @@ to keep Tellry loaded: it only works while developer mode is on.
 
 ## Privacy
 
-- **Text you have read aloud**: with a cloud voice, the text is sent to that provider (OpenAI, ElevenLabs or Google) under your account and their terms. With OpenRouter, it goes to OpenRouter and the model's provider. With the in-browser voices (Kokoro, Supertonic, Piper and Kitten TTS), nothing leaves your computer. System voices are the ones your browser and computer provide: most run on your computer, but some are online voices, marked "online" in the voice list, and those send the text to the company that provides them, such as Google or Microsoft. A local server receives the text at the address you configure, which can be another computer on your network.
-- **API keys.** In Settings, **Keep API keys** lets you remember keys on this device, keep them for the browser session, or protect them with a passphrase. Remember mode encrypts the keys with a device key held by the extension. Anyone using the same unlocked Chrome profile can use a remembered voice. Passphrase mode requires the passphrase after a browser restart. For a forgotten passphrase, reset the vault and re-enter your provider and saved-server keys. Each request to a cloud voice or a server of your own carries that provider's key, sent only to that provider.
-- **Kindle, OCR, PDFs, local files and Google Docs.** On Kindle Cloud Reader, scanned PDFs, right-clicked images, drag-selected screen regions, and Google Docs canvas highlighting, Tellry runs Tesseract text recognition entirely on your computer and discards the image immediately. Local EPUB, DOCX, Markdown, HTML, and text files opened in Reader view stay on your computer. When you open a PDF from the web, Tellry requests it from the site that hosts it, with your cookies for that site, as your browser would. On Google Docs, Tellry asks Docs for the open document's plain text, as the account signed in on that tab, the same as Docs' own **Download › Plain text**. The document text is fetched into memory. Playback uses your selected voice.
+- **Speech.** In-browser voices generate speech locally. Cloud providers, online system voices and custom servers receive the text they speak, including chats, emails, document text and OCR results. OpenRouter also forwards text to the model provider. This applies to speech prepared ahead of playback, queued pages, site-specific voices, backups and supported MP3 exports. For sensitive text, check your site and backup choices as well as your main voice.
+- **Voice previews.** Tellry uses a fixed phrase or a recording. Free previews can still make network requests, including system voices Chrome marks “online”, ElevenLabs sample recordings and servers marked free. Tellry fetches sample recordings without your API key.
+- **API keys.** In Settings, **Keep API keys** lets you remember keys on this device, keep them for the browser session, or protect them with a passphrase. Remember mode encrypts the keys with a device key held by the extension. Anyone using the same unlocked Chrome profile can use a remembered voice. Passphrase mode requires the passphrase after a browser restart. For a forgotten passphrase, reset the vault and re-enter your provider and saved-server keys. Tellry uses each key only with its provider or server, including for authenticated voice lists, tests and speech requests.
+- **OCR and documents.** Tellry captures the visible tab for Kindle, image and screen-region OCR. It also recognises scanned PDFs and can use Google Docs canvas images for highlighting. Images stay on the device and are discarded after recognition. Reader view parses local files and pasted text locally. Web PDFs are fetched from the host site with its cookies. Tellry requests the open Google Doc’s plain text using the account signed in on that tab.
 - **Side panel transcript & sleep timer.** The active reading's live sentence transcript and any running sleep timer stay in browser session memory (`chrome.storage.session`) only and clear when reading stops or Chrome closes. They are never included in backups or Chrome sync.
 - **Model downloads.** The four in-browser engines fetch files at specific Hugging Face revisions. Tellry checks each file's size and SHA-256 against the values shipped with the extension before use, including files read from older caches.
-- **Reading positions**: Tellry stores a short fingerprint of the last sentence you heard on each page, plus its position, for up to 200 pages. These stay on your computer and don't include the text itself.
+- **Reading positions and queue.** For up to 200 pages, Tellry stores a page or book identifier, sentence fingerprint, position and time locally. Continue Listening can also include the page title, address and sentence count. The queue stores titles and addresses locally. You can remove entries in the side panel.
 - **Player placement.** Moving the player saves its position for that host name in local extension storage. Tellry keeps up to 100 such positions.
 - **Usage counts**: for each day and voice, how much speech was made and heard and its estimated
   cost. They never include the text, the page or your voice settings, and they're never in a backup.
@@ -241,14 +242,7 @@ to keep Tellry loaded: it only works while developer mode is on.
   sync if you turn on **Also sync usage**, each with a name for the computer (Mac, Windows PC, or
   one you choose). Other computers' counts are kept apart from this computer's until you forget
   them.
-- **Backups and Chrome sync** carry your preferences only, and sync carries the usage counts and
-  API keys you choose to send. Never reading or player positions, or how your keys are protected;
-  a backup never holds API keys or usage. Saved server addresses go only when you choose, without
-  user names, passwords or tokens. Sync also leaves out the voice in use, hardware choices, the
-  spending limit, your backup voices and anything that agrees to spend money; each computer keeps
-  its own. What a saved server costs stays on this computer too: it's never in a backup or in Chrome
-  sync, and neither can mark a server free. The [data API](docs/data-api.md) lists every setting and
-  where it may go.
+- **Backups and Chrome sync.** A preference backup is a local file. Chrome sync is off by default. If enabled, it sends preferences such as voice names, speech instructions and pronunciation rules to Google. Saved server details and usage counts each require a separate choice. Saved server addresses omit usernames, passwords, query strings and fragments. Neither sync nor preference backups include reading or player positions, documents, the queue, transcripts or server cost labels. Sync also excludes per-site overrides, the active engine, backup voices, hardware choices, spending limits and permissions to spend. See the [data API](docs/data-api.md) for details.
 - **API keys file.** Only when you ask for one, encrypted with your passphrase (PBKDF2 and AES-GCM).
   A saved server's key is imported only for a server at the address it was entered for.
 - **API keys in Chrome sync.** Only when you put them there, each time, with sync on. They're
@@ -267,7 +261,7 @@ to keep Tellry loaded: it only works while developer mode is on.
   any version you put off with **Not now**. Turn it off with **Tell me when a new version is out** in
   **Shortcuts & help**, and nothing is asked unless you press **Check now**. A copy installed from a
   store updates itself and never asks.
-- **Tellry has no analytics, accounts or servers of its own**.
+- **Tellry has no analytics, accounts or speech servers of its own.** It does not sell data or use it for advertising. See the [privacy policy](https://jayjay181818.github.io/Tellry/privacy.html) for details.
 
 ## Kindle Cloud Reader
 
@@ -335,6 +329,11 @@ picker leaves it out and a saved choice moves to the engine's default model.
 
 - To make a permanent change, edit `src/models.json` and run `npm run build`.
 - To make a quick change without rebuilding, edit `dist/models.json` and reload the extension. The next build overwrites this copy.
+
+Use a direct HTTPS address for custom servers, including those on your home network. HTTP is allowed
+only on this computer via `localhost`, `127.x.x.x` or `[::1]`. Redirects and addresses containing
+usernames or passwords are rejected. Put any API key in the key field. If a saved HTTP address
+points to another computer, change it to the server’s HTTPS endpoint before using it again.
 
 A saved model that's missing from a list stays selectable. The local server's Model field takes any
 name and suggests those from the server's `/v1/models`. Its Voice list has the names you type under
@@ -404,6 +403,10 @@ both shipped files byte for byte. Each archive has a checksum in `SHA256SUMS.txt
 attestation. Release notes come from the changelog. It stops if the tag, `package.json` and `manifest.json` disagree, or the changelog has no
 section for the version. To check a release without publishing one, run the workflow by hand from
 the Actions tab.
+
+Chrome Web Store submission is a separate manual step. A GitHub release does not upload or submit
+the extension to the store. Follow the [submission checklist](store-assets/STORE_SUBMISSION.md#manual-submission-checklist)
+and include the [reviewer notes](store-assets/REVIEWER_NOTES.md).
 
 Found a bug or have an idea? Use **Settings → Shortcuts & help → Send feedback or report an issue**, or [open an issue on this fork](https://github.com/jayjay181818/Tellry/issues/new/choose).
 

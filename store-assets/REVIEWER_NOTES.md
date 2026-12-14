@@ -1,0 +1,24 @@
+# Tellry 3.1.2 reviewer notes
+
+Tellry reads text aloud. No account, API key or paid service is needed for the main test.
+
+1. In Chrome 147 or later, choose **Kokoro** on the welcome page. Open a public article in an ordinary HTTPS tab and select **Tellry → Read this page**. Allow time for the first model download from Hugging Face. Speech runs in the browser and works offline once the model is cached.
+2. Check sentence highlighting, pause and resume. Open the side panel and click a sentence to seek. Stop, select a passage, then right-click and choose **Read selection aloud**.
+3. Right-click the article, choose **Read screen region (OCR)** and drag over visible text. Tellry captures the visible tab, crops the region and recognises text locally. The selected voice reads the result. The screenshot stays on the device.
+4. Choose **Add page to reading queue** from the context menu. Tellry requests site access as needed to read queued pages in the background. Opening a linked PDF in Reader view may also request access to its site.
+
+## Optional features
+
+- In **Settings → Voices**, Chrome system voices marked **online** can send text to their provider. Cloud voices use the reviewer’s own key and may incur charges. Custom speech servers require HTTPS except on localhost or loopback. No credentials are supplied or needed for the steps above.
+- To check the message notice without sending a message for speech, select **System voices** and open the popup on a supported webmail site such as `mail.google.com`. Look for the online voice notice above the Read button. No private message is needed.
+- Online voices and configured servers receive the text to speak, including any email or chat text the user chooses. Voice previews use a fixed phrase or a sample recording and can make network requests even when free.
+- Chrome sync is off by default. It can sync preferences, optionally saved servers and usage counts, and separately uploaded passphrase-encrypted keys. It excludes documents, transcripts, the queue and reading positions.
+
+## How to verify the packaged code
+
+- The modern PDF.js bundles are readable in `pdf-extract.js`, `pdf-ocr.js` and `pdf/pdf.worker.mjs`. Open an image-only PDF and choose **Run offline OCR** to exercise the renderer and the packaged Tesseract worker in `ocr/`.
+- The extension includes the WebAssembly runtimes in `ort/` and `ocr/`. The extension policy allows WebAssembly so those local files can run. No speech provider supplies JavaScript or WebAssembly.
+- For the first Kokoro read, inspect `local-worker.js` in DevTools. Model data comes from pinned Hugging Face revisions and is checked against the bundled file sizes and SHA-256 digests. The speech engine runs in the extension. With the same voice cached, disconnect from the network and play another sentence on the open page.
+- The permission to access arbitrary sites is optional. To check the scope, queue a page on a new host and inspect which site Chrome asks to allow.
+
+[Privacy policy](https://jayjay181818.github.io/Tellry/privacy.html)

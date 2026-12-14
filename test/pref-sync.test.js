@@ -6,6 +6,7 @@ import {
 import { DEFAULT_SETTINGS, getSettings, updateSettings, saveSettingsChanges } from '../src/settings.js';
 import { MAX_STYLE_INSTRUCTIONS } from '../src/preferences.js';
 import { addProfile } from '../src/local-profiles.js';
+import { requestEngineAccess } from '../src/engine-access.js';
 import { createSecretStore, indexedDbDeviceKeys, profileSecretId, STORE_KEY, SecretsLockedError } from '../src/secrets.js';
 import { storageArea, fakeIndexedDB } from './fake-chrome.js';
 import { fakeArea, forbiddenArea } from './helpers/fake-storage.js';
@@ -822,17 +823,34 @@ test('keys that can\'t be read: servers wait, preferences are still taken, and s
   assert.equal((await status(b)).held, null);
 });
 
+test('sync keeps a remote HTTP address editable without granting it access at runtime', async () => {
+  const sync = sharedSync();
+  const a = await computer(deskAt('http://localhost:8880/v1'));
+  const b = await computer(deskAt('http://localhost:8880/v1'));
+  await on(a, sync, { servers: true });
+  await on(b, sync, { servers: true });
+  const address = 'http://192.168.1.20:8880/v1';
+  await a.change((s) => { s.localServer.baseUrl = address; });
+  await step(a, sync);
+  await step(b, sync, { hasAccess: async () => true });
+  assert.equal(b.settings().localServer.baseUrl, address);
+  assert.equal((await status(b)).needsAccess, null);
+  const access = await requestEngineAccess(b.settings());
+  assert.equal(access.granted, false);
+  assert.match(access.message, /HTTPS/);
+});
+
 test('the server in use moving to a host without access is reported', async () => {
   const sync = sharedSync();
   const a = await computer(deskAt('http://192.168.1.20:8880/v1'));
   const b = await computer(deskAt('http://192.168.1.20:8880/v1'));
   await on(a, sync, { servers: true });
   await on(b, sync, { servers: true });
-  await a.change((s) => { s.localServer.baseUrl = 'http://new-host.example:8880/v1'; });
+  await a.change((s) => { s.localServer.baseUrl = 'https://new-host.example:8880/v1'; });
   await step(a, sync);
   let granted = false;
   await step(b, sync, { hasAccess: async () => granted });
-  assert.deepEqual((await status(b)).needsAccess, { engine: 'localServer', origins: ['http://new-host.example/*'] });
+  assert.deepEqual((await status(b)).needsAccess, { engine: 'localServer', origins: ['https://new-host.example/*'] });
   granted = true;
   await step(b, sync, { hasAccess: async () => granted });
   assert.equal((await status(b)).needsAccess, null);

@@ -10,6 +10,63 @@ const controls = (page) => page.record.messages.filter((message) => message.type
 
 // --- Reading ---
 
+test('a remote HTTP server offers editing instead of requesting host access', async () => {
+  const page = await openPage('popup.html', {
+    settings: { engine: 'localServer', localServer: { baseUrl: 'http://192.168.1.20/v1' } },
+    granted: [],
+  });
+  await wait();
+  assert.match(page.$('#notice-text').textContent, /HTTPS/);
+  page.$('#read').click();
+  await wait();
+  assert.equal(page.$('#notice-actions button').textContent, 'Edit server in Settings');
+  assert.equal(starts(page).length, 0);
+  assert.equal(page.access.requests.length, 0);
+  await page.profile.local.set({ settings: { engine: 'kokoro' } });
+  await until(() => page.$('#notice').hidden, 'server warning to clear');
+});
+
+test('message privacy follows the effective site voice and clears when the override is removed', async () => {
+  const settings = { engine: 'kokoro', siteOverrides: [{
+    host: 'mail.google.com', voice: { engine: 'openai', options: { voice: 'nova', model: 'gpt-4o-mini-tts' } },
+  }] };
+  const page = await openPage('popup.html', { settings, tab: { id: 7, url: 'https://mail.google.com/mail/u/0/#inbox' } });
+  const note = page.$('#message-privacy');
+  await until(() => !note.hidden);
+  assert.match(note.textContent, /OpenAI receives/);
+  assert.equal(page.$('#read').getAttribute('aria-describedby'), note.id);
+  await page.profile.local.set({ settings: { ...settings, siteOverrides: [] } });
+  await until(() => note.hidden);
+  assert.equal(page.$('#read').hasAttribute('aria-describedby'), false);
+  assert.equal(starts(page).length, 0);
+});
+
+test('message privacy covers chat and webmail, and ignores lookalike hosts', async () => {
+  for (const [host, engine, expected] of [
+    ['discord.com', 'openrouter', /OpenRouter and the model provider/],
+    ['chatgpt.com', 'gemini', /Google Gemini/],
+    ['mail.proton.me', 'system', /Online system voices/],
+    ['outlook.office.com', 'localServer', /speech server/],
+    ['discord.com.example.org', 'openai', null],
+    ['claude.ai', 'kitten', null],
+  ]) {
+    const page = await openPage('popup.html', { settings: { engine }, tab: { id: 7, url: 'https://' + host + '/' } });
+    await wait();
+    const note = page.$('#message-privacy');
+    assert.equal(note.hidden, !expected, host);
+    if (expected) assert.match(note.textContent, expected);
+  }
+});
+
+test('a cloud fallback is disclosed on a chat even with an in-browser main voice', async () => {
+  const page = await openPage('popup.html', {
+    settings: { engine: 'kokoro', fallbacks: [{ engine: 'openai', options: { voice: 'nova', model: 'gpt-4o-mini-tts' } }] },
+    tab: { id: 7, url: 'https://gemini.google.com/app' },
+  });
+  await wait();
+  assert.match(page.$('#message-privacy').textContent, /backup voice/);
+});
+
 test('Read this page starts reading the active tab and closes the popup', async () => {
   const page = await openPage('popup.html', { settings: { engine: 'kokoro' } });
   await wait();
@@ -423,7 +480,7 @@ test('saved servers: the popup switches between them and asks for the new addres
       activeLocalProfile: 'a',
       localServerProfiles: [
         { id: 'a', name: 'Desktop', baseUrl: 'http://localhost:8880/v1', model: 'kokoro', voices: '', voice: 'af_heart' },
-        { id: 'b', name: 'Laptop', baseUrl: 'http://192.168.1.20:5005/v1', model: 'orpheus', voices: '', voice: 'tara' },
+        { id: 'b', name: 'Laptop', baseUrl: 'https://192.168.1.20:5005/v1', model: 'orpheus', voices: '', voice: 'tara' },
       ],
     },
     granted: ['http://localhost/*'], // Chrome's match patterns leave out the port
@@ -437,8 +494,8 @@ test('saved servers: the popup switches between them and asks for the new addres
   await wait(60);
   const saved = (await profile.local.get('settings')).settings;
   assert.equal(saved.activeLocalProfile, 'b');
-  assert.equal(saved.localServer.baseUrl, 'http://192.168.1.20:5005/v1');
-  assert.deepEqual(page.access.requests.at(-1), ['http://192.168.1.20/*']);
+  assert.equal(saved.localServer.baseUrl, 'https://192.168.1.20:5005/v1');
+  assert.deepEqual(page.access.requests.at(-1), ['https://192.168.1.20/*']);
   assert.equal(page.$('#voice-name').textContent, 'tara');
 
   const one = await openPage('popup.html', { settings: { engine: 'localServer' } });

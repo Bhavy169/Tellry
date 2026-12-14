@@ -10,6 +10,7 @@ import { MAX_SPEECH_RULES } from '../src/speech-rules.js';
 import { serverAddress, serverEndpoint, serverCost, setServerCost } from '../src/local-profiles.js';
 import { DEFAULT_SETTINGS, ENGINE_ORIGINS, getSettings, updateSettings, saveSettingsChanges } from '../src/settings.js';
 import { createEngineAccess } from '../src/engine-choice.js';
+import { requestEngineAccess } from '../src/engine-access.js';
 import { profileSecretId, STORE_KEY, SecretsLockedError } from '../src/secrets.js';
 import { vaultEnv, PASS } from './vault-env.js';
 
@@ -568,9 +569,9 @@ test('a voice Chrome has no access for yet is not switched to; the page is told 
   await env.reset({ engine: 'kokoro' });
   const viaServer = await restoreBackup(parseBackup(file({
     preferences: { engine: 'localServer' },
-    servers: { profiles: [server('a', 'http://10.0.0.2:8880/v1')] },
+    servers: { profiles: [server('a', 'https://10.0.0.2:8880/v1')] },
   })), { hasAccess: refused, chooseEngine: chooser(refused) });
-  assert.deepEqual(viaServer.needsAccess, { engine: 'localServer', origins: ['http://10.0.0.2/*'], choose: true }, 'the restored address is the one asked for');
+  assert.deepEqual(viaServer.needsAccess, { engine: 'localServer', origins: ['https://10.0.0.2/*'], choose: true }, 'the restored address is the one asked for');
 });
 
 test('access asked for one address is not taken as access for another, changed meanwhile', async () => {
@@ -580,7 +581,7 @@ test('access asked for one address is not taken as access for another, changed m
     hasAccess: async (origins) => {
       asked.push(origins);
       // Another page moves the server in use while Chrome is being asked.
-      await env.vault().writeSettings((stored) => ({ ...stored, localServer: { ...stored.localServer, baseUrl: 'http://elsewhere.example:8880/v1' } }));
+      await env.vault().writeSettings((stored) => ({ ...stored, localServer: { ...stored.localServer, baseUrl: 'https://elsewhere.example:8880/v1' } }));
       return true;
     },
     // Chrome has access to the first address only.
@@ -588,13 +589,24 @@ test('access asked for one address is not taken as access for another, changed m
   });
   assert.deepEqual(asked, [['http://localhost/*']]);
   assert.equal(env.settings().engine, 'kokoro');
-  assert.deepEqual(result.needsAccess, { engine: 'localServer', origins: ['http://elsewhere.example/*'], choose: true });
+  assert.deepEqual(result.needsAccess, { engine: 'localServer', origins: ['https://elsewhere.example/*'], choose: true });
+});
+
+test('an old remote HTTP address is restored for editing but cannot be used', async () => {
+  await env.reset({ engine: 'localServer', localServer: { baseUrl: 'http://localhost:8880/v1' } });
+  const address = 'http://10.0.0.9:8880/v1';
+  const result = await restoreServers([server('a', address)], 'a', { hasAccess: granted });
+  assert.equal(result.needsAccess, null);
+  assert.equal(env.settings().localServer.baseUrl, address);
+  const access = await requestEngineAccess(env.settings());
+  assert.equal(access.granted, false);
+  assert.match(access.message, /HTTPS/);
 });
 
 test('a server address changed under the voice in use, without access, is reported', async () => {
   await env.reset({ engine: 'localServer', localServer: { baseUrl: 'http://localhost:8880/v1' } });
-  const result = await restoreServers([server('a', 'http://10.0.0.9:8880/v1')], 'a', { hasAccess: refused });
-  assert.deepEqual(result.needsAccess, { engine: 'localServer', origins: ['http://10.0.0.9/*'], choose: false }, 'only access to ask for: no engine to choose');
+  const result = await restoreServers([server('a', 'https://10.0.0.9:8880/v1')], 'a', { hasAccess: refused });
+  assert.deepEqual(result.needsAccess, { engine: 'localServer', origins: ['https://10.0.0.9/*'], choose: false }, 'only access to ask for: no engine to choose');
 });
 
 test('restoring what is already set writes nothing, servers included', async () => {

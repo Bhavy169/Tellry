@@ -61,7 +61,7 @@
         <div class="group engine-settings" id="engine-settings" role="group" aria-labelledby="engine-settings-title">
           <div class="engine-settings-head"><h3 id="engine-settings-title"></h3><span class="tag free">In use</span></div>
 
-          <p class="privacy-notice" id="cloud-disclosure" hidden>Cloud voices send the text you choose to read to the selected provider, using your API key. <a href="https://jayjay181818.github.io/Tellry/privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>
+          <p class="privacy-notice" id="cloud-disclosure" hidden>Cloud voices send text to the selected provider using your API key. This includes emails and private messages you play. OpenRouter also shares text with the model provider. <a href="https://jayjay181818.github.io/Tellry/privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>
 
           <div class="engine" data-engine="openai">
             <div class="field"><label for="openai-key">API key</label>
@@ -138,10 +138,11 @@
           </div>
 
           <div class="engine" data-engine="localServer">
-            <p class="note">Point at any server exposing <code>/v1/audio/speech</code>, on this computer or another on your network, e.g. Kokoro-FastAPI, Orpheus-FastAPI or LocalAI. Chrome asks you once to let Tellry reach its address. Save several servers or models and switch between them, here or in the popup.</p>
+            <p class="note">Your server receives the text you play or export, preview samples and its API key if set. Use the direct HTTPS address of a server offering <code>/v1/audio/speech</code>. Only localhost, 127.x.x.x and [::1] can use HTTP. Tellry blocks redirects.</p>
             <label class="field" id="local-profile-field"><span>Server</span><select id="local-profile"></select></label>
             <label class="field"><span>Name</span><input id="local-profile-name" placeholder="e.g. Kokoro on the desktop" spellcheck="false"></label>
-            <label class="field"><span>Base URL</span><input data-key="localServer.baseUrl" placeholder="http://localhost:8880/v1" spellcheck="false"></label>
+            <label class="field"><span>Base URL</span><input data-key="localServer.baseUrl" placeholder="http://localhost:8880/v1" spellcheck="false" aria-describedby="local-address-status"></label>
+            <p class="note error" id="local-address-status" role="status" hidden></p>
             <label class="field"><span>Cost</span><select id="local-cost" aria-describedby="local-cost-note local-cost-status">
               <option value="unknown">Unknown</option>
               <option value="free">Free</option>
@@ -180,7 +181,7 @@
           </div>
 
           <div class="engine" data-engine="system">
-            <p class="note">The voices built into your computer and browser. Most work offline; some come from an online service.</p>
+            <p class="note">The voices built into your computer and browser. Online system voices send text to their provider, including the sample text for previews.</p>
             <label class="field"><span>Voice</span><select data-key="system.voiceName" id="system-voices"></select></label>
           </div>
 
@@ -197,7 +198,7 @@
           <h3>Voice previews</h3>
           <p class="note">Choose when voices play a short sample automatically while browsing the voice picker.</p>
           <label class="switch-row"><span>Play previews automatically for free voices<span class="sub">When you pause on a free voice in the picker, hear a short sample automatically.</span></span><input type="checkbox" role="switch" id="preview-auto-free" data-key="previews.autoFree"></label>
-          <label class="switch-row"><span>Play previews automatically for paid voices<span class="sub">Sends one short cloud speech request the first time a paid voice is previewed, then caches it locally.</span></span><input type="checkbox" role="switch" id="preview-auto-paid" data-key="previews.autoPaid"></label>
+          <label class="switch-row"><span>Play previews automatically for paid voices<span class="sub">Sends sample text to the provider or paid server and caches the preview locally.</span></span><input type="checkbox" role="switch" id="preview-auto-paid" data-key="previews.autoPaid"></label>
           <label class="switch-row"><span>Play previews automatically for servers of unknown cost<span class="sub">Applies to saved servers whose cost is still set to Unknown.</span></span><input type="checkbox" role="switch" id="preview-auto-unknown" data-key="previews.autoUnknown"></label>
         </div>
       </section>
@@ -361,7 +362,7 @@
       <section class="panel" id="section-keys" role="tabpanel" aria-labelledby="tab-keys" hidden>
         <header class="panel-head">
           <h2>API keys</h2>
-          <p class="lead">Keys for cloud voices and your servers. Enter each with its engine under Voices. They stay in Tellry and never reach the pages it reads.</p>
+          <p class="lead">Keys for cloud voices and your servers. Enter each with its engine under Voices. Tellry sends each key to its configured service, never to the page being read.</p>
         </header>
 
         <!-- How API keys are kept (key-storage.js). Hidden until the key vault answers. None of these

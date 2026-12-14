@@ -33,7 +33,7 @@ test('Fallback chain: up to three after the main voice, each another voice, kept
 });
 
 test('Fallback chain: voices listed from settings that hold keys (as the settings page does) are stored without them', () => {
-  const server = { id: 'desk', name: 'Desk', baseUrl: 'http://desk.lan:8880/v1', model: 'kokoro', voices: 'af_heart, M1', voice: 'af_heart', apiKey: 'sk-server-secret' };
+  const server = { id: 'desk', name: 'Desk', baseUrl: 'https://desk.lan:8880/v1', model: 'kokoro', voices: 'af_heart, M1', voice: 'af_heart', apiKey: 'sk-server-secret' };
   const s = settings({
     engine: 'kokoro',
     openai: { ...DEFAULT_SETTINGS.openai, apiKey: 'sk-openai-secret' },

@@ -74,7 +74,7 @@ test('the voice in words, for the popup', () => {
   });
   const openai = describeVoice(fresh({ engine: 'openai', openai: { ...DEFAULT_SETTINGS.openai, model: 'gpt-realtime-2.1-mini', voice: 'marin' } }), { models });
   assert.equal(openai.detail, 'OpenAI · gpt-realtime-2.1-mini · paid');
-  const server = describeVoice(fresh({ engine: 'localServer', localServer: { ...DEFAULT_SETTINGS.localServer, baseUrl: 'http://box:8880/v1', voice: 'v' } }), {});
+  const server = describeVoice(fresh({ engine: 'localServer', localServer: { ...DEFAULT_SETTINGS.localServer, baseUrl: 'https://box:8880/v1', voice: 'v' } }), {});
   assert.equal(server.cost, 'unknown');
   assert.match(server.detail, /cost unknown$/);
 });
@@ -86,13 +86,13 @@ test('a local server\'s lists: its key only when it has one, empty lists when it
     if (url.endsWith('/audio/voices')) return { ok: true, json: async () => ({ voices: ['af_heart', 'am_adam'] }) };
     return { ok: true, json: async () => ({ data: [{ id: 'kokoro' }] }) };
   };
-  assert.deepEqual(await loadLocalServerLists({ baseUrl: 'http://box:8880/v1/', apiKey: '' }, { fetch }), { voices: ['af_heart', 'am_adam'], models: ['kokoro'] });
-  assert.deepEqual(asked.map(([url]) => url).sort(), ['http://box:8880/v1/audio/voices', 'http://box:8880/v1/models']);
+  assert.deepEqual(await loadLocalServerLists({ baseUrl: 'https://box:8880/v1/', apiKey: '' }, { fetch }), { voices: ['af_heart', 'am_adam'], models: ['kokoro'] });
+  assert.deepEqual(asked.map(([url]) => url).sort(), ['https://box:8880/v1/audio/voices', 'https://box:8880/v1/models']);
   assert.deepEqual(asked[0][1], {});
-  await loadLocalServerLists({ baseUrl: 'http://box:8880/v1', apiKey: 'k' }, { fetch });
+  await loadLocalServerLists({ baseUrl: 'https://box:8880/v1', apiKey: 'k' }, { fetch });
   assert.equal(asked.at(-1)[1].Authorization, 'Bearer k');
   const down = async () => { throw new TypeError('Failed to fetch'); };
-  assert.deepEqual(await loadLocalServerLists({ baseUrl: 'http://box/v1' }, { fetch: down }), { voices: [], models: [] });
+  assert.deepEqual(await loadLocalServerLists({ baseUrl: 'https://box/v1' }, { fetch: down }), { voices: [], models: [] });
   assert.deepEqual(await loadLocalServerLists({ baseUrl: '' }, { fetch: down }), { voices: [], models: [] });
 });
 
