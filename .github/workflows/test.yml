@@ -33,4 +33,5 @@ jobs:
       # (onnxruntime-node's, which the extension doesn't use) fails on Linux fetching CUDA files.
       - run: npm ci --ignore-scripts
       - run: npm test
-      - run: npm run build
+      - name: Build and check the shipped extension
+        run: npm run build
