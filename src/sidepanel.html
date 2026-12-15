@@ -35,10 +35,15 @@
           <span class="tag sp-source-badge" id="sp-source-badge">Web page</span>
           <h2 class="sp-now-title" id="sp-now-title" dir="auto"></h2>
         </div>
+        <button type="button" class="btn small" id="sp-save" hidden>Save</button>
         <button type="button" class="btn small ghost sp-jump-tab" id="sp-jump-tab" title="Switch to the tab that's reading"></button>
       </div>
 
       <p class="sp-counter" id="sp-counter"></p>
+      <div id="sp-timing" hidden>
+        <progress max="100" value="0" aria-label="Estimated listening progress"></progress>
+        <div id="sp-times"></div>
+      </div>
 
       <div class="sp-controls-row">
         <div class="sp-transport" role="group" aria-label="Playback controls">
@@ -53,6 +58,15 @@
           <output class="sp-rate" id="sp-rate" aria-label="Current speed">1.0×</output>
           <button type="button" class="icon-btn sp-speed-btn" id="sp-faster" aria-label="Faster" title="Faster">+</button>
         </div>
+      </div>
+      <div class="sp-jumps" id="sp-jumps" hidden>
+        <button class="btn small" id="sp-rewind" type="button">−15 s</button>
+        <select id="sp-interval" aria-label="Jump interval">
+          <option value="10">10 seconds</option>
+          <option value="15" selected>15 seconds</option>
+          <option value="30">30 seconds</option>
+        </select>
+        <button class="btn small" id="sp-forward" type="button">+15 s</button>
       </div>
     </section>
 
@@ -69,7 +83,7 @@
       </button>
       <button type="button" role="tab" class="sp-tab" id="tab-recent" aria-controls="panel-recent" aria-selected="false" tabindex="-1" data-tab="recent">
         <span class="sp-tab-icon" id="tab-icon-recent"></span>
-        <span>Recent</span>
+        <span>Library</span>
       </button>
     </nav>
 
@@ -82,8 +96,13 @@
             Follow
           </button>
           <button type="button" class="btn small primary sp-back-btn" id="sp-back-current" hidden>
-            Back to current sentence
+            Back to current
           </button>
+          <div class="sp-tools" id="sp-tools" hidden>
+            <button type="button" class="btn small ghost" id="sp-find">Find</button>
+            <button type="button" class="btn small ghost" id="sp-chapters">Chapters</button>
+            <button type="button" class="btn small" id="sp-bookmark" hidden>Bookmark</button>
+          </div>
         </div>
 
         <p class="sp-truncated-note" id="sp-truncated-note" hidden></p>
@@ -137,7 +156,15 @@
       <!-- ==================== Recent (Continue Listening) ==================== -->
       <section class="sp-panel sp-recent-panel" id="panel-recent" role="tabpanel" aria-labelledby="tab-recent" hidden>
         <div class="sp-recent-inner">
-          <p class="note sp-recent-intro">Continue listening where you left off.</p>
+          <select id="sp-shelf" aria-label="Library view">
+            <option value="recent">Continue listening</option>
+            <option value="saved">Saved items</option>
+            <option value="favourites">Favourites</option>
+            <option value="unfinished">Unfinished</option>
+            <option value="completed">Completed</option>
+          </select>
+          <p class="note sp-recent-intro" id="sp-library-info">Continue listening where you left off.</p>
+          <div id="sp-saved" hidden></div>
           <div class="sp-empty" id="sp-recent-empty" hidden>
             <h2 class="sp-empty-title">No recent pages yet</h2>
             <p class="sp-empty-desc">Pages you start reading with Tellry appear here with your saved progress so you can jump back in anytime.</p>
@@ -148,6 +175,28 @@
     </main>
   </div>
 
+  <dialog id="sp-browse" aria-labelledby="sp-browse-title">
+    <header><h2 id="sp-browse-title">Find in transcript</h2><button class="btn small" type="button" id="sp-close">Close</button></header>
+    <form id="sp-search">
+      <input type="search" aria-label="Find in transcript" placeholder="Word or phrase" maxlength="160" autocomplete="off" required>
+      <button class="btn small primary">Find</button>
+    </form>
+    <p class="note" role="status" id="sp-count"></p>
+    <div id="sp-matches"></div>
+    <button type="button" class="btn small" id="sp-more" hidden>More results</button>
+  </dialog>
+  <dialog id="sp-editor" aria-labelledby="sp-editor-title">
+    <form id="sp-mark-form">
+      <h2 id="sp-editor-title">Bookmark</h2>
+      <label>Name<input type="text" name="name" maxlength="80" autocomplete="off" required></label>
+      <label>Note (optional)<textarea name="note" maxlength="1000" autocomplete="off" rows="4"></textarea></label>
+      <p class="note" role="status" id="sp-mark-info"></p>
+      <div class="sp-tools">
+        <button type="button" class="btn small" id="sp-cancel">Cancel</button>
+        <button class="btn small primary">Save bookmark</button>
+      </div>
+    </form>
+  </dialog>
   <script type="module" src="sidepanel.js"></script>
 </body>
 </html>

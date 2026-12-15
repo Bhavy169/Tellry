@@ -1,10 +1,10 @@
 // Sleep timer helpers: pure normalization, remaining-time calculation, and human-readable
-// formatting for time-based, end-of-paragraph, and end-of-page sleep timers.
+// formatting for time-based, end-of-paragraph, end-of-chapter, and end-of-page sleep timers.
 
 export const SLEEP_TIMER_KEY = 'sleepTimer';
 export const SLEEP_TIMER_ALARM = 'tellry-sleep-timer';
 export const SLEEP_PRESETS = Object.freeze([15, 30, 45, 60]);
-export const SLEEP_MODES = Object.freeze(['minutes', 'paragraph', 'page']);
+export const SLEEP_MODES = Object.freeze(['minutes', 'paragraph', 'chapter', 'page']);
 export const SLEEP_EXTEND_MINUTES = 5;
 export const SLEEP_FADE_MS = 5000;
 export const MAX_SLEEP_MINUTES = 480;
@@ -21,11 +21,13 @@ export function clampSleepMinutes(value) {
  * Shapes:
  *   - { mode: 'minutes', minutes, endsAt, fadeOut: boolean }
  *   - { mode: 'paragraph' }
+ *   - { mode: 'chapter' }
  *   - { mode: 'page' }
  */
 export function normalizeSleepTimer(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   if (raw.mode === 'paragraph') return { mode: 'paragraph' };
+  if (raw.mode === 'chapter') return { mode: 'chapter' };
   if (raw.mode === 'page') return { mode: 'page' };
   if (raw.mode === 'minutes') {
     const minutes = clampSleepMinutes(raw.minutes);
@@ -47,6 +49,7 @@ export function normalizeSleepTimer(raw) {
 export function createSleepTimer(spec, { now = Date.now(), defaultFadeOut = true } = {}) {
   if (!spec || typeof spec !== 'object') return null;
   if (spec.mode === 'paragraph') return { mode: 'paragraph' };
+  if (spec.mode === 'chapter') return { mode: 'chapter' };
   if (spec.mode === 'page') return { mode: 'page' };
   if (spec.mode === 'minutes') {
     const minutes = clampSleepMinutes(spec.minutes);
@@ -101,12 +104,13 @@ export function isSleepTimerExpired(timer, now = Date.now()) {
 
 /**
  * Human-readable label for a sleep timer: `"14:32"`, `"1:05:00"`, `"End of paragraph"`,
- * `"End of page"`, or `""` when inactive.
+ * `"End of chapter"`, `"End of page"`, or `""` when inactive.
  */
 export function formatSleepTimer(timer, now = Date.now()) {
   const normalized = normalizeSleepTimer(timer);
   if (!normalized) return '';
   if (normalized.mode === 'paragraph') return 'End of paragraph';
+  if (normalized.mode === 'chapter') return 'End of chapter';
   if (normalized.mode === 'page') return 'End of page';
   const totalSeconds = Math.ceil(remainingMs(normalized, now) / 1000);
   const hours = Math.floor(totalSeconds / 3600);
@@ -124,6 +128,7 @@ export function formatSleepTimerBadge(timer, now = Date.now()) {
   const normalized = normalizeSleepTimer(timer);
   if (!normalized) return '';
   if (normalized.mode === 'paragraph') return 'End ¶';
+  if (normalized.mode === 'chapter') return 'End chapter';
   if (normalized.mode === 'page') return 'End page';
   return formatSleepTimer(normalized, now);
 }

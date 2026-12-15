@@ -46,8 +46,7 @@ export function detectSource({ kindle = false, docs = false, reader = false, pdf
 
 /**
  * Validates and size-bounds a transcript payload for chrome.storage.session.
- * Keeps sentence index 0..N-1 aligned 1-to-1 with the reading tab's sentence list so clicking
- * any sentence seeks to that exact index. Returns null if the payload is invalid or empty.
+ * startIndex is the absolute offset of this window in the reading tab's list.
  */
 export function normalizeTranscript(raw, {
   maxSentences = MAX_TRANSCRIPT_SENTENCES,
@@ -71,6 +70,11 @@ export function normalizeTranscript(raw, {
   // Measure wrapper overhead using `truncated: false` (1 byte longer than `true`) so the final
   // serialized size is guaranteed never to exceed `byteCap`.
   const wrapper = { tabId: raw.tabId, url, title, source, sentences: [], totalSentences, truncated: false, updatedAt };
+  if (raw.startIndex !== undefined) {
+    if (!isNonNegInt(raw.startIndex) || raw.startIndex + raw.sentences.length > totalSentences) return null;
+    wrapper.startIndex = raw.startIndex;
+  }
+  if (typeof raw.readingId === 'string' && /^[a-f0-9]{32}$/.test(raw.readingId)) wrapper.readingId = raw.readingId;
   let bytes = utf8Bytes(JSON.stringify(wrapper));
   if (bytes > byteCap) return null;
 
@@ -103,7 +107,7 @@ export function normalizeTranscript(raw, {
   }
 
   if (sentences.length === 0) return null;
-  return { tabId: raw.tabId, url, title, source, sentences, totalSentences, truncated, updatedAt };
+  return { ...wrapper, sentences, truncated: truncated || totalSentences > sentences.length };
 }
 
 /** Whether `value` is a well-formed session transcript object. */
@@ -115,6 +119,8 @@ export function isValidTranscript(value) {
   if (typeof value.truncated !== 'boolean') return false;
   if (!Array.isArray(value.sentences) || value.sentences.length === 0) return false;
   if (!Number.isInteger(value.totalSentences) || value.totalSentences < value.sentences.length) return false;
+  if (value.startIndex !== undefined && (!isNonNegInt(value.startIndex) ||
+      value.startIndex + value.sentences.length > value.totalSentences)) return false;
   for (const item of value.sentences) {
     if (!item || typeof item !== 'object' || typeof item.text !== 'string' || !item.text.trim() || !isNonNegInt(item.paragraphIndex)) {
       return false;
@@ -127,18 +133,47 @@ export function isValidTranscript(value) {
  * Converts a reading tab's sentences and paragraph spans (paragraphsOf) into compact
  * `[{ text, paragraphIndex }]` entries aligned 1-to-1 with sentence indexes.
  */
-export function buildTranscriptSentences(sentences, paragraphs) {
+export function buildTranscriptSentences(sentences, paragraphs, start = 0, end = sentences?.length) {
   if (!Array.isArray(sentences) || sentences.length === 0) return [];
   const list = Array.isArray(paragraphs) ? paragraphs : [];
   const out = [];
   let p = 0;
-  for (let i = 0; i < sentences.length; i++) {
+  let high = list.length;
+  while (p < high) {
+    const mid = (p + high) >>> 1;
+    if (list[mid].end < start) p = mid + 1;
+    else high = mid;
+  }
+  for (let i = start; i < end; i++) {
     while (p + 1 < list.length && i > list[p].end) p++;
     const paragraphIndex = list[p] && i >= list[p].start && i <= list[p].end ? p : 0;
     const text = typeof sentences[i]?.text === 'string' ? sentences[i].text.trim() : '';
     out.push({ text, paragraphIndex });
   }
   return out;
+}
+
+// Allow six bytes per UTF-16 code unit for JSON escapes and leave room for metadata.
+// Keep a little context before playback without letting a huge paragraph crowd it out.
+export function transcriptWindow(sentences, paragraphs, index) {
+  const focus = Math.max(0, Math.min(index, sentences.length - 1));
+  let startIndex = focus, end = focus, bytes = 0;
+  const cost = i => 64 + 6 * Math.min(sentences[i].text.length, MAX_SENTENCE_CHARS);
+  while (startIndex > 0 && focus - startIndex < 80 && bytes + cost(startIndex - 1) < 60000) {
+    bytes += cost(--startIndex);
+  }
+  while (end < sentences.length && end - startIndex < 480 && bytes + cost(end) < 220000) {
+    bytes += cost(end++);
+  }
+  const entries = buildTranscriptSentences(sentences, paragraphs, startIndex, end);
+  let clipped = false;
+  for (const entry of entries) {
+    if (entry.text.length > MAX_SENTENCE_CHARS) {
+      clipped = true;
+      entry.text = entry.text.slice(0, MAX_SENTENCE_CHARS);
+    }
+  }
+  return { startIndex, sentences: entries, totalSentences: sentences.length, truncated: clipped || entries.length < sentences.length };
 }
 
 const sentencesOfTranscript = (input) => (Array.isArray(input) ? input : Array.isArray(input?.sentences) ? input.sentences : null);

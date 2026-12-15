@@ -4,6 +4,7 @@ import {
   SLEEP_TIMER_KEY,
   SLEEP_TIMER_ALARM,
   SLEEP_PRESETS,
+  SLEEP_MODES,
   SLEEP_EXTEND_MINUTES,
   MAX_SLEEP_MINUTES,
   clampSleepMinutes,
@@ -17,6 +18,18 @@ import {
 } from '../src/sleep-timer.js';
 
 const T0 = 1_700_000_000_000;
+
+test('chapter timers have no deadline and extending switches to minutes', () => {
+  assert.ok(SLEEP_MODES.includes('chapter'));
+  const timer = createSleepTimer({ mode: 'chapter', minutes: 15 });
+  assert.deepEqual(timer, { mode: 'chapter' });
+  assert.deepEqual(normalizeSleepTimer({ ...timer, endsAt: T0 }), timer);
+  assert.equal(remainingMs(timer), null);
+  assert.equal(isSleepTimerExpired(timer), false);
+  assert.equal(formatSleepTimer(timer), 'End of chapter');
+  assert.equal(formatSleepTimerBadge(timer), 'End chapter');
+  assert.equal(extendSleepTimer(timer, 5, { now: T0 }).endsAt, T0 + 300_000);
+});
 
 test('constants match expected sleep timer contract', () => {
   assert.equal(SLEEP_TIMER_KEY, 'sleepTimer');

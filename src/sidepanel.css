@@ -14,6 +14,47 @@ html, body {
   overflow: hidden;
 }
 
+/* Keep the controls reachable at large zoom and in short windows. */
+@media (max-height: 530px) {
+  .sp-shell { overflow-y: auto; }
+  .sp-body { flex: 1 0 220px !important; }
+}
+
+#sp-timing { display: grid; gap: 4px; }
+#sp-timing progress { width: 100%; height: 5px; accent-color: var(--green); }
+#sp-times { font-size: 12px; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sp-jumps, .sp-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.sp-jumps { justify-content: center; gap: 10px; }
+.sp-jumps .btn { min-width: 55px; font-variant-numeric: tabular-nums; }
+.sp-jumps select { width: auto; min-height: 28px; padding-block: 3px; font-size: 12px; }
+.sp-transcript-bar { flex-wrap: wrap; }
+#sp-tools { margin-left: auto; gap: 2px; }
+#sp-tools .btn { padding-inline: 6px; }
+#sp-saved, #sp-mark-form { display: grid; gap: 10px; min-width: 0; }
+.sp-recent-inner, #sp-saved { grid-template-columns: minmax(0, 1fr); }
+.sp-mark { border-top: 1px solid var(--border); padding-top: 5px; overflow-wrap: anywhere; }
+.sp-mark p { white-space: pre-wrap; font-size: 13px; }
+.sp-mark .sp-tools, #sp-mark-form .sp-tools { justify-content: flex-end; }
+dialog {
+  width: min(420px, calc(100% - 24px)); padding: 15px; border-radius: 14px;
+  background: var(--bg); color: var(--fg); border: 1px solid var(--border);
+  max-height: 88vh; margin: auto; overflow-y: auto;
+}
+dialog::backdrop { background: rgb(0 0 0 / .38); }
+dialog h2 { font-size: 16px; margin: 0; }
+dialog header, #sp-search { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+#sp-search input { min-width: 0; }
+#sp-mark-form label { display: grid; gap: 5px; font-weight: 600; }
+#sp-mark-form input, #sp-mark-form textarea { font-weight: 400; }
+.sp-result {
+  display: block; width: 100%; text-align: start; padding: 9px 4px; cursor: pointer;
+  color: var(--green-text); font-weight: 600; font-size: 13px; white-space: normal;
+  line-height: 1.45; overflow-wrap: anywhere; border-radius: 6px; background: none; border: 0;
+}
+.sp-result small { display: block; font-weight: 400; font-size: 11px; color: var(--muted); }
+.sp-result:disabled { color: var(--fg); cursor: default; }
+.sp-result:hover:not(:disabled) { background: var(--field); }
+
 /* --- Header --- */
 .sp-header {
   flex: none;
@@ -357,8 +398,9 @@ html, body {
   padding: 7px 14px;
   font-size: 12px;
   color: var(--muted);
-  background: var(--warn-bg);
-  border-bottom: 1px solid var(--warn-border);
+  background: var(--field);
+  border-bottom: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
 }
 
 .sp-transcript-scroll {

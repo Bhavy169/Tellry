@@ -129,6 +129,8 @@ export function mountDownloads(root, current, usePack, manager = createModelDown
 
   function render() {
     const pack = packs.find((p) => p.id === select.value);
+    // An asynchronous refresh can beat the details toggle that fills the list.
+    if (!pack) return;
     const record = snapshot?.packs.find((p) => p.id === pack.id);
     const state = $('#download-state');
     state.classList.toggle('ready', !!record?.ready);

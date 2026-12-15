@@ -11,6 +11,12 @@ The OpenAI and Gemini changes were checked against the providers' documentation 
 2026. The automated tests use synthetic data. [Cloud verification limits](#not-verified)
 describes which behaviours still need a real account.
 
+## Long-form listening in 3.4.0
+
+- The reading tab keeps the loaded text and answers side panel searches in batches of 40. Session storage holds a moving window of up to 480 sentences under the existing 250 KiB limit. An identifier binds jumps to the current reading.
+- Headings, EPUB section boundaries and PDF page numbers supply the chapter menu and sleep timer. The clock uses a 165-word-per-minute estimate scaled by playback speed and the current clip's progress. Skips can land within a clip when the engine supports seeking.
+- The local library is independent of automatic resume positions. Bookmarks use sentence fingerprints and prefer the closest matching occurrence after edits. Removing a saved item removes its notes and bookmarks. Neither backups nor sync include the library.
+
 ## Chat and offline controls in 3.3.0
 
 - The popup and Chrome shortcut can target the latest recognised reply. Discord unread reading requires a New divider. Targeted reads stay within the requested messages, even when later messages arrive.

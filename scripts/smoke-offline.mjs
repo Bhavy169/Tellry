@@ -2,7 +2,8 @@
 // only, pin two deterministic byte arrays instead of loading a model from the web.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { copyExtension, launchWithExtension, openSettings } from './smoke-kit.mjs';
 import { modelPacks } from '../src/model-downloads.js';
@@ -10,6 +11,7 @@ import { CACHE_NAME, resolvePin } from '../src/model-integrity.js';
 import pins from '../src/model-pins.json' with { type: 'json' };
 
 const extension = copyExtension(process.argv[2] || 'dist', []);
+const userDataDir = mkdtempSync(join(tmpdir(), 'tl-pack-'));
 const pack = modelPacks().find((p) => p.id === 'kitten:nano-0.8');
 const models = new Map();
 let run;
@@ -24,8 +26,8 @@ try {
     bundle = bundle.replaceAll(entry.sha256, createHash('sha256').update(bytes).digest('hex'));
   }
   writeFileSync(file, bundle);
-  run = await launchWithExtension(extension, { extension });
-  const page = await openSettings(run.browser, run.id, { engine: 'openai' });
+  run = await launchWithExtension(extension, { extension, userDataDir });
+  let page = await openSettings(run.browser, run.id, { engine: 'openai' });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const requests = [];
@@ -104,6 +106,24 @@ try {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     }
   }
+  // Start a new browser process. Nothing in memory or in the old page's
+  // request interceptor can make a lost pack appear ready after restart.
+  await run.close();
+  run = await launchWithExtension(extension, { extension, userDataDir });
+  page = await openSettings(run.browser, run.id);
+  page.on('pageerror', e => errors.push(e.message));
+  await page.setOfflineMode(true);
+  assert.equal((await read()).engine, 'kitten');
+  assert.equal((await read()).strictOffline, true);
+  assert.equal((await read()).onDeviceOnly, true);
+  await page.click('#voice-downloads summary');
+  // Opening the details schedules a toggle task which fills the select.
+  // Wait for the saved selection itself, without artificially selecting it again.
+  await waitFor('Ready offline');
+  assert.equal(await page.$eval('#download-pack', el => el.value), pack.id);
+  await page.click('#download-check');
+  await waitFor('Ready offline');
+  console.log('PASS: repaired pack still verifies offline after a full Chrome restart');
   await page.click('#download-remove');
   await waitFor('Not downloaded');
   assert.equal(await page.evaluate(async (name) => (await (await caches.open(name)).keys()).length, CACHE_NAME), 0);
@@ -116,5 +136,6 @@ try {
   console.log('PASS: privacy switch, saved choice, blocked previews, cancellation, offline verification, repair and removal');
 } finally {
   await run?.close();
+  rmSync(userDataDir, { recursive: true, force: true, maxRetries: 3 });
   rmSync(extension, { recursive: true, force: true });
 }
