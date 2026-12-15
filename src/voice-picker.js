@@ -27,7 +27,8 @@ import { modelChoices, languageChoices, weightChoices, describeVoice, savedModel
 import { enhanceSelect } from './select.js';
 import { icon, fillChoices } from './ui.js';
 import { VOICE_FIELD, catalogFor, chosenKey } from './voice-catalog.js';
-import { previewChannel } from './voice-picker-host.js';
+import { suggestPack } from './model-downloads.js';
+import { offlineAvailability, withOfflineBadges, previewChannel } from './voice-picker-host.js';
 import { previewPrefs } from './previews.js';
 import { createVoicePicker } from './voice-picker-view.js';
 import { serverEndpoint } from './local-profiles.js';
@@ -93,6 +94,7 @@ export function openVoicePicker(dialog, { getSettings, getSources, loadLive, cho
       <label class="field dialog-language" hidden><span>Language</span><select></select></label>
       <label class="field dialog-weights" hidden><span>Weights</span><select></select></label>
     </div>
+    <button type="button" class="link dialog-offline" hidden></button>
     <div class="dialog-picker"></div>
     <div class="dialog-foot"><button type="button" class="btn primary dialog-done">Done</button></div>`;
   const $ = (selector) => dialog.querySelector(selector);
@@ -105,6 +107,8 @@ export function openVoicePicker(dialog, { getSettings, getSources, loadLive, cho
   let timer = null;
   let pending = null; // { voice, key }
   let loading = true;
+  let availability;
+  let scan = 0;
   let library = [];
   let serverKey = serverListKey(getSettings());
   let latest = 0;
@@ -136,7 +140,10 @@ export function openVoicePicker(dialog, { getSettings, getSources, loadLive, cho
       openSettings('voices');
     },
   });
-  const offEnded = channel.onEnded(() => picker.previewEnded());
+  const offEnded = channel.onEnded(() => {
+    picker.previewEnded();
+    scanOffline();
+  });
 
   function renderHead() {
     const settings = getSettings();
@@ -160,7 +167,10 @@ export function openVoicePicker(dialog, { getSettings, getSources, loadLive, cho
     // A voice picked a moment ago shows as chosen until it's saved.
     const chosen = pending?.key ?? chosenKey(settings);
     const count = entries.length;
-    picker.update({ entries, chosen, prefs: previewPrefs(settings), note: loading && count < 2 ? 'Loading voices…' : '' });
+    const suggestion = availability && suggestPack(settings, availability.ready, availability.webGpu, navigator.onLine === false);
+    $('.dialog-offline').hidden = !suggestion;
+    if (suggestion) $('.dialog-offline').textContent = suggestion.label + ' is ready offline. Open Settings';
+    picker.update({ entries: withOfflineBadges(entries, availability), chosen, prefs: previewPrefs(settings), note: loading && count < 2 ? 'Loading voices…' : '' });
   }
 
   const render = () => {
@@ -189,11 +199,12 @@ export function openVoicePicker(dialog, { getSettings, getSources, loadLive, cho
   });
   $('.dialog-close').addEventListener('click', () => dialog.close());
   $('.dialog-done').addEventListener('click', () => dialog.close());
-  $('.dialog-change-engine').addEventListener('click', async () => {
+  async function changeEngine() {
     await flush();
     dialog.close();
     openSettings('voices');
-  });
+  }
+  $('.dialog-change-engine').onclick = $('.dialog-offline').onclick = changeEngine;
 
   render();
   function refresh() {
@@ -210,6 +221,16 @@ export function openVoicePicker(dialog, { getSettings, getSources, loadLive, cho
   }
   dialog.addEventListener('refresh', refresh);
   dialog.showModal();
+  async function scanOffline() {
+    const mine = ++scan;
+    const found = await offlineAvailability();
+    if (mine !== scan || !dialog.open) return;
+    availability = found;
+    renderList();
+  }
+  scanOffline();
+  doc.defaultView.addEventListener('online', scanOffline);
+  doc.defaultView.addEventListener('offline', scanOffline);
   ($('.vp-list input:checked') || $('.vp-list input'))?.focus();
 
   function load() {
@@ -229,6 +250,9 @@ export function openVoicePicker(dialog, { getSettings, getSources, loadLive, cho
 
   return new Promise((resolve) => {
     dialog.addEventListener('close', async () => {
+      ++scan;
+      doc.defaultView.removeEventListener('online', scanOffline);
+      doc.defaultView.removeEventListener('offline', scanOffline);
       dialog.removeEventListener('refresh', refresh);
       picker.stopPreview();
       offEnded();

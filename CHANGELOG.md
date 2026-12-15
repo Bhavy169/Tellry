@@ -4,7 +4,13 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
-## 3.2.0 (unreleased)
+## 3.3.0 (unreleased)
+
+- **Read latest reply** in ChatGPT, Claude and Gemini, or the latest message in Discord. Assign the shortcut in Chrome. On Discord, read from a visible New divider.
+- **Chat settings** let you skip your messages, code blocks, citations and reasoning, or give each side its own English Kokoro voice. On supported AI sites you can opt into reading new replies automatically in the visible tab. Automatic reading and voice pairs use only in-browser voices.
+- **Offline voices** show which packs are ready in the voice chooser. Check the download size, available space and guidance for your device, then use a downloaded voice directly. You can block automatic model downloads separately from restricting speech to this device.
+
+### Also included from 3.2.0
 
 - **Offline voices** in Settings → Voices lets you download voice files in advance, check them without a connection, repair damaged files and free up space. Tellry now warns when the browser cannot save a model during playback.
 - **On-device only** keeps speech in this browser, including previews, site voices, backup voices and audio exports. It is off by default and stays on this device. Model downloads, opening online documents and optional settings sync still use the network.

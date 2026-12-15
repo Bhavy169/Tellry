@@ -4,6 +4,11 @@
 // one that doesn't match is evicted and downloaded once more; if the download doesn't match either,
 // loading fails. Kept free of the worker so it can be tested on its own.
 
+import { modelDownloadAllowed } from './on-device.js';
+
+// In extension contexts a caller omitting the worker bridge must still fail closed.
+const automaticDownload = () => globalThis.location?.protocol !== 'chrome-extension:' || modelDownloadAllowed();
+
 const HUB_HOSTS = new Set(['huggingface.co', 'hf.co']);
 // Caches earlier versions of Tellry and its libraries filled, keyed by "resolve/main" URLs. A file
 // found there is used only if it matches its pin, and is then moved to CACHE_NAME.
@@ -96,8 +101,12 @@ export async function readModelFile(res, entry, { signal, onChunk, countExcess =
 
 // Used directly by explicit downloads to avoid making a second Response copy for the caller.
 // Playback tolerates storage failures. An explicit download supplies a throwing onCacheError.
-export function createVerifiedLoader({ pins, fetch, caches, signal, onProgress = () => {}, onCacheError = () => {} }) {
+export function createVerifiedLoader({ pins, fetch, caches, signal, allowDownload = automaticDownload, onProgress = () => {}, onCacheError = () => {} }) {
   async function download(url, entry) {
+    signal?.throwIfAborted();
+    if ((await allowDownload()) !== true) {
+      throw Object.assign(new Error('Automatic voice downloads are blocked. Download this voice in Settings → Offline voices.'), { code: 'strict-offline' });
+    }
     signal?.throwIfAborted();
     const res = await fetch(url, signal ? { signal } : undefined);
     if (!res.ok) throw new Error(`couldn't download ${url.split('/').pop()} (HTTP ${res.status})`);
@@ -177,8 +186,8 @@ export function createVerifiedLoader({ pins, fetch, caches, signal, onProgress =
  * `onProgress` receives download progress in Transformers.js's shape. `onCacheError(error)`
  * reports a failed cache open or write. Return normally to keep playback working.
  */
-export function createVerifiedFetch({ pins, fetch, caches, isLocal = () => false, onProgress, onCacheError }) {
-  const verified = createVerifiedLoader({ pins, fetch, caches, onProgress, onCacheError });
+export function createVerifiedFetch({ pins, fetch, caches, allowDownload, isLocal = () => false, onProgress, onCacheError }) {
+  const verified = createVerifiedLoader({ pins, fetch, caches, allowDownload, onProgress, onCacheError });
   const inFlight = new Map(); // pinned URL -> Promise<Uint8Array>
 
   return async function verifiedFetch(input, init) {

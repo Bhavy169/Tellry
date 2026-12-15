@@ -49,9 +49,14 @@
         </header>
 
         <div class="group device-controls">
-          <label class="switch-row"><span>On-device only<span class="sub">Keep speech in this browser. Block cloud, server and system voices, including previews, backups and MP3 exports. Voice models may still download.</span></span><input type="checkbox" role="switch" id="on-device-only"></label>
+          <label class="switch-row"><span>On-device only<span class="sub">Keep speech in this browser. Block cloud, server and system voices, including previews, backups and MP3 exports. Enable Strict offline too to prevent automatic model downloads.</span></span><input type="checkbox" role="switch" id="on-device-only"></label>
+          <label class="switch-row"><span>Strict offline<span class="sub">Block automatic voice model downloads on this device. You can still download files below. Turn on On-device only to block remote speech.</span></span><input type="checkbox" role="switch" id="strict-offline"></label>
           <p id="device-voice-note" class="note" role="status" hidden></p>
           <div id="voice-downloads">
+            <div id="offline-offer" class="download-buttons" hidden>
+              <span class="note" role="status"></span>
+              <button type="button" class="btn small">Use this voice</button>
+            </div>
             <div id="cache-warning" role="status" hidden>
               Tellry couldn't save some voice files. Check your downloads before going offline.
               <button type="button" class="btn small dismiss">Dismiss</button>
@@ -60,16 +65,20 @@
               <summary>Offline voices <span id="download-total"></span></summary>
               <div class="downloads-body">
                 <p class="note">Save voices here before going offline. Keep this tab open until the download finishes. Clearing browser data can remove saved files.</p>
+                <p class="note" id="download-recommendation"></p>
+                <p class="note" id="download-metered" hidden>Data saver or a metered connection may be active. Downloads can use mobile data.</p>
                 <label for="download-pack">Voice or model</label>
                 <select id="download-pack" data-native></select>
                 <div class="download-facts">
                   <strong id="download-state" role="status"></strong>
                   <span id="download-size"></span>
                 </div>
+                <p class="note" id="download-storage"></p>
                 <p class="note" id="shared-note" hidden>These files are shared with other ready voices. Remove all to clear them together.</p>
                 <progress hidden max="1" aria-label="Voice files" id="download-progress"></progress>
                 <p class="note" id="download-notice" role="status"></p>
                 <div class="download-buttons">
+                  <button type="button" class="btn primary" id="download-use" hidden>Use this voice</button>
                   <button type="button" class="btn primary" id="download-action">Download now</button>
                   <button type="button" class="btn" id="download-cancel" hidden>Cancel</button>
                   <button type="button" class="btn" id="download-check">Check files</button>

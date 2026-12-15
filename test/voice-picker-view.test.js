@@ -3,12 +3,32 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { createVoicePicker, openVoicePickerDialog, autoPreviewHint, previewProblem } from '../src/voice-picker-view.js';
+import { withOfflineBadges } from '../src/voice-picker-host.js';
 import { catalogFor } from '../src/voice-catalog.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
 
 const models = JSON.parse(readFileSync(new URL('../src/models.json', import.meta.url), 'utf8'));
 const settings = { ...structuredClone(DEFAULT_SETTINGS), engine: 'kokoro' };
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('offline badges respect auto hardware and exact Kitten language and weights', () => {
+  const { window } = new JSDOM('<div></div>');
+  const host = window.document.querySelector('div');
+  const entries = catalogFor(settings, { engines: ['kokoro'], models });
+  const ready = new Set(['kokoro:wasm:af_heart', 'kitten:kitten-2-mini:ja:int4']);
+  const picker = createVoicePicker(host, { entries: withOfflineBadges(entries, { ready, webGpu: false }) });
+  assert.equal(host.querySelectorAll('.vp-ready').length, 1);
+  picker.update({ entries: withOfflineBadges(entries, { ready, webGpu: true }) });
+  assert.equal(host.querySelectorAll('.vp-ready').length, 0);
+  for (const [language, weights, match] of [['ja', 'int4', true], ['ja', 'int8', false], ['en', 'int4', false]]) {
+    const kitten = { model: 'kitten-2-mini', language, weights };
+    const voices = catalogFor({ ...settings, kitten }, { engines: ['kitten'], models });
+    assert.ok(voices.length);
+    const rows = withOfflineBadges(voices, { ready, webGpu: false });
+    assert.ok(rows.every((row) => !!row.readyOffline === match));
+  }
+  picker.destroy();
+});
 
 function page() {
   const { window } = new JSDOM('<!doctype html><body><div id="host"></div></body>', { pretendToBeVisual: true });

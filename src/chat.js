@@ -86,7 +86,19 @@ const SITES = [
 ];
 
 /** How a chat's text is read (text.js isSkipped): never a draft, a clipped copy or the site's labels. */
-export const readOptions = (site) => ({ skipEditable: true, skipClipped: true, exclude: site?.exclude ?? null });
+export function readOptions(site, prefs) {
+  if (!prefs) return { skipEditable: true, skipClipped: true, exclude: site?.exclude ?? null };
+  return {
+    skipEditable: true, skipClipped: true,
+    includeCode: !prefs.skipCode, includeCitations: !prefs.skipCitations,
+    exclude: [
+      site?.exclude,
+      prefs.skipCode && 'pre, [data-code-block], .code-block, code-block, [class*="codeContainer"]',
+      prefs.skipCitations && 'sup, [role="doc-noteref"], [data-citation], [data-testid*="citation"], .citation, .citation-container, citation-source, [data-source-index]',
+      prefs.skipReasoning && '[data-message-type="reasoning"], [data-testid*="thinking"], [data-testid*="reasoning"], .thinking, .reasoning, model-thoughts, thinking-panel, [data-is-thinking="true"]',
+    ].filter(Boolean).join(', ') || null,
+  };
+}
 
 /** The chat site `location` is on (one of SITES), or null. */
 export function chatSite(location) {
@@ -100,10 +112,9 @@ export function chatSite(location) {
  * page (behind a dialog, say, or a closed panel), and in a message being edited, are left out; so is
  * one inside another found.
  */
-export function messageBodies(doc, site) {
+export function messageBodies(doc, site, options = readOptions(site)) {
   if (!site) return [];
   const seen = new Set();
-  const options = readOptions(site);
   const cache = new Map();
   const bodies = site.bodies(doc).filter(({ el }) => {
     if (!el || seen.has(el)) return false;
@@ -111,5 +122,11 @@ export function messageBodies(doc, site) {
     return !inSkippedRegion(el, options, cache);
   });
   bodies.sort((a, b) => (a.el.compareDocumentPosition(b.el) & 4 /* FOLLOWING */ ? -1 : 1));
-  return bodies.filter(({ el }) => !bodies.some((other) => other.el !== el && other.el.contains(el)));
+  const visible = new Set(bodies.map(body => body.el));
+  return bodies.filter(({ el }) => {
+    for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+      if (visible.has(parent)) return false;
+    }
+    return true;
+  });
 }

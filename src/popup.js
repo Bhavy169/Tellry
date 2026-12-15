@@ -5,7 +5,8 @@ import { deviceVoice } from './on-device.js';
 // Every change is saved with updateSettings, one field at a time, so a settings page open in a tab
 // isn't overwritten. The popup follows changes made anywhere: settings, the reading state and the keys.
 
-import { getSettings, updateSettings, bringUpToDate } from './settings.js';
+import { getSettings, updateSettings, bringUpToDate, KOKORO_VOICES } from './settings.js';
+import { chatHost, chatKey, chatPreferences, readChatPrefs } from './chat-prefs.js';
 import { secrets, secretIdFor, withEngineKey, SecretsLockedError } from './secrets.js';
 import { keyVaultAdapter } from './key-vault-adapter.js';
 import { setUpKeyUnlock } from './key-unlock.js';
@@ -41,6 +42,7 @@ const $ = (selector) => document.querySelector(selector);
 let settings;
 let activeTab = null;
 let currentHost = '';
+let chatPrefs;
 let sleepTimer = null;
 let sleepTick = null;
 let readerState = null;
@@ -171,7 +173,8 @@ function renderReadActions() {
   $('#read-page').hidden = !selection;
   // Where a Google Doc's sentences are on its page can't be seen: the player offers its paragraphs.
   $('#pick').title = onDoc ? 'Choose a paragraph of the document to start from' : 'Click any sentence on the page to start there';
-  $('#read-row').classList.toggle('single', !selection);
+  $('#latest').hidden = !!selection || !chatHost(currentHost);
+  $('#read-row').classList.toggle('single', !selection && $('#latest').hidden);
   // While this tab is the one reading, "Now reading" is its control.
   $('#read-actions').hidden = !!readerState && readerState.tabId === activeTab?.id;
 }
@@ -184,6 +187,7 @@ async function startOnPage(mode) {
     showNotice("Chrome doesn't let extensions read this page. Open an ordinary web page and try again.");
     return;
   }
+  if (chatPrefs?.separate && mode !== 'selection') return dispatchRead(mode);
   const eff = effectiveSettings();
   const engine = eff.engine;
   if (showServerProblem()) return;
@@ -219,6 +223,10 @@ async function startOnPage(mode) {
     showAccessNotice(access.message, () => startOnPage(mode));
     return;
   }
+  return dispatchRead(mode);
+}
+
+async function dispatchRead(mode) {
   const reply = await chrome.runtime.sendMessage({ type: 'start-reading', tabId: activeTab.id, mode }).catch((error) => ({ error: error.message }));
   if (reply?.error) {
     const blocked = /cannot access|cannot be scripted|extensions gallery/i.test(reply.error);
@@ -299,9 +307,12 @@ function messagePrivacy({ engine, fallbacks }) {
 function renderVoice() {
   const eff = effectiveSettings();
   const privacy = $('#message-privacy');
-  privacy.textContent = messagePrivacy(eff);
+  const normalNotice = messagePrivacy(eff);
+  privacy.textContent = chatPrefs?.separate
+    ? 'Conversation playback uses two on-device Kokoro voices.' + (normalNotice ? ' Selections and exports still use your usual voice. ' + normalNotice : '')
+    : normalNotice;
   privacy.hidden = !privacy.textContent;
-  for (const button of [$('#read'), $('#read-page'), $('#pick')]) {
+  for (const button of [$('#read'), $('#read-page'), $('#pick'), $('#latest'), $('#unread')]) {
     if (privacy.hidden) button.removeAttribute('aria-describedby');
     else button.setAttribute('aria-describedby', privacy.id);
   }
@@ -500,6 +511,70 @@ const READER_PROBLEMS = {
   'needs-access': "Tellry can't see this page's text. Reload the page and try again.",
   'not-found': 'This tab has closed.',
 };
+
+async function setUpChat() {
+  const site = chatHost(currentHost);
+  if (!site) return;
+  const discord = site === 'discord';
+  const autoAllowed = !discord && !activeTab.incognito && activeTab.url.startsWith('https://');
+  const dialog = $('#chat-dialog');
+  const form = $('#chat-form');
+  const fields = form.elements;
+  const origins = ['https://' + currentHost + '/*'];
+  $('#chat-tools').hidden = false;
+  $('#latest').textContent = discord ? 'Read latest message' : 'Read latest reply';
+  $('#unread').hidden = !discord;
+  $('#latest').addEventListener('click', () => startOnPage('latest'));
+  $('#unread').addEventListener('click', () => startOnPage('unread'));
+  $('#discord-user').hidden = !discord;
+  $('#auto-section').hidden = !autoAllowed;
+  $('#chat-host').textContent = currentHost + ' · Saved on this device';
+  for (const field of [fields.mine, fields.reply]) {
+    for (const [id, name] of Object.entries(KOKORO_VOICES)) field.add(new Option(name, id));
+  }
+  const arm = () => {
+    if (autoAllowed && chatPrefs.auto) chrome.runtime.sendMessage({ type: 'arm-chat', tabId: activeTab.id }).catch(() => {});
+  };
+  chatPrefs = await readChatPrefs(currentHost).catch(() => chatPreferences(currentHost));
+  if (chatPrefs.separate) renderVoice();
+  arm();
+  function refresh() {
+    $('#chat-voices').hidden = !fields.separate.checked;
+    $('#chat-access').hidden = !autoAllowed || !fields.auto.checked;
+  }
+  $('#chat-options').addEventListener('click', () => {
+    for (const [key, value] of Object.entries(chatPrefs)) {
+      if (typeof value === 'boolean') fields[key].checked = value;
+      else fields[key].value = value;
+    }
+    $('#chat-status').textContent = '';
+    refresh();
+    dialog.showModal();
+  });
+  form.addEventListener('change', refresh);
+  $('#chat-cancel').addEventListener('click', () => dialog.close());
+  $('#chat-access').addEventListener('click', async () => {
+    const granted = await chrome.permissions.request({ origins }).catch(() => false);
+    $('#chat-status').textContent = granted ? 'Access granted. Save to enable automatic reading.' : 'Open Tellry on each visit instead.';
+  });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const values = {};
+    for (const field of fields) if (field.name) values[field.name] = field.type === 'checkbox' ? field.checked : field.value;
+    if (!autoAllowed) values.auto = chatPrefs.auto;
+    const prefs = chatPreferences(currentHost, values);
+    try {
+      await chrome.storage.local.set({ [chatKey(currentHost)]: prefs });
+      chatPrefs = prefs;
+      renderVoice();
+      arm();
+      dialog.close();
+      setStatus('Saved chat settings for ' + currentHost + '.');
+    } catch {
+      $('#chat-status').textContent = 'Could not save. Try again.';
+    }
+  });
+}
 
 function setUpPageTools() {
   const reader = $('#open-reader');
@@ -749,6 +824,7 @@ async function init() {
     $('#voice-dialog').dispatchEvent(new Event('refresh'));
   }, { shownFor: today });
 
+  await setUpChat();
   setUpPageTools();
   // Save as audio: the settings page quotes the page in this tab (Tellry may read it until it moves on).
   setUpExportEntry($('#save-audio'), {
@@ -769,7 +845,7 @@ async function init() {
   if (onDoc) words = 0;
   renderReadActions();
   // A voice that can't read yet says so in a banner above the buttons: drawn before they're shown.
-  await checkVoiceReady().catch(() => {});
+  if (!chatPrefs?.separate || words > 0) await checkVoiceReady().catch(() => {});
   await nowDrawn;
   clearTimeout(revealAnyway);
   reveal();

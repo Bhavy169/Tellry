@@ -1,3 +1,4 @@
+import { hasWebGpu, readyPackIds, readyVoice } from './model-downloads.js';
 import { IN_BROWSER_ENGINES } from './on-device.js';
 // Tellry's pages and the voice picker (voice-picker-view.js): which voices to offer, the lists that must be
 // loaded, previews through the background, and the fallback chain. A page (the popup, the settings
@@ -51,13 +52,27 @@ export async function choosable(settings, { keyState = () => secrets.state(), ac
   return { engines, servers, left };
 }
 
+export async function offlineAvailability() {
+  const [ready, webGpu] = await Promise.all([readyPackIds().catch(() => new Set()), hasWebGpu()]);
+  return { ready, webGpu };
+}
+
+export function withOfflineBadges(entries, availability) {
+  if (!availability?.ready.size) return entries;
+  const { ready, webGpu } = availability;
+  return entries.map((entry) => {
+    const { engine, options } = entry.target;
+    return readyVoice({ engine, [engine]: options }, ready, webGpu) ? { ...entry, readyOffline: true } : entry;
+  });
+}
+
 /** The entries to offer, the engine in use first. Resolves { entries, left }. */
 export async function pickerEntries(settings, { models = {}, lists = {}, ...options } = {}) {
   const { engines, servers, left } = await choosable(settings, options);
   const ordered = [...engines.filter((e) => e === settings.engine), ...engines.filter((e) => e !== settings.engine)];
   const entries = catalogFor(settings, { engines: ordered, models, lists })
     .filter((e) => e.engine !== 'localServer' || servers.has(e.target.profile));
-  return { entries, left };
+  return { entries: withOfflineBadges(entries, await offlineAvailability()), left };
 }
 
 /** A line naming the engines not offered, for under the list. */

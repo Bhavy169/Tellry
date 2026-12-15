@@ -499,7 +499,7 @@ function isSkipped(el, cache, options = {}) {
   const tag = el.tagName.toUpperCase();
   if (tag === 'IFRAME') {
     if (!options.includeIframes || !isReadableIframe(el)) skip = true;
-  } else if (SKIP_TAGS.has(tag)) {
+  } else if (SKIP_TAGS.has(tag) && !(tag === 'PRE' && options.includeCode) && !(tag === 'SUP' && options.includeCitations)) {
     skip = true;
   }
   if (!skip) {

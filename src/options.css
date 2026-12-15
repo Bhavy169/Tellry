@@ -55,6 +55,7 @@ body { background: var(--canvas); }
 .download-buttons, .download-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .download-facts { justify-content: space-between; font-size: 13px; }
 #download-size { color: var(--muted); }
+#offline-offer { margin-bottom: 10px; }
 #download-state.ready { color: var(--green-text); }
 #cache-warning { background: var(--warn-bg); border: 1px solid var(--warn-border); padding: 10px; border-radius: 8px; margin-bottom: 12px; }
 .group h3, .engine-picker h3 { font-family: 'Geist', system-ui, -apple-system, sans-serif; font-size: 15.5px; font-weight: 600; letter-spacing: -0.01em; }

@@ -62,6 +62,22 @@ function fakeNetwork(bodies) {
 
 const bytesOf = async (response) => new Uint8Array(await response.arrayBuffer());
 
+test('strict mode is checked after cache lookup for misses and repairs, even on an existing loader', async () => {
+  const net = fakeNetwork({ [PINNED_URL]: good });
+  const caches = fakeCaches();
+  let allowed = false;
+  const load = createVerifiedFetch({ pins, caches, fetch: net.fetch, allowDownload: async () => allowed });
+  await assert.rejects(load(MAIN_URL), { code: 'strict-offline' });
+  assert.deepEqual(net.calls, []);
+  allowed = true;
+  await load(MAIN_URL);
+  allowed = false;
+  assert.deepEqual(await bytesOf(await load(MAIN_URL)), good);
+  caches.stores.get(CACHE_NAME).set(PINNED_URL, evil);
+  await assert.rejects(load(PINNED_URL), { code: 'strict-offline' });
+  assert.deepEqual(net.calls, [PINNED_URL]);
+});
+
 test('a "main" URL is downloaded from the pinned commit, verified, and cached', async () => {
   const net = fakeNetwork({ [PINNED_URL]: good });
   const caches = fakeCaches();

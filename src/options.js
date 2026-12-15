@@ -1,3 +1,4 @@
+import { applyPack, hasWebGpu } from './model-downloads.js';
 import { mountDownloads } from './downloads-ui.js';
 import { deviceVoice, forSpeech } from './on-device.js';
 // The settings page, in a tab: a sidebar of sections (Voices, Reading, API keys, Shortcuts & help,
@@ -260,6 +261,7 @@ function fact(dd, text, notes = []) {
 function renderCards() {
   refreshDownloads?.();
   const restricted = !!settings.onDeviceOnly;
+  $('#strict-offline').checked = !!settings.strictOffline;
   $('#on-device-only').checked = restricted;
   $('#engine-filter').hidden = restricted;
   $('#device-voice-note').hidden = !restricted;
@@ -289,7 +291,7 @@ function renderCards() {
 // Choosing a card (the one in use too) goes through engine-choice.js, which saves the engine itself,
 // now or once Chrome grants access. The page then shows the engine as saved, never saving it: a
 // choice made meanwhile elsewhere (or on another card here) is the one shown.
-async function chooseEngine(next) {
+async function chooseEngine(next, applyLocalVoice) {
   if (!cards.has(next) || (settings.onDeviceOnly && !IN_BROWSER_ENGINES.has(next))) return;
   const ticket = ++latestChoice;
   // A card still waiting for Chrome's answer stops looking busy: this choice replaces it, and
@@ -302,6 +304,7 @@ async function chooseEngine(next) {
   let answer;
   try {
     answer = await chooseWithAccess(settings, next, {
+      applyLocalVoice,
       beforeAsk: () => {
         if (ticket === latestChoice) setEngineStatus(`Chrome is asking for access to ${serviceName(settings, next)}.`);
         return persistNow();
@@ -327,6 +330,7 @@ async function chooseEngine(next) {
   } else {
     setEngineStatus(`${name} chosen.${keyHint(next)}`);
   }
+  return answer.status === 'chosen';
 }
 
 // What a cloud engine just chosen still needs before it can read: its key entered, or the keys
@@ -559,8 +563,7 @@ function renderLocalSpecs() {
 // Auto runs Kokoro and Supertonic on WebGPU when the browser offers an adapter, as the voice worker
 // decides (local-worker.js useWebGpu), so the sizes shown are the ones that will download.
 async function detectWebGpu() {
-  const timeout = new Promise((resolve) => setTimeout(resolve, 1000, null));
-  webGpu = 'gpu' in navigator && !!(await Promise.race([navigator.gpu.requestAdapter().catch(() => null), timeout]));
+  webGpu = await hasWebGpu();
 }
 
 async function loadModels() {
@@ -1398,20 +1401,24 @@ async function init() {
   sources.models = await loadModels();
   const shownFor = new Date();
   today = shownFor;
-  refreshDownloads = mountDownloads($('#voice-downloads'), () => ({ settings: forSpeech(settings), webGpu }));
-  const device = $('#on-device-only');
-  device.addEventListener('change', async () => {
-    const enabled = device.checked;
-    device.disabled = true;
-    try {
-      await updateSettings((current) => { current.onDeviceOnly = enabled; });
-    } catch {
-      device.checked = !!settings.onDeviceOnly;
-      setStatus('Could not save on-device mode. Try again.', true);
-    } finally {
-      device.disabled = false;
-    }
+  refreshDownloads = mountDownloads($('#voice-downloads'), () => ({ settings: forSpeech(settings), webGpu }), async (pack, gpu) => {
+    await persistNow();
+    return chooseEngine(pack.engine, (fresh) => applyPack(fresh, pack.id, gpu));
   });
+  for (const [device, key] of [[$('#on-device-only'), 'onDeviceOnly'], [$('#strict-offline'), 'strictOffline']]) {
+    device.addEventListener('change', async () => {
+      const enabled = device.checked;
+      device.disabled = true;
+      try {
+        await updateSettings((current) => { current[key] = enabled; });
+      } catch {
+        device.checked = !!settings[key];
+        setStatus('Could not save this privacy setting. Try again.', true);
+      } finally {
+        device.disabled = false;
+      }
+    });
+  }
   buildCards();
   renderAll();
   drawn = true;

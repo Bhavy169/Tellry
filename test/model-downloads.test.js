@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { modelPacks, packForSettings } from '../src/model-downloads.js';
+import { applyPack, modelPacks, packForSettings, suggestPack } from '../src/model-downloads.js';
 import { CACHE_NAME, LEGACY_CACHES, resolvePin } from '../src/model-integrity.js';
 import { KITTEN2_MODELS, kitten2Files, kitten2Languages, kitten2Pins } from '../src/kitten2.js';
 import { DEFAULT_SETTINGS, KOKORO_VOICES, SUPERTONIC_VOICES } from '../src/settings.js';
@@ -52,6 +52,28 @@ test('catalogue covers the worker choices with unique IDs, exact sizes and pinne
   assert.equal(choose('system', {}), null);
 });
 
+test('choosing each pack selects its exact files and preserves both local restrictions', () => {
+  for (const pack of modelPacks()) {
+    const settings = { ...structuredClone(DEFAULT_SETTINGS), engine: pack.engine, onDeviceOnly: true, strictOffline: true };
+    applyPack(settings, pack.id);
+    assert.equal(packForSettings(settings, false), pack);
+    assert.equal(packForSettings(settings, true), pack);
+    assert.ok(settings.strictOffline && settings.onDeviceOnly);
+  }
+});
+
+test('offer only compatible ready alternatives when needed, without changing the main voice', () => {
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  const other = 'piper:' + settings.piper.voice;
+  const ready = new Set(['kokoro:webgpu:af_heart', other]);
+  assert.equal(suggestPack(settings, ready, false, false), null);
+  assert.equal(suggestPack(settings, ready, false, true).id, other);
+  settings.onDeviceOnly = true;
+  assert.equal(suggestPack(settings, ready, false, false).id, other);
+  assert.equal(suggestPack(settings, ready, true, true), null);
+  assert.equal(settings.engine, 'kokoro');
+});
+
 // Give a separate module instance tiny pins at the real catalogue paths. Restore the JSON
 // immediately. No production overrides for URLs, file names, or expected checksums are needed.
 const repo = 'onnx-community/Kokoro-82M-v1.0-ONNX';
@@ -97,6 +119,27 @@ function fixture() {
   };
   return { stores, calls, caches, fetch, ...tiny.createModelDownloads({ caches, fetch }) };
 }
+
+test('explicit downloads still work under strict offline using only catalogued URLs', async (t) => {
+  const old = { location: globalThis.location, chrome: globalThis.chrome };
+  t.after(() => Object.assign(globalThis, old));
+  globalThis.location = new URL('chrome-extension://test/options.html');
+  globalThis.chrome = { storage: { local: { get: async () => ({ settings: { strictOffline: true } }) } } };
+  const f = fixture();
+  await f.download(cpu.id);
+  assert.deepEqual(f.calls, cpu.files);
+});
+
+test('fast presence reads only keys and the verified size estimate counts shared files once', async () => {
+  const f = fixture();
+  await f.download(cpu.id);
+  const snapshot = await f.inspect();
+  assert.equal(row(snapshot, other).missingBytes, body(other.files.at(-1)).length);
+  const cache = await f.caches.open(CACHE_NAME);
+  const ready = await tiny.readyPackIds({ has: f.caches.has, open: async () => ({ keys: cache.keys }) });
+  assert.ok(ready.has(cpu.id));
+  assert.ok(!ready.has(gpu.id) && !ready.has(other.id));
+});
 
 test('inspect is read-only and offline, repair replaces only corrupt files and progress includes reused bytes', async () => {
   const f = fixture();

@@ -35,6 +35,30 @@ function harness() {
   return { host, workers, timers, fireTimers };
 }
 
+test('worker download checks use fresh host settings, never the speech snapshot or a site flag', async (t) => {
+  const old = globalThis.chrome;
+  t.after(() => { globalThis.chrome = old; });
+  let strictOffline = false;
+  globalThis.chrome = { storage: { local: { get: async () => ({ settings: { strictOffline } }) } } };
+  const { host, workers } = harness();
+  const pending = host.request({ engine: 'piper', options: { strictOffline: false, explicit: true } });
+  const check = () => new Promise((resolve) => workers[0].onmessage({ data: {
+    type: 'model-download-check', port: { postMessage: resolve, close() {} },
+  } }));
+  assert.equal(await check(), true);
+  strictOffline = true;
+  assert.equal(await check(), false);
+  globalThis.chrome = { runtime: { sendMessage: async (msg) => {
+    assert.deepEqual(msg, { target: 'background', type: 'model-download-allowed' });
+    return { allowed: true };
+  } } };
+  assert.equal(await check(), true);
+  globalThis.chrome.runtime.sendMessage = async () => undefined;
+  assert.equal(await check(), false);
+  workers[0].answer(1);
+  await pending;
+});
+
 const lastId = (worker) => worker.posted.filter((m) => m.type !== 'cancel').at(-1).id;
 
 test('the idle time comes from the setting in minutes, 0 meaning never', () => {

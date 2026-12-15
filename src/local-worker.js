@@ -37,6 +37,18 @@ const status = (text) => postMessage({ type: 'status', status: text });
 let reportProgress = null; // the download progress of the model being loaded
 const verifiedFetch = createVerifiedFetch({
   pins: PINS,
+  allowDownload: () => new Promise((resolve) => {
+    // A separate reply port bypasses the speech queue waiting for this file.
+    const { port1, port2 } = new MessageChannel();
+    const timeout = setTimeout(() => finish(false), 10000);
+    function finish(allowed) {
+      clearTimeout(timeout);
+      port1.close();
+      resolve(allowed === true);
+    }
+    port1.onmessage = ({ data }) => finish(data);
+    postMessage({ type: 'model-download-check', port: port2 }, [port2]);
+  }),
   fetch: self.fetch.bind(self),
   caches: self.caches,
   onCacheError: () => postMessage({ type: 'cache-error' }),

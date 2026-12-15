@@ -2,9 +2,9 @@
 // Cache Storage. A pack describes a playable combination, independent of how its files arrived.
 import MODEL_PINS from './model-pins.json' with { type: 'json' };
 import MODELS from './models.json' with { type: 'json' };
-import { DEFAULT_SETTINGS, KOKORO_VOICES, SUPERTONIC_VOICES, KITTEN_MODEL_NAMES } from './settings.js';
+import { DEFAULT_SETTINGS, KOKORO_VOICES, SUPERTONIC_VOICES, KITTEN_MODEL_NAMES, KITTEN_VOICES } from './settings.js';
 import { KITTEN_REPO } from './kitten.js';
-import { KITTEN2_MODELS, KITTEN_LEGACY_MODEL, kitten2Files, kitten2Languages, kitten2Pins } from './kitten2.js';
+import { chooseKittenLanguage, chooseKittenModel, chooseKittenWeights, KITTEN2_MODELS, KITTEN_LEGACY_MODEL, kitten2Files, kitten2Languages, kitten2Pins } from './kitten2.js';
 import {
   CACHE_NAME, LEGACY_CACHES, createVerifiedLoader, legacyUrl, pinnedUrl, readModelFile, resolvePin, withModelLock,
 } from './model-integrity.js';
@@ -71,6 +71,63 @@ export function packForSettings(settings, webGpu = false) {
     return packs.get(`kitten:${model}:${language}:${weights}`) ?? null;
   }
   return packs.get(`${engine}:${voice}`) ?? null;
+}
+
+// Called inside the engine choice transaction with fresh settings.
+export function applyPack(settings, id, webGpu = false) {
+  const { engine } = requirePack(id);
+  const [, key, variant, weights] = id.split(':');
+  if (engine === 'kitten') {
+    const next = chooseKittenModel(settings.kitten, key, KITTEN_VOICES);
+    settings.kitten = variant ? chooseKittenWeights(chooseKittenLanguage(next, variant), weights) : next;
+  } else if (engine === 'kokoro') {
+    Object.assign(settings.kokoro, { device: key, voice: variant });
+  } else {
+    settings[engine].voice = key;
+    if (engine === 'supertonic' && !webGpu && settings.supertonic.device === 'webgpu') settings.supertonic.device = 'auto';
+  }
+}
+
+// A fast hint only. The canonical cache contains files written after verification.
+// Legacy main URLs need a full check, and playback always verifies the bytes again.
+export async function readyPackIds(caches = globalThis.caches) {
+  if (!await caches?.has(CACHE_NAME)) return new Set();
+  const cache = await caches.open(CACHE_NAME);
+  const keys = new Set((await cache.keys()).map(({ url }) => url));
+  return new Set(modelPacks().filter((pack) => pack.files.every((url) => keys.has(url))).map((pack) => pack.id));
+}
+
+export function readyVoice(settings, ready, webGpu) {
+  const pack = packForSettings(settings, webGpu);
+  return !!pack && ready.has(pack.id) && (webGpu || settings[pack.engine]?.device !== 'webgpu');
+}
+
+export function suggestPack(settings, ready, webGpu, offline) {
+  if (!(offline || settings.onDeviceOnly || settings.strictOffline) || readyVoice(settings, ready, webGpu)) return null;
+  if (!offline && !settings.onDeviceOnly && !packForSettings(settings, webGpu)) return null;
+  const available = modelPacks().filter((p) => ready.has(p.id) && (webGpu || !p.id.startsWith('kokoro:webgpu:')));
+  const current = packForSettings(settings, webGpu);
+  const sameVariant = (p) => {
+    if (p.engine !== settings.engine) return false;
+    if (p.engine === 'kokoro') return p.id.endsWith(':' + settings.kokoro?.voice);
+    if (p.engine === 'kitten') return p.id.split(':')[2] === settings.kitten?.language;
+    if (p.engine === 'piper') return p.id.split('-')[0] === current?.id.split('-')[0];
+    return true;
+  };
+  return available.find(sameVariant) ?? available.find((p) => p.engine === settings.engine) ?? available[0] ?? null;
+}
+
+export async function hasWebGpu() {
+  if (!globalThis.navigator?.gpu) return false;
+  let timer;
+  try {
+    const timeout = new Promise((resolve) => { timer = setTimeout(resolve, 1000, null); });
+    return !!(await Promise.race([navigator.gpu.requestAdapter(), timeout]));
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function requirePack(id) {
@@ -151,6 +208,7 @@ export function createModelDownloads({ caches = globalThis.caches, fetch = globa
           const copies = snapshot.records.filter(({ url }) => pack.files.includes(url));
           return {
             id: pack.id, bytes: byteCount(copies), ready: snapshot.ready.includes(pack),
+            missingBytes: sum(pack.files.filter((url) => !snapshot.valid.has(url)), size),
             corrupt: copies.some(({ url }) => !snapshot.valid.has(url)),
             removableBytes: byteCount(removable(snapshot, [pack])),
           };
@@ -166,6 +224,7 @@ export function createModelDownloads({ caches = globalThis.caches, fetch = globa
       let loaded = 0;
       const load = createVerifiedLoader({
         pins, caches, fetch, signal,
+        allowDownload: () => true, // explicit action in the extension settings page only
         onCacheError(error) { throw error; },
         onProgress: chunkProgress(() => loaded, total, onProgress),
       });

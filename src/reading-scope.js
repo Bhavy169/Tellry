@@ -8,6 +8,7 @@
 // editor in part of the page, however large, is read by selecting its text).
 
 import { chatSite, messageBodies, readOptions } from './chat.js';
+import { chatScope } from './smart-chat.js';
 import { siteReadOptions, siteRoots, siteRule } from './site-rules.js';
 import { composedClosest, EDITABLE, extractBlocks, findContentRoot } from './text.js';
 
@@ -27,11 +28,15 @@ function chatFallback(doc) {
  * The page's own text: { blocks (text.js extractBlocks), roots, options (how they were read: see
  * text.js isSkipped), site (chat.js, or null), chat (whether its messages were found) }.
  */
-export function automaticText(doc = document, location = doc.defaultView?.location) {
+export function automaticText(doc = document, location = doc.defaultView?.location, prefs) {
   const site = chatSite(location);
   if (site) {
-    const options = readOptions(site);
-    const bodies = messageBodies(doc, site);
+    if (prefs) {
+      const scope = chatScope(doc, site, prefs);
+      if (scope.found || prefs.skipOwn || prefs.separate) return scope;
+    }
+    const options = readOptions(site, prefs);
+    const bodies = prefs ? [] : messageBodies(doc, site);
     const roots = bodies.length ? bodies : chatFallback(doc);
     return { blocks: extractBlocks(roots, options), roots, options, site, chat: bodies.length > 0 };
   }
