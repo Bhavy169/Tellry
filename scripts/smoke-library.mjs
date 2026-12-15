@@ -106,10 +106,12 @@ try {
         const { readerTranscript: t } = await chrome.storage.session.get('readerTranscript');
         return chrome.tabs.sendMessage(t.tabId, { type: 'listening', action: 'jump', readingId: t.readingId, index }, { frameId: 0 });
       }, index);
-      assert.ok(reply?.ok, reply?.error);
-      await panel.waitForFunction(index => Number(document.querySelector('.sp-sentence.is-active')?.dataset.sentence) === index, {}, index);
+      assert.ok(reply?.ok, 'Seek ' + i + ' to ' + index + ': ' + reply?.error);
+      await panel.waitForFunction(index => document.querySelector('#sp-status-pill').dataset.status === 'playing' &&
+        Number(document.querySelector('.sp-sentence.is-active')?.dataset.sentence) === index, {}, index);
       await until(async () => (await items())[0]?.anchor?.index === index, 'persisted seek');
       if (i === 10) baseline = await usage();
+      if (i % 10 === 0) console.log('Verified seeks:', i);
     }
     const growth = (await usage()).map((bytes, i) => bytes - baseline[i]);
     console.log('Retained JS heap change in bytes (Reader, panel)', growth);
@@ -147,7 +149,7 @@ try {
   assert.ok(await panel.evaluate(() => document.body.scrollWidth <= innerWidth));
   server.speech.length = 0;
   await panel.click('#sp-saved button.primary');
-  await until(() => server.speech.length, 'speech after browser restart');
+  await until(() => server.speech.length, 'speech after browser restart', { timeout: stress ? 60000 : 15000 });
   assert.ok(server.speech[0].startsWith(paused.text), 'resume must start with the paused sentence');
   console.log('PASS: resumed the paused sentence after restart');
   await panel.bringToFront();
