@@ -17,12 +17,12 @@ function keyStore() {
   return idbValue(KEY);
 }
 
-function encode(data) {
+export function encode(data) {
   let raw = '';
   for (let i = 0; i < data.length; i += 16384) raw += String.fromCharCode(...data.subarray(i, i + 16384));
   return btoa(raw);
 }
-function decode(value) {
+export function decode(value) {
   const raw = atob(value);
   const result = new Uint8Array(raw.length);
   for (let i = 0; i < result.length; i++) result[i] = raw.charCodeAt(i);
@@ -38,33 +38,49 @@ export function readingCipher(store, subtle = crypto.subtle) {
     return withLock(KEY, async () => {
       const existing = await store.get();
       if (existing) return existing;
-      if (!create) throw new Error('The reading data key is unavailable.');
+      if (!create) throw Object.assign(new Error('The device key for this reading data is missing. Keep the original Chrome profile and any backups.'), { code: 'missing-key' });
       const generated = await subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
       await store.set(generated);
       return generated;
     });
   }
-  async function seal(purpose, value) {
+  async function seal(purpose, value, deviceKey) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const cipher = await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: context(purpose) },
-      await key(true), bytes(JSON.stringify(value)));
+      deviceKey ?? await key(true), bytes(JSON.stringify(value)));
     return { format: VERSION, iv: encode(iv), ciphertext: encode(new Uint8Array(cipher)) };
   }
-  async function open(purpose, stored) {
+  async function open(purpose, stored, deviceKey) {
     if (!isSealed(stored)) {
       if (stored?.format || stored?.ciphertext || stored?.iv) throw new Error('Unreadable reading record.');
       return stored; // Existing, unencrypted record from 3.5 or earlier.
     }
+    const decryptKey = deviceKey ?? await key(false);
     try {
       const plain = await subtle.decrypt({ name: 'AES-GCM', iv: decode(stored.iv), additionalData: context(purpose) },
-        await key(false), decode(stored.ciphertext));
+        decryptKey, decode(stored.ciphertext));
       return JSON.parse(new TextDecoder().decode(plain));
     } catch {
-      throw new Error('Tellry could not unlock this reading record. Its stored copy has been left intact.');
+      throw Object.assign(new Error('Tellry could not unlock this reading record. Its stored copy has been left intact.'), { code: 'decrypt-failed' });
     }
   }
-  return { seal, open };
+  // A batch retains its key only for this operation. Verify every record
+  // against a second, persisted key read before replacing legacy data.
+  async function verifiedBatch(values) {
+    const writing = await key(true);
+    const entries = await Promise.all(Object.entries(values).map(async ([k, v]) => [k, await seal(k, v, writing)]));
+    const persisted = await key(false);
+    await Promise.all(entries.map(([k, v]) => open(k, v, persisted)));
+    return Object.fromEntries(entries);
+  }
+  async function batchReader() {
+    const reading = await key(false);
+    return (purpose, record) => open(purpose, record, reading);
+  }
+  return { seal, open, verifiedBatch, batchReader };
 }
+export const verifiedBatch = values => readingCipher(keyStore()).verifiedBatch(values);
+export const batchReader = () => readingCipher(keyStore()).batchReader();
 
 export const sealReading = (purpose, value) => readingCipher(keyStore()).seal(purpose, value);
 export const openReading = (purpose, stored) => readingCipher(isSealed(stored) ? keyStore() : null).open(purpose, stored);
@@ -79,16 +95,45 @@ export async function verifiedReading(purpose, value) {
 
 export function protectedQueue(store) {
   const purpose = 'reading-queue';
+  // A confirmation applies only to the record that failed to open. Keep the
+  // snapshot in this worker, never in a message or in persistent storage.
+  let failure;
   return {
     async get() {
       const stored = await store.get();
-      if (stored === undefined) return;
-      const state = await openReading(purpose, stored);
-      if (!isSealed(stored) && Array.isArray(state?.items)) await store.set(await verifiedReading(purpose, state));
+      if (stored === undefined) {
+        failure = undefined;
+        return;
+      }
+      const unreadable = () => {
+        const snapshot = JSON.stringify(stored);
+        if (failure?.snapshot !== snapshot) failure = { snapshot, id: crypto.randomUUID() };
+        throw Object.assign(new Error('Tellry could not read the saved queue. It has been left intact.'), {
+          code: 'queue-unreadable', recoveryId: failure.id,
+        });
+      };
+      let state;
+      try {
+        state = await openReading(purpose, stored);
+      } catch (error) {
+        // Storage and lock failures aren't evidence of an unreadable queue.
+        if (isSealed(stored) && !['missing-key', 'decrypt-failed'].includes(error.code)) throw error;
+        unreadable();
+      }
+      if (state?.version !== 1 || !Array.isArray(state.items)) unreadable();
+      failure = undefined;
+      if (!isSealed(stored)) await store.set(await verifiedReading(purpose, state));
       return state;
     },
     async set(state) {
       await store.set(await sealReading(purpose, state));
+      failure = undefined;
+    },
+    async resetUnreadable(id) {
+      if (!failure || id !== failure.id || JSON.stringify(await store.get()) !== failure.snapshot) return false;
+      await store.set(undefined);
+      failure = undefined;
+      return true;
     },
   };
 }

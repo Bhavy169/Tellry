@@ -170,6 +170,7 @@
             <div class="sp-tools">
               <button class="btn small ghost" id="sp-library-export" type="button">Back up library</button>
               <button class="btn small ghost" id="sp-library-import" type="button">Restore…</button>
+              <button class="btn small ghost" id="sp-library-reset" type="button" hidden>Reset unreadable library…</button>
               <input id="sp-library-file" type="file" accept=".json,application/json" hidden>
             </div>
           </div>
@@ -193,6 +194,21 @@
     <p class="note" role="status" id="sp-count"></p>
     <div id="sp-matches"></div>
     <button type="button" class="btn small" id="sp-more" hidden>More results</button>
+  </dialog>
+  <dialog id="sp-backup" aria-labelledby="sp-backup-title">
+    <form id="sp-backup-form" autocomplete="off">
+      <h2 id="sp-backup-title">Back up library</h2>
+      <p class="note" id="sp-backup-description">Includes titles, links, progress, collections, bookmarks and notes. Excludes offline text and API keys. Some private links may be omitted.</p>
+      <label id="sp-protect-label"><input id="sp-protect" type="checkbox" checked> Protect with a password</label>
+      <p class="note" id="sp-backup-hint"></p>
+      <label id="sp-password-label">Password<input type="password" id="sp-password" aria-describedby="sp-backup-hint" autocomplete="new-password" required></label>
+      <label id="sp-repeat-label">Confirm password<input type="password" id="sp-repeat" autocomplete="new-password" required></label>
+      <p id="sp-backup-error" class="sp-feedback error" role="alert"></p>
+      <div class="sp-tools">
+        <button type="button" class="btn small ghost" id="sp-backup-cancel">Cancel</button>
+        <button type="submit" class="btn small primary" id="sp-backup-submit">Download</button>
+      </div>
+    </form>
   </dialog>
   <dialog id="sp-organize" aria-labelledby="sp-organize-title">
     <form id="sp-organize-form">

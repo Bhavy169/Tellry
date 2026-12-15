@@ -1,5 +1,5 @@
 import { withLock } from './locks.js';
-import { sealReading, openReading, isSealed, verifiedReading } from './reading-crypto.js';
+import { sealReading, openReading, isSealed, verifiedBatch, batchReader } from './reading-crypto.js';
 
 // Saved explicitly, separate from automatic Recent positions. Never persist the
 // transcript, file bytes or excerpts here. Optional Reader text lives in IndexedDB.
@@ -24,7 +24,7 @@ export function libraryLink(raw) {
   return '';
 }
 
-// Reads never migrate or request the Library lock. Offline copies and backup
+// Metadata reads never migrate or request the Library lock. Offline copies and backup
 // merges already hold it. Reject unreadable records before making any edits.
 export async function libraryMetadata(storage) {
   return decodeMetadata((await storage.get(LIBRARY_KEY))[LIBRARY_KEY]);
@@ -32,7 +32,17 @@ export async function libraryMetadata(storage) {
 
 async function decodeMetadata(stored) {
   if (stored === undefined) return [];
-  const items = await openReading(LIBRARY_KEY, stored);
+  let items;
+  try {
+    items = await openReading(LIBRARY_KEY, stored);
+  } catch (error) {
+    // Only a failed unlock of our own format can offer recovery. Keep the
+    // exact record in memory so an old prompt cannot erase a replacement.
+    if (isSealed(stored) && ['missing-key', 'decrypt-failed'].includes(error.code)) {
+      error.unreadableLibrary = JSON.stringify(stored);
+    }
+    throw error;
+  }
   const ids = new Set();
   if (!Array.isArray(items)) throw new Error('Cannot read the saved library.');
   for (const item of items) {
@@ -43,22 +53,37 @@ async function decodeMetadata(stored) {
   return items;
 }
 
+export function resetUnreadableLibrary(storage, snapshot, clearCopies) {
+  return withLock(LIBRARY_KEY, async () => {
+    try {
+      await libraryMetadata(storage);
+    } catch (error) {
+      if (!snapshot || error.unreadableLibrary !== snapshot) throw error;
+      const keys = storage.getKeys ? await storage.getKeys() : Object.keys(await storage.get());
+      await clearCopies();
+      await storage.remove([LIBRARY_KEY, ...keys.filter(progressId)]);
+      return;
+    }
+    throw new Error('The library has changed. Check the saved items again.');
+  });
+}
+
 // A complete record (legacy, new or imported) includes completed. Split it
 // into metadata and a small independently authenticated position in one set.
 // Existing split records pass through without touching their positions.
 export async function writeLibrary(storage, items, removed) {
   const changes = {};
-  const metadata = await Promise.all(items.map(async item => {
+  const metadata = items.map(item => {
     if (!Object.hasOwn(item, 'completed')) return item;
     const { completed, anchor, progress, remaining, ...rest } = item;
     const key = progressKey(item.id);
-    changes[key] = await verifiedReading(key, { completed, anchor, progress, remaining, updated: item.updated });
+    changes[key] = { completed, anchor, progress, remaining, updated: item.updated };
     return rest;
-  }));
-  changes[LIBRARY_KEY] = await verifiedReading(LIBRARY_KEY, metadata);
+  });
+  changes[LIBRARY_KEY] = metadata;
   // Even if interrupted before cleanup, no position survives removal.
-  if (removed) changes[progressKey(removed)] = await sealReading(progressKey(removed), null);
-  await storage.set(changes);
+  if (removed) changes[progressKey(removed)] = null;
+  await storage.set(await verifiedBatch(changes));
   if (removed) await storage.remove(progressKey(removed));
 }
 
@@ -83,21 +108,33 @@ export function applyProgress(item, place) {
   Object.assign(item, place, { updated });
 }
 
-async function loadProgress(storage, items) {
+async function loadProgress(storage, items, tolerateDamage = false) {
   const split = items.filter(item => !Object.hasOwn(item, 'completed'));
   if (!split.length) return;
   const records = await storage.get(split.map(item => progressKey(item.id)));
+  const read = await batchReader();
   await Promise.all(split.map(async item => {
-    const place = await openProgress(item.id, records[progressKey(item.id)]);
-    if (!place) throw new Error('The saved item was removed.');
-    applyProgress(item, place);
+    const key = progressKey(item.id);
+    try {
+      const place = isSealed(records[key]) && await read(key, records[key]);
+      if (!place || typeof place.completed !== 'boolean') throw new Error('Cannot read saved progress.');
+      applyProgress(item, place);
+    } catch (error) {
+      if (!tolerateDamage) throw error;
+      // A display/backup view only. Never write this placeholder back.
+      item.progressUnavailable = true;
+      item.completed = false;
+    }
   }));
 }
 
-export async function libraryItems(storage) {
-  const items = await libraryMetadata(storage);
-  await loadProgress(storage, items);
-  return items.sort((a, b) => b.updated - a.updated);
+export function libraryItems(storage, { id, tolerateDamage = false } = {}) {
+  return withLock(LIBRARY_KEY, async () => {
+    const metadata = await libraryMetadata(storage);
+    const items = id === undefined ? metadata : metadata.filter(item => item.id === id);
+    await loadProgress(storage, items, tolerateDamage);
+    return items.sort((a, b) => b.updated - a.updated);
+  });
 }
 
 export function editLibrary(storage, id, action, data = {}) {
@@ -247,8 +284,15 @@ export function progressWriter(storage, changes) {
       await Promise.resolve();
       if (pending === batch) pending = null;
       const id = await libraryId(key);
-      ids ??= new Set((await libraryMetadata(storage)).map(item => item.id));
-      if (!ids.has(id)) return false;
+      if (!ids) {
+        ids = new Set((await libraryMetadata(storage)).map(item => item.id));
+        if (!ids.has(id)) return false;
+      } else if (!ids.has(id)) {
+        // A save in another tab can precede its storage notification.
+        const record = progressKey(id);
+        if (!(await storage.get(record))[record]) return false;
+        ids.add(id);
+      }
       return changeProgress(storage, id, completed, batch.entry);
     });
     return batch.write;

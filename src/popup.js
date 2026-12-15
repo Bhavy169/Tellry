@@ -860,7 +860,7 @@ async function init() {
   // The reading queue: web pages (and what a reader view shows) can be added.
   setUpQueue($('#queue'), {
     mode: 'popup',
-    privateWindow: !!activeTab?.incognito,
+    privateWindow: !activeTab || !!activeTab.incognito || !!chrome.extension?.inIncognitoContext,
     canAdd: canRead(activeTab) && (onReaderPage || /^https?:/.test(activeTab?.url ?? '')),
     setStatus,
     openSettings,

@@ -1,5 +1,6 @@
-import { libraryLink, libraryItems, editLibrary } from './library.js';
-import { MAX_BACKUP_BYTES, makeLibraryBackup, parseLibraryBackup, restoreLibrary } from './library-backup.js';
+import { libraryLink, libraryItems, libraryMetadata, editLibrary } from './library.js';
+import { makeLibraryBackup, restoreLibrary } from './library-backup.js';
+import { encryptLibrary, MAX_LIBRARY_FILE, readLibraryFile } from './library-file.js';
 
 // A Reader URL alone never starts speech. Only an explicit action in the
 // panel can request playback, on a matching, still-active document.
@@ -38,16 +39,89 @@ export function libraryActions(storage, feedback) {
   const file = $('#sp-library-file');
   const report = e => feedback(e.message, true);
   $('#sp-organize-cancel').onclick = () => dialog.close();
-  $('#sp-library-export').onclick = async () => {
-    if (!confirm('Download a plain-text JSON file with titles, web addresses, progress, collections, bookmarks and notes? Keep it private. Offline document text and API key settings are excluded. Some private links may be omitted.')) return;
+  const box = $('#sp-backup'), controls = $('#sp-backup-form'), protect = $('#sp-protect');
+  const password = $('#sp-password'), repeat = $('#sp-repeat'), submit = $('#sp-backup-submit');
+  const error = $('#sp-backup-error');
+  let pending = null, generation = 0;
+  function clear() {
+    generation++;
+    password.value = repeat.value = error.textContent = '';
+    pending = null;
+    submit.disabled = protect.disabled = password.readOnly = repeat.readOnly = false;
+  }
+  function configure() {
+    const restoring = !!pending;
+    const secure = restoring || protect.checked;
+    $('#sp-backup-title').textContent = restoring ? 'Unlock library backup' : 'Back up library';
+    $('#sp-backup-description').hidden = $('#sp-protect-label').hidden = restoring;
+    $('#sp-password-label').hidden = password.disabled = !secure;
+    $('#sp-repeat-label').hidden = repeat.disabled = restoring || !secure;
+    password.autocomplete = restoring ? 'current-password' : 'new-password';
+    $('#sp-backup-hint').textContent = restoring ? 'Enter the password you used for this backup.' :
+      secure ? 'Use at least 12 characters. Tellry cannot recover a forgotten password.' :
+      'Anyone who opens this file can read your library details. Keep it private.';
+    submit.textContent = restoring ? 'Unlock' : secure ? 'Download' : 'Download plain JSON';
+    password.value = repeat.value = error.textContent = '';
+  }
+  function open(unlock) {
+    clear();
+    pending = unlock;
+    protect.checked = true;
+    configure();
+    box.showModal();
+    password.focus();
+  }
+  protect.onchange = configure;
+  $('#sp-backup-cancel').onclick = () => box.close();
+  box.onclose = clear;
+  $('#sp-library-export').onclick = () => open(null);
+  async function restore(incoming) {
+    const existing = new Set((await libraryMetadata(storage)).map(item => item.id));
+    const count = incoming.filter(item => !existing.has(item.id)).length;
+    if (!count) return feedback('No new library items to restore.');
+    if (!confirm('Add ' + count + ' new saved item(s) from this backup? Existing items stay unchanged. Offline documents need to be reopened separately. Only restore files you trust.')) return;
+    const added = await restoreLibrary(storage, incoming);
+    feedback(added === 1 ? 'Restored one library item.' : 'Restored ' + added + ' library items.');
+  }
+  controls.onsubmit = async e => {
+    e.preventDefault();
+    if (submit.disabled) return;
+    const turn = generation;
+    const unlock = pending, secure = protect.checked;
+    submit.disabled = protect.disabled = password.readOnly = repeat.readOnly = true;
+    error.textContent = '';
     try {
-      const text = makeLibraryBackup(await libraryItems(storage));
+      if (unlock) {
+        const items = await unlock(password.value);
+        if (turn !== generation || !box.open) return;
+        box.close();
+        await restore(items);
+        return;
+      }
+      if (secure && password.value !== repeat.value) throw new Error('The passwords do not match.');
+      if (!secure && !confirm('Download an unencrypted JSON file with your library details?')) return;
+      const items = await libraryItems(storage, { tolerateDamage: true });
+      if (turn !== generation || !box.open) return;
+      if (items.some(item => item.progressUnavailable) &&
+          !confirm('Some saved positions are unreadable. Back up the library without those positions?')) return;
+      if (turn !== generation || !box.open) return;
+      const text = secure ? await encryptLibrary(items, password.value) : makeLibraryBackup(items);
+      if (turn !== generation || !box.open) return;
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-      a.download = 'tellry-library.json';
+      a.download = secure ? 'tellry-library-encrypted.json' : 'tellry-library.json';
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-    } catch (e) { report(e); }
+      box.close();
+    } catch (e) {
+      if (!box.open && unlock) return report(e);
+      if (turn !== generation || !box.open) return;
+      error.textContent = e.message;
+      password.focus();
+      password.select();
+    } finally {
+      if (turn === generation) submit.disabled = protect.disabled = password.readOnly = repeat.readOnly = false;
+    }
   };
   $('#sp-library-import').onclick = () => file.click();
   file.onchange = async () => {
@@ -55,14 +129,10 @@ export function libraryActions(storage, feedback) {
     file.value = '';
     if (!chosen) return;
     try {
-      if (chosen.size > MAX_BACKUP_BYTES) throw new Error('Choose a library backup up to 2 MiB.');
-      const incoming = parseLibraryBackup(await chosen.text());
-      const existing = new Set((await libraryItems(storage)).map(item => item.id));
-      const count = incoming.filter(item => !existing.has(item.id)).length;
-      if (!count) return feedback('No new library items to restore.');
-      if (!confirm('Add ' + count + ' new saved item(s) from this backup? Existing items stay unchanged. Offline documents need to be reopened separately. Only restore files you trust.')) return;
-      const added = await restoreLibrary(storage, incoming);
-      feedback(added === 1 ? 'Restored one library item.' : 'Restored ' + added + ' library items.');
+      if (chosen.size > MAX_LIBRARY_FILE) throw new Error('Choose a library backup up to 3 MiB.');
+      const backup = readLibraryFile(await chosen.text());
+      if (backup.unlock) open(backup.unlock);
+      else await restore(backup.items);
     } catch (e) { report(e); }
   };
   return item => {

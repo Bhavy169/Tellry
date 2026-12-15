@@ -4,11 +4,18 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
-## 3.6.0 (unreleased)
+## 3.6.1 (unreleased)
+
+- **Protect Library backups with a password.** Protection is on by default. You can still restore older plain JSON backups. Keep your password safe because Tellry cannot recover it.
+- **Recover saved items.** A damaged position no longer blocks the rest of the Library. If the Library or queue cannot be unlocked, you can reset it separately after confirmation. Resetting the Library also deletes offline copies.
+- **Keep the queue private.** Incognito windows cannot see or change the regular queue.
+- **More reliable upgrades and seeking.** Tellry checks encrypted copies before replacing older data and combines rapid position updates while keeping the last passage.
+
+### Also included from 3.6.0
 
 - **Choose whether to remember pages.** The popup offers a choice before saving new listening history. Change it or clear all recent positions under Settings → Reading. Saved items and bookmarks stay in Library.
 - **Private reading stays separate.** In Incognito, Tellry hides the title from media controls, leaves player placement temporary and turns off queue additions and audio exports.
-- **Protected on this device.** Tellry encrypts recent positions, the queue, Library records and offline document copies. It upgrades older records in place. Library backup files remain readable JSON.
+- **Protected on this device.** Tellry encrypts recent positions, the queue, Library records and offline document copies. It upgrades older records in place.
 - **Know where text goes.** Tellry asks before a backup system voice, cloud voice or custom server receives text for a reading, even if it is free. For online PDFs, use a direct HTTPS link or open a local copy.
 - **Faster listening.** Long first passages can start while the next clip loads. The player skips unused waveform work, measures less during highlighting and saves progress without rewriting the whole Library.
 - **Smaller download.** The PDF tools share their renderer and offline text recognition keeps all three CPU options without duplicate files.

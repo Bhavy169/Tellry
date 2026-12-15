@@ -87,8 +87,8 @@ async function legacyEntries(stored) {
   return result;
 }
 
-async function readAll(storage) {
-  const stored = (await storage.get(STORAGE_KEY))[STORAGE_KEY];
+async function readAll(storage, snapshot) {
+  const stored = (snapshot ?? await storage.get(STORAGE_KEY))[STORAGE_KEY];
   if (!stored) return Object.create(null);
   if (!isSealed(stored)) return legacyEntries(await openReading(STORAGE_KEY, stored));
   return Object.assign(Object.create(null), await openReading(STORAGE_KEY, stored));
@@ -109,11 +109,14 @@ export async function loadPosition(storage, key, automatic = false) {
   return (await readAll(storage))[await positionId(key)] || null;
 }
 
+const pendingPositions = new WeakMap();
 export function historyChoice(storage, enabled) {
+  pendingPositions.delete(storage);
   return withLock(LOCK, () => storage.set({ [HISTORY_KEY]: !!enabled }));
 }
 
 export function clearHistory(storage) {
+  pendingPositions.delete(storage);
   return withLock(LOCK, () => storage.remove(STORAGE_KEY));
 }
 
@@ -145,10 +148,23 @@ export function positionEntry(sentences, index, meta = null) {
 // Different web origins cannot share a Web Lock. Content scripts send just the
 // fingerprint and metadata to the worker. It and the side panel share this lock.
 export function writePosition(storage, key, entry, automatic = false) {
-  return withLock(LOCK, async () => {
+  const previous = pendingPositions.get(storage);
+  const mergeable = automatic && entry !== null;
+  if (mergeable && previous?.key === key) {
+    previous.entry = entry;
+    return previous.write;
+  }
+  const batch = { key, entry };
+  if (mergeable) pendingPositions.set(storage, batch);
+  else pendingPositions.delete(storage);
+  batch.write = withLock(LOCK, async () => {
+    await Promise.resolve();
+    if (pendingPositions.get(storage) === batch) pendingPositions.delete(storage);
+    entry = batch.entry;
     if (automatic && entry !== null && (await storage.get(HISTORY_KEY))[HISTORY_KEY] !== true) return false;
     key = await positionId(key);
-    const all = await readAll(storage);
+    const snapshot = await storage.get(STORAGE_KEY);
+    const all = await readAll(storage, snapshot);
     if (entry === null) {
       if (!Object.hasOwn(all, key)) return false;
       delete all[key];
@@ -157,9 +173,11 @@ export function writePosition(storage, key, entry, automatic = false) {
       const keys = Object.keys(all).sort((a, b) => (all[b]?.updatedAt ?? all[b]?.time ?? 0) - (all[a]?.updatedAt ?? all[a]?.time ?? 0));
       for (const old of keys.slice(MAX_PAGES)) delete all[old];
     }
-    await storage.set({ [STORAGE_KEY]: await sealReading(STORAGE_KEY, all) });
+    const seal = snapshot[STORAGE_KEY] && !isSealed(snapshot[STORAGE_KEY]) ? verifiedReading : sealReading;
+    await storage.set({ [STORAGE_KEY]: await seal(STORAGE_KEY, all) });
     return true;
   });
+  return batch.write;
 }
 
 export function savePosition(storage, key, sentences, index, meta = null) {

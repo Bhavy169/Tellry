@@ -271,13 +271,20 @@ async function openSidePanel({
 test('private panels block both queue inputs, and a regular panel checks the resolved tab again', async () => {
   for (const privateWindow of [true, false]) {
     const activeTab = { id: 8, windowId: 2, incognito: true, url: 'https://private.example.test/article' };
-    const sp = await openSidePanel({ activeTab, privateWindow });
+    const queueView = { active: false, current: null, items: [{ id: 'q', status: 'queued', url: 'https://regular.example/story' }] };
+    const sp = await openSidePanel({ activeTab, privateWindow, queueView });
     try {
       for (const selector of ['#sp-queue-add-tab', '#queue-url', '#queue-add-form button']) {
         assert.equal(sp.$(selector).disabled, privateWindow);
       }
       sp.$('#sp-queue-add-tab').click();
       if (privateWindow) {
+        for (const listener of sp.record.listeners) listener({ type: 'queue-changed', queue: queueView });
+        await wait();
+        assert.equal(sp.$('#sp-queue-badge').hidden, true);
+        assert.equal(sp.$('#sp-queue-badge').textContent, '');
+        assert.equal(sp.$('#panel-queue .queue-title'), null);
+        assert.ok(!sp.record.messages.some((msg) => msg.type === 'queue'));
         sp.$('#queue-url').value = activeTab.url;
         sp.$('#queue-add-form').dispatchEvent(new sp.window.Event('submit', { cancelable: true }));
       }

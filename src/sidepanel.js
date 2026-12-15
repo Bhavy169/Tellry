@@ -433,9 +433,13 @@ function renderRecent() {
   }
 }
 
-let recentGeneration = 0;
+let recentGeneration = 0, recentDirty = false;
+function refreshVisibleRecent() {
+  if (recentDirty && activeTabName === 'recent' && $('#sp-shelf').value === 'recent') refreshRecent();
+}
 async function refreshRecent() {
   if (privateWindow) return;
+  recentDirty = false;
   const generation = ++recentGeneration;
   const items = await listRecentPositions(12).catch(() => null);
   if (generation !== recentGeneration || !document) return;
@@ -487,6 +491,7 @@ async function openRecentItem(item, resumeTab) {
 function selectTab(tabName, { focus = false } = {}) {
   if (!SIDEPANEL_TABS.includes(tabName)) return;
   activeTabName = tabName;
+  refreshVisibleRecent();
   for (const name of SIDEPANEL_TABS) {
     const tab = $(`#tab-${name}`);
     const panel = $(`#panel-${name}`);
@@ -575,6 +580,7 @@ async function init() {
   $('#tab-icon-recent').innerHTML = icon('history');
 
   // Header & Now Playing listeners
+  $('#sp-shelf').addEventListener('change', refreshVisibleRecent);
   $('#sp-settings').addEventListener('click', () => chrome.runtime.openOptionsPage());
   $('#sp-toggle').addEventListener('click', () => sendControl({ action: 'toggle' }));
   $('#sp-prev').addEventListener('click', () => sendControl({ action: 'prev' }));
@@ -649,9 +655,6 @@ async function init() {
   addTab.disabled = !!privateWindow;
   if (privateWindow) addTab.title = ADD_PROBLEMS['private-queue'];
   else addTab.addEventListener('click', addCurrentTabToQueue);
-  chrome.runtime.onMessage.addListener((message) => {
-    if (message?.type === 'queue-changed' && message.queue) updateQueueBadge(message.queue);
-  });
 
   // Recent tab actions
   $('#sp-recent-list').addEventListener('click', async (event) => {
@@ -702,7 +705,8 @@ async function init() {
         }, () => {});
       }
       if (POSITIONS_KEY in changes) {
-        refreshRecent();
+        recentDirty = true;
+        refreshVisibleRecent();
       }
     }
   });
@@ -721,8 +725,7 @@ async function init() {
   renderTranscript();
 
   await Promise.all([
-    setUpQueue($('#panel-queue'), { mode: 'page', privateWindow }).catch(() => {}),
-    chrome.runtime.sendMessage({ type: 'queue', action: 'get' }).then(updateQueueBadge, () => {}),
+    setUpQueue($('#panel-queue'), { mode: 'page', privateWindow, onView: updateQueueBadge }).catch(() => {}),
     refreshRecent(),
   ]);
 }

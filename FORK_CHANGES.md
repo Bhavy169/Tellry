@@ -13,7 +13,7 @@ describes which behaviours still need a real account.
 
 ## Saved reading in 3.5.0
 
-- The Library can reopen a saved address with existing site access or load an explicitly kept Reader document. The active page and saved sentence are checked before playback. Collections, progress and time remaining travel in a separate JSON backup with bookmark metadata.
+- The Library can reopen a saved address with existing site access or load an explicitly kept Reader document. The active page and saved sentence are checked before playback. Collections, progress and time remaining travel in a separate backup with bookmark metadata. In 3.6.1, backups default to password protection and still accept plain JSON. A damaged position no longer prevents other items from opening.
 - Reader stores optional copies in extension IndexedDB, separately from library metadata. Removing the item deletes the saved text. A user can also delete just the text. Neither sync nor settings backups carry the library.
 
 ## Long-form listening in 3.4.0

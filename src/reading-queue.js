@@ -330,6 +330,16 @@ export function createReadingQueue({ store, env, lock = chainLock(), now = () =>
       return { ok: true };
     }),
 
+    // Cannot identify a player safely without the saved state. Discard only
+    // the confirmed unreadable record, under the same lock as normal edits.
+    clearUnreadable: (recoveryId) => lock(async () => {
+      if (!await store.resetUnreadable(recoveryId)) {
+        return { code: 'queue-changed', error: 'Check the queue again before clearing it.' };
+      }
+      env.broadcast?.(queueView(emptyState()));
+      return { ok: true };
+    }),
+
     /** Starts or resumes the queue: the current page if there is one, else the next. */
     play: () => transact(async (state, save) => {
       state.active = true;

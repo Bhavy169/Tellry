@@ -226,14 +226,18 @@ test('a typed key already on its way when the server moves is checked against th
   await page.keysShown('key-one');
   // Another page holds the key vault while it moves the server (as a restore does): the typed key,
   // sent as the field is left, waits for it.
-  let release;
-  const held = profile.locks.request('narro-secrets', () => new Promise((resolve) => { release = resolve; }));
+  const acquired = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const held = profile.locks.request('narro-secrets', () => {
+    acquired.resolve();
+    return release.promise;
+  });
+  await acquired.promise;
   page.type('#local-key', 'key-typed');
   page.leave('#local-key');
-  await wait(20);
   const stored = profile.local.data.get('settings');
   await profile.local.set({ settings: { ...stored, localServer: { ...stored.localServer, baseUrl: ELSEWHERE }, localServerProfiles: stored.localServerProfiles.map((p) => (p.id === 'p1' ? { ...p, baseUrl: ELSEWHERE } : p)) } });
-  release();
+  release.resolve();
   await held;
   await wait(200);
   assert.notEqual(await profile.keyStore.get(P1), 'key-typed', 'not saved for the new address');

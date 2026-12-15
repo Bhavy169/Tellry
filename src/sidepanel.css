@@ -49,6 +49,13 @@ dialog header, #sp-search { display: flex; align-items: center; justify-content:
 #sp-library-controls, #sp-organize-form, #sp-organize-form label { display: grid; gap: 8px; min-width: 0; }
 #sp-library-controls > *, #sp-organize-form input { width: 100%; min-width: 0; }
 #sp-organize-form .sp-tools { justify-content: flex-end; }
+#sp-backup-form, #sp-backup-form label:not([hidden]) { display: grid; min-width: 0; gap: 6px; }
+#sp-backup-form { gap: 12px; }
+#sp-backup-form #sp-protect-label:not([hidden]) { display: flex; align-items: center; gap: 8px; }
+#sp-backup-form input[type=password] { min-width: 0; width: 100%; }
+#sp-backup-form p { margin: 0; overflow-wrap: anywhere; }
+#sp-backup-form .sp-tools { justify-content: flex-end; }
+#sp-backup-form input:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 #sp-saved progress { width: 100%; height: 6px; accent-color: var(--green); }
 #sp-saved .sp-recent-item { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
 #sp-saved .sp-recent-title { margin: 0; }

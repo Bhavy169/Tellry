@@ -13,7 +13,10 @@ function open(idb) {
       request.onupgradeneeded = () => request.result.createObjectStore(STORE);
       request.onsuccess = () => {
         const db = request.result;
-        db.onversionchange = () => { db.close(); openDbs.delete(idb); };
+        const evict = () => { if (openDbs.get(idb) === opening) openDbs.delete(idb); };
+        db.onclose = evict;
+        db.onversionchange = () => { db.close(); evict(); };
+        if (openDbs.get(idb) !== opening) { db.close(); return; }
         resolve(db);
       };
       request.onerror = () => reject(request.error);
@@ -28,9 +31,19 @@ function open(idb) {
 /** { get(), set(value) } for the value under `key`. */
 export function idbValue(key, { idb = globalThis.indexedDB } = {}) {
   const run = async (mode, operation) => {
-    const db = await open(idb);
+    const opening = open(idb);
+    const db = await opening;
+    let tx;
+    try {
+      tx = db.transaction(STORE, mode);
+    } catch (error) {
+      // A closed connection can race with onclose. Retry only creation of
+      // the transaction, never an operation that could already have run.
+      if (error.name !== 'InvalidStateError') throw error;
+      if (openDbs.get(idb) === opening) openDbs.delete(idb);
+      tx = (await open(idb)).transaction(STORE, mode);
+    }
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE, mode);
       const request = operation(tx.objectStore(STORE));
       tx.oncomplete = () => resolve(request.result);
       tx.onerror = () => reject(tx.error);

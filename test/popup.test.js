@@ -173,6 +173,12 @@ test('Incognito keeps private documents out of the shared reader, queue and audi
     assert.equal(page.$('#' + id).disabled, true);
     assert.match(page.$('#' + id).title, /Incognito/);
   }
+  const queue = { items: [{ id: 'q', status: 'queued', url: 'https://regular.example/story' }] };
+  for (const listener of page.record.listeners) listener({ type: 'queue-changed', queue });
+  await wait();
+  assert.match(page.$('#queue-count').textContent, /Incognito/);
+  assert.equal(page.$('#queue .queue-title'), null);
+  assert.ok(!page.record.messages.some((msg) => msg.type === 'queue'));
   page.$('#read').click();
   await wait();
   assert.deepEqual(starts(page), [{ type: 'start-reading', tabId: 7, mode: 'toggle' }]);
