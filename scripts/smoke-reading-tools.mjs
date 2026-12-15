@@ -63,6 +63,7 @@ try {
   await settings.click('#profile-apply');
   await settings.waitForFunction(() => document.querySelector('#profile-status').textContent === 'Evening study applied.');
   assert.equal((await read()).rate, 0.9);
+  assert.equal(await settings.$eval('#reading-profiles .cs-value', el => el.textContent), 'Evening study');
   console.log('Profile applied, saved locally, undone and restored after reload.');
   await settings.click('#tab-listening');
   await settings.waitForSelector('#section-listening-rule-find', { visible: true });
@@ -75,6 +76,61 @@ try {
   await photo(settings, 'dictionary');
   assert.deepEqual(await settings.$$eval('#section-listening .ls-list input[type=text]', inputs => inputs.map(i => i.value)), ['API', 'A P I']);
   console.log('A pronunciation was added and found by its spoken text.');
+  await settings.focus('#find-setting');
+  await settings.keyboard.press('/');
+  await settings.waitForSelector('#settings-search[open]');
+  await settings.keyboard.type('ocr');
+  await settings.keyboard.press('ArrowDown');
+  await settings.keyboard.press('Enter');
+  await settings.waitForFunction(() => document.activeElement?.parentElement?.querySelector('#ocr-language') && location.hash === '#reading');
+  await settings.select('#ocr-language', 'fra');
+  assert.equal(await settings.evaluate(() => localStorage.getItem('tellry.ocrLanguage')), 'fra');
+  await settings.setViewport({ width: 360, height: 760 });
+  await settings.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }, { name: 'prefers-reduced-motion', value: 'reduce' }]);
+  await settings.evaluate(() => window.scrollTo(0, 0));
+  const fits = page => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  assert.ok(await fits(settings), 'the narrow settings page fits');
+  await photo(settings, 'narrow');
+  await settings.click('#find-setting');
+  await settings.type('#settings-search input', 'reading');
+  await photo(settings, 'search');
+  await settings.keyboard.press('Escape');
+  assert.equal(await settings.evaluate(() => document.activeElement.id), 'find-setting');
+  await reader.bringToFront();
+  await reader.setViewport({ width: 360, height: 760 });
+  await reader.click('#reader-focus');
+  assert.ok(await fits(reader), 'the narrow reader fits');
+  await photo(reader, 'focus');
+  await reader.keyboard.press('Escape');
+  assert.equal(await reader.evaluate(() => document.activeElement.id), 'reader-focus');
+  await reader.focus('#skip-reader');
+  await reader.keyboard.press('Enter');
+  assert.equal(await reader.evaluate(() => document.activeElement.id), 'reader-article');
+  assert.ok(await fits(reader), 'reader with toolbar fits');
+  console.log('Keyboard search, OCR setting, narrow layouts, focus mode and skip to text passed.');
+  for (const [code, lang, sentence] of [
+    ['fra', 'fr', 'Le jardin est magnifique.'],
+    ['deu', 'de', 'Der Garten ist wunderschön.'],
+    ['spa', 'es', 'El jardín es muy bonito.'],
+    ['eng', 'en', 'The garden is beautiful.'],
+  ]) {
+    await settings.select('#ocr-language', code);
+    const result = await reader.evaluate(async text => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 780;
+      canvas.height = 120;
+      const context = canvas.getContext('2d');
+      context.fillStyle = 'white';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.fillStyle = 'black';
+      context.font = '44px Arial, sans-serif';
+      context.fillText(text, 20, 76);
+      return chrome.runtime.sendMessage({ type: 'ocr-page-image', dataUrl: canvas.toDataURL(), requestId: crypto.randomUUID() });
+    }, sentence);
+    assert.equal(result.lang, lang, result.error);
+    assert.ok(result.text.toLowerCase().includes(sentence.split(' ')[1].toLowerCase()), result.text);
+    console.log('Recognised ' + lang + ' sample with packaged OCR.');
+  }
 } finally {
   await extension.close();
 }

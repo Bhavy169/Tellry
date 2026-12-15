@@ -18,6 +18,39 @@ body { background: var(--canvas); }
 .side .wordmark { padding: 2px 10px 6px; font-size: 18px; }
 .wordmark-sub { font: 500 13.5px/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: 0; color: var(--muted); }
 .side-tabs { display: grid; gap: 3px; }
+#find-setting { justify-content: space-between; gap: 12px; color: var(--muted); }
+#find-setting kbd { color: var(--fg); font: inherit; }
+#settings-search {
+  width: min(500px, 94vw); max-height: 88vh; margin: auto; padding: 20px;
+  background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 18px; box-shadow: var(--shadow);
+}
+#settings-search[open] { display: grid; gap: 10px; grid-template-rows: auto auto auto auto minmax(0,1fr); }
+#settings-search::backdrop { background: rgb(0 0 0 / 42%); }
+#settings-search h2 { font-size: 18px; }
+.search-results { display: grid; max-height: 48vh; overflow-y: auto; gap: 3px; }
+.search-results button {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px;
+  text-align: left; font-weight: 550; border: 0; border-radius: 8px; background: transparent; color: inherit; cursor: pointer;
+}
+.search-results button span { color: var(--muted); font-weight: 400; font-size: 12px; }
+.search-results button:is(:hover,:focus-visible) { background: var(--canvas); }
+.search-results button:focus-visible { outline: 2px solid var(--green-text); outline-offset: -2px; }
+.panel :is(h2,h3,div)[tabindex="-1"]:focus-visible { outline: 2px solid var(--green-text); outline-offset: 3px; }
+@media (max-width: 860px) {
+  .settings .side { grid-template-columns: minmax(0, 1fr) auto; }
+  .side .wordmark { grid-column: 1; }
+  #find-setting { grid-column: 2; justify-self: end; }
+  .side-tabs { grid-column: 1 / -1; min-width: 0; }
+}
+@media (max-width: 420px) {
+  .side .wordmark-sub, #find-setting kbd { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings *, #settings-search * { animation: none !important; transition: none !important; scroll-behavior: auto; }
+}
+@media (forced-colors: active) {
+  .search-results button:focus-visible, .panel [tabindex="-1"]:focus-visible { outline-color: Highlight; }
+}
 .side-tabs [role=tab] {
   display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 11px; text-align: left;
   border: 1px solid transparent; border-radius: 9px; background: none; color: var(--fg); cursor: pointer; white-space: nowrap;

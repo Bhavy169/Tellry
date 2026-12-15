@@ -130,6 +130,12 @@ a small Piper voice needs about as much as Kokoro. Kokoro and Supertonic use Web
 
 ### Reading
 
+- **Find a setting.** Press `/` in Settings, type a topic and press Enter. Use the arrow keys to choose another result. Escape closes search.
+- **Reading profiles.** Settings → Reading offers Audiobook, Study, Research and Speed reading. Apply a profile to change the speed, scrolling, highlights and skip rules together. Save up to 20 named profiles on this computer. Your voice and pronunciation dictionary stay the same. Undo restores the previous choices until you edit those settings or close the page.
+- **Pronunciation dictionary.** In Settings → Listening, search either spelling, edit the rules and move them up or down. Rules run in order. Export all rules to JSON or review an import before appending it. The dictionary holds up to 200 rules.
+- **Reader view.** Focus mode keeps the text and playback controls in view. Escape brings the toolbar back. When a document has no language tag, Tellry asks Chrome to identify the language from a short sample. A matching downloaded voice can be set as the default with one click.
+- **PDF layout.** For PDFs with text, review the column order and skip repeated margins, small-print footnotes, bracketed citations or a reference section. These are estimates. Use Restore original if text goes missing. Applying changes stops playback and rebuilds the text for this view. Scans and very large layouts may have no layout controls.
+
 - **Side panel.** Open it from the popup or right-click menu. Click a sentence, find a phrase anywhere in the loaded reading or jump to a heading, EPUB chapter or PDF page. The transcript follows playback through long books. Time left and 10, 15 or 30 second jumps are estimates at your current speed. System voices jump to sentence boundaries.
 - **Library.** Choose Save or add a named Bookmark during a full reading. Open Library → Saved items to see progress and estimated time left, group items into collections or search titles, bookmarks and notes. Choose Resume or a bookmark to reopen a saved read. If a page needs access or the passage has changed, check it and use the toolbar. Selections, screen captures and Kindle pages cannot be bookmarked.
 - **Keep offline.** In Reader view you can choose to save the extracted text of a local document or paste in this Chrome profile. You can remove the copy under Manage item without losing bookmarks. Otherwise, reopen the file yourself or paste the same text with its original title. Your chosen voice still receives the text. Use a downloaded in-browser voice to listen offline.
@@ -188,7 +194,7 @@ a small Piper voice needs about as much as Kokoro. Kokoro and Supertonic use Web
 
 ## Install
 
-Tellry 3.6.1 requires Chrome 147 or newer.
+Tellry 4.0.0 requires Chrome 147 or newer.
 
 Install [Tellry from the Chrome Web Store](https://chromewebstore.google.com/detail/oldghehkhfmajhkcldgidjecopckgjdl)
 or load it as an unpacked extension using the steps below. Either download a release, which needs nothing else, or build it yourself. The voices
@@ -314,7 +320,7 @@ Kindle Cloud Reader shows book pages as images rather than text, so on `read.ama
 - At the end of a page, Tellry presses Kindle's **Next page** button and keeps reading. It can turn the page slightly early, while the page's last sentence is still playing, so there's no pause. Both behaviours can be switched off in the settings.
 - A sentence split across a page turn or a column break is spoken once, in full.
 - Reading continues if the Kindle tab is hidden behind another window. If Kindle doesn't draw the next page while hidden, Tellry waits until the tab is visible again.
-- OCR currently supports English only. Decorative fonts, very small text and illustrations reduce accuracy.
+- Choose English, French, German or Spanish under Settings → Reading → Offline text recognition. All four languages are included. Decorative fonts, very small text and illustrations reduce accuracy.
 
 > Tellry is an independent project. It isn't affiliated with or endorsed by Amazon. Kindle is a
 > trademark of Amazon.com, Inc. Tellry only reads pages you have open yourself, but automated use of

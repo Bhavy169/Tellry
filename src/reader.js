@@ -53,6 +53,25 @@ const spacing = $('#reader-spacing');
 const letters = $('#reader-letters');
 const say = (text) => { status.textContent = text; };
 const offerVoice = languageOffer($('#reader-language'), say);
+const focusButton = $('#reader-focus');
+const skip = $('#skip-reader');
+skip.onclick = () => {
+  article.focus({ preventScroll: true });
+  article.scrollIntoView({ block: 'start' });
+};
+function setFocusMode(on) {
+  $('#reader-options').open = false;
+  document.body.classList.toggle('reading-focus', on);
+  focusButton.textContent = on ? 'Exit focus mode' : 'Focus mode';
+  focusButton.focus({ preventScroll: true });
+}
+focusButton.onclick = () => setFocusMode(!document.body.classList.contains('reading-focus'));
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]') ||
+      !document.body.classList.contains('reading-focus')) return;
+  event.preventDefault();
+  setFocusMode(false);
+});
 
 // Why there's no text, when the service worker opened this page to say so (see background.js).
 const PROBLEMS = {
@@ -212,6 +231,7 @@ async function show(doc, { source = '', heading = true } = {}) {
     where.title = source;
   }
   read.disabled = false;
+  skip.hidden = focusButton.hidden = false;
   showState(session[READER_STATE_KEY]);
 }
 

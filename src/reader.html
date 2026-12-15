@@ -13,6 +13,7 @@
 <body>
   <!-- The controls are in <nav> and the messages in <aside>: Tellry never reads those aloud. -->
   <nav class="reader-bar" aria-label="Reader view" lang="en" dir="ltr">
+    <button type="button" class="secondary" id="skip-reader" hidden>Skip to text</button>
     <span class="reader-brand"><img src="icons/tellry.svg" width="22" height="22" alt=""> <span>Tellry</span></span>
     <span class="reader-source" id="reader-source"></span>
     <span class="reader-actions">
@@ -63,6 +64,7 @@
           </fieldset>
         </div>
       </details>
+      <button type="button" class="secondary" id="reader-focus" hidden>Focus mode</button>
       <button type="button" class="primary" id="reader-read" disabled>Read aloud</button>
     </span>
   </nav>
@@ -140,7 +142,7 @@
     <button class="secondary" type="button" data-dismiss>Dismiss</button>
   </aside>
   <main class="reader-main">
-    <article class="reader-article" id="reader-article" dir="auto"></article>
+    <article class="reader-article" id="reader-article" tabindex="-1" dir="auto"></article>
   </main>
   <script type="module" src="reader.js"></script>
   <!-- Reads the page aloud, as on any other page: the floating player, highlights and ruler. -->
