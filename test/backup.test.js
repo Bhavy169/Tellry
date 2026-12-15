@@ -280,7 +280,7 @@ test('every setting is decided: on the list, a saved server\'s (only if chosen),
   const SERVERS = ['localServer.baseUrl', 'localServer.model', 'localServer.voice', 'localServer.voices', 'localServer.blend', 'localServerProfiles', 'activeLocalProfile'];
   const undecided = leaves.filter((path) => !Object.hasOwn(PREFERENCES, path) && !SERVERS.includes(path));
   // Restoring another computer's preferences must never turn off local speech protection.
-  assert.deepEqual(undecided, ['onDeviceOnly'], 'every other setting needs a portability decision');
+  assert.deepEqual(undecided, ['strictOffline', 'onDeviceOnly'], 'every other setting needs a portability decision');
   for (const path of Object.keys(PREFERENCES)) {
     assert.ok(leaves.includes(path), `${path} is a setting`);
     assert.doesNotMatch(path, /apiKey|key$/i, 'never a key');

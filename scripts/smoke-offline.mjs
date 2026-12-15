@@ -42,6 +42,8 @@ try {
   const read = () => page.evaluate(async () => (await chrome.storage.local.get('settings')).settings);
   assert.equal((await read()).engine, 'openai');
   assert.equal((await read()).onDeviceOnly, true);
+  await page.click('#strict-offline');
+  await page.waitForFunction(async () => (await chrome.storage.local.get('settings')).settings.strictOffline);
   for (const engine of ['openai', 'system', 'elevenlabs']) {
     const reply = await page.evaluate((engine) => chrome.runtime.sendMessage({
       type: 'preview', trigger: 'explicit', target: { engine, options: {} },
@@ -58,6 +60,8 @@ try {
   await page.click('#voice-downloads summary');
   await page.waitForFunction(() => document.querySelector('#download-state').textContent === 'Not downloaded');
   await page.select('#download-pack', pack.id);
+  assert.ok(await page.$eval('#download-size', node => node.textContent.length > 0));
+  assert.ok(await page.$eval('#download-recommendation', node => node.textContent.length > 0));
   await Promise.all([page.waitForRequest(pack.files[0]), page.click('#download-action')]);
   await page.click('#download-cancel');
   await waitFor('Not checked');
@@ -76,6 +80,20 @@ try {
   await page.click('#download-action');
   await waitFor('Ready offline');
   assert.deepEqual(requests.slice(3), [pack.files[0]]);
+  await page.click('#download-use');
+  await page.waitForFunction(async () => (await chrome.storage.local.get('settings')).settings.engine === 'kitten');
+  assert.equal((await read()).onDeviceOnly, true);
+  const popup = await run.browser.newPage();
+  try {
+    await popup.setViewport({ width: 360, height: 580 });
+    await popup.goto('chrome-extension://' + run.id + '/popup.html');
+    await popup.waitForSelector('#voice', { visible: true });
+    await popup.click('#voice');
+    await popup.waitForSelector('#voice-dialog .vp-ready', { visible: true });
+    if (process.env.TELLRY_SHOTS) await popup.screenshot({ path: join(process.env.TELLRY_SHOTS, 'tellry-offline-picker.png') });
+  } finally {
+    await popup.close();
+  }
   if (process.env.TELLRY_SHOTS) {
     for (const [width, value] of [[1100, 'light'], [390, 'dark']]) {
       await page.setViewport({ width, height: 820 });
@@ -90,7 +108,9 @@ try {
   await waitFor('Not downloaded');
   assert.equal(await page.evaluate(async (name) => (await (await caches.open(name)).keys()).length, CACHE_NAME), 0);
   await page.click('#on-device-only');
-  await page.waitForFunction(() => document.querySelector('.card[data-engine="openai"]').getAttribute('aria-checked') === 'true');
+  await page.waitForFunction(async () => !(await chrome.storage.local.get('settings')).settings.onDeviceOnly);
+  assert.equal((await read()).engine, 'kitten');
+  assert.equal((await read()).strictOffline, true);
   assert.equal((await read()).onDeviceOnly, false);
   assert.deepEqual(errors, []);
   console.log('PASS: privacy switch, saved choice, blocked previews, cancellation, offline verification, repair and removal');

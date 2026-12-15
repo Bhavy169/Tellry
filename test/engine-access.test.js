@@ -91,6 +91,23 @@ function browser(initial) {
   return { session, locks, permissions, store, clock, worker, page, settled, slot, flush: () => Promise.all(settled.splice(0)) };
 }
 
+test('a downloaded voice supersedes a pending grant and commits on fresh settings', async () => {
+  const b = browser();
+  const pending = choose(b, 'openai');
+  await tick();
+  const stale = b.store.current;
+  b.store.set((s) => { s.strictOffline = true; });
+  const result = await b.page().choose('piper', stale, {
+    applyLocalVoice(s) { s.piper.voice = 'chosen'; },
+  });
+  assert.equal(result.status, 'available');
+  b.permissions.prompts[0].allow();
+  await pending;
+  assert.equal(b.store.current.engine, 'piper');
+  assert.equal(b.store.current.piper.voice, 'chosen');
+  assert.equal(b.store.current.strictOffline, true);
+});
+
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 // A page choosing `engine` with its view of the settings; the promise never settles if the page is closed.
 const choose = (b, engine, view = b.store.current) => b.page().choose(engine, view);

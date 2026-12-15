@@ -11,6 +11,12 @@ The OpenAI and Gemini changes were checked against the providers' documentation 
 2026. The automated tests use synthetic data. [Cloud verification limits](#not-verified)
 describes which behaviours still need a real account.
 
+## Chat and offline controls in 3.3.0
+
+- The popup and Chrome shortcut can target the latest recognised reply. Discord unread reading requires a New divider. Targeted reads stay within the requested messages, even when later messages arrive.
+- Chat filters and optional Kokoro voice pairs use local per-host preferences. Automatic AI replies are opt-in, require a visible chat and an idle reader, and use in-browser speech without fallback. Normal visits use the toolbar grant. Future visits can use optional access to that site.
+- The voice chooser and settings show cached packs, a ready alternative when available, storage and connection guidance, and a way to select the pack directly. The new device-only Strict offline setting checks every automatic model fetch through the worker host. Manual downloads still verify files.
+
 ## Offline speech in 3.2.0
 
 Settings → Voices can download and verify in-browser voices ahead of time. Playback and explicit

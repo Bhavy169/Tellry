@@ -73,6 +73,15 @@ This switch stays on this device and is excluded from backups and sync. It canno
 already sent. Opening an online document, downloading a model, checking for updates and optional
 settings sync can still use the network.
 
+### Read a chat
+
+Open Tellry in ChatGPT, Claude or Gemini and choose **Read latest reply**. On Discord, choose **Read latest message** or **Read unread messages**. Unread reading needs Discord's New divider and reads only messages loaded after it. Tellry cannot retrieve older messages that the site has removed from the page. You can assign the latest-message shortcut at `chrome://extensions/shortcuts`.
+
+**Chat settings** apply to this site in this browser. Skip your own messages, code blocks, citations and reasoning independently. Discord may need your display name to identify your messages. Matching names can be ambiguous. The filters apply to normal reading, reader view and page exports. An explicit text selection still takes priority.
+
+- **Read new replies automatically** is off by default and available on the three AI chat sites. Open Tellry on each visit, or grant access to that site for future visits. It watches the visible conversation while Tellry is idle, waits for generation indicators to clear and the text to settle, and skips replies received in the background. Unrecognised layouts or a long pause in streaming can affect detection. Turn it off in Chat settings. You can revoke site access in Chrome.
+- Automatic reading uses an in-browser voice, with Kokoro if your chosen voice is remote. **Use different voices for each side** lets you pick two English Kokoro voices for conversation playback. Neither mode uses cloud backups. Manual reading without voice pairs, explicit selections, reader view and exports use your usual voice settings.
+
 ### Prepare voices for offline listening
 
 Open **Settings → Voices → Offline voices**. Choose the voice or model you plan to use and
@@ -80,7 +89,9 @@ press **Download now**. Keep the tab open. Cancelling keeps completed files for 
 **Check files** rechecks saved files against their expected sizes and hashes without using
 the network. **Ready offline** means the required files passed that check. Choose the matching
 language and weights for Kitten 2, or the matching CPU or WebGPU version for Kokoro.
-Downloading files does not change your reading voice.
+Choose **Use this voice** to switch to the downloaded pack. Downloading by itself leaves your voice unchanged. Chooser badges use the browser's cache inventory. Playback checks file integrity again.
+
+**Strict offline** blocks automatic model downloads and repairs on this device. It still allows manual downloads. Turn on **On-device only** as well to block remote speech. Neither switch stops a download already in progress, or disconnects the whole extension. Available storage is an estimate. Connection warnings depend on what your browser reports.
 
 The storage total counts model data, excluding browser overhead. Removing a voice preserves
 files needed by other ready voices. **Remove all** clears the listed voice files together.

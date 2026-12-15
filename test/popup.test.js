@@ -10,6 +10,24 @@ const controls = (page) => page.record.messages.filter((message) => message.type
 
 // --- Reading ---
 
+test('latest dispatches a targeted command and chat settings are local to the exact host', async () => {
+  const tab = { id: 7, url: 'https://chatgpt.com/c/test' };
+  const page = await openPage('popup.html', { tab, settings: { engine: 'kokoro' } });
+  await wait();
+  assert.equal(page.$('#latest').hidden, false);
+  assert.equal(page.$('#unread').hidden, true);
+  page.$('#chat-options').click();
+  const field = page.$('#chat-form').elements.auto;
+  assert.equal(field.checked, false);
+  field.click();
+  page.$('#chat-form button[type=submit]').click();
+  await wait();
+  assert.ok(page.record.messages.some(m => m.type === 'arm-chat' && m.tabId === 7));
+  page.$('#latest').click();
+  await wait();
+  assert.deepEqual(starts(page), [{ type: 'start-reading', tabId: 7, mode: 'latest' }]);
+});
+
 test('a remote HTTP server offers editing instead of requesting host access', async () => {
   const page = await openPage('popup.html', {
     settings: { engine: 'localServer', localServer: { baseUrl: 'http://192.168.1.20/v1' } },

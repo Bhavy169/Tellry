@@ -70,8 +70,8 @@ export async function requestEngineAccess(settings, engine = settings?.engine, {
  * first (that engine is the one saved); or { status: 'denied' | 'failed', message }, the engine in use
  * staying as it was. Either way, show the engine as saved; never save it from the page.
  */
-export async function chooseEngine(settings, engine, { beforeAsk } = {}) {
-  const answer = await engineAccess().choose(engine, settings, { beforeAsk });
+export async function chooseEngine(settings, engine, { beforeAsk, applyLocalVoice } = {}) {
+  const answer = await engineAccess().choose(engine, settings, { beforeAsk, applyLocalVoice });
   if (answer.status === 'available' || answer.status === 'granted') return { status: 'chosen' };
   if (answer.status === 'superseded') return { status: 'superseded' };
   return { status: answer.status, message: refusal(settings, engine, answer) };

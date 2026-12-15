@@ -3,6 +3,8 @@
 import { buildSentences, extractBlocks, isCompleteSentence, sentenceAt, sentencesIn, sentencesOf, trailingClosures } from './text.js';
 import { automaticText } from './reading-scope.js';
 import { chatSite } from './chat.js';
+import { chatKey, chatSettings, readChatPrefs } from './chat-prefs.js';
+import { chatScope, followReplies, speaker } from './smart-chat.js';
 import { anchored, relocate } from './rebind.js';
 import { readerBlocks } from './reader-doc.js';
 import { getSettings, GEMINI_VOICES, KITTEN_VOICES, KOKORO_VOICES, OPENAI_VOICES, SUPERTONIC_VOICES } from './settings.js';
@@ -90,6 +92,8 @@ function main() {
   };
   const isIncognito = () => !!chrome.extension?.inIncognitoContext;
   const pageHost = siteHostOf(location.href);
+  const chat = chatSite(location);
+  const preferences = () => readChatPrefs(location.hostname);
   const forThisPage = (raw) => resolveSettingsForHost(raw, pageHost);
   const spokenChunk = (sentences, start, end) => applySpeechRulesToChunk(sentences, start, end, state.settings?.speechRules);
   const spokenChunkMapped = (sentences, start, end) => applySpeechRulesToChunkMapped(sentences, start, end, state.settings?.speechRules);
@@ -582,19 +586,20 @@ function main() {
 
   // The page's own text (reading-scope.js: a chat's messages, or the article), as the reading list.
   // On a chat, only the end of its last message is checked for a sentence still being written.
-  function pageSentences(settings) {
-    const scope = automaticText(document, location);
+  function pageSentences(settings, prefs, mode) {
+    const scope = mode ? chatScope(document, chat, prefs, mode) : automaticText(document, location, prefs);
+    if (scope.error) throw Object.assign(new Error(scope.error), { code: 'no-text' });
     const dropped = [];
     const sentences = sentencesOf(scope.blocks, {
-      lang: pageLang(), skipIncompleteLast: settings.skipIncompleteLast, lastBlockOnly: scope.chat, dropped, ...scope.options,
+      lang: pageLang(), skipIncompleteLast: !mode && settings.skipIncompleteLast, lastBlockOnly: scope.chat, dropped, ...scope.options,
     });
     return { sentences, scope, dropped };
   }
 
-  function build() {
-    const { sentences, scope, dropped } = pageSentences(state.settings);
+  function build(prefs = state.scope?.prefs, mode = null) {
+    const { sentences, scope, dropped } = pageSentences(state.settings, prefs, mode);
     state.sentences = sentences;
-    state.scope = { selection: false, root: null, site: scope.site, chat: scope.chat, options: scope.options };
+    state.scope = { selection: false, root: null, site: scope.site, chat: scope.chat, options: scope.options, prefs, mode, href: location.href };
     state.heldBack = dropped.map((s) => s.text);
     pageChanged = false;
   }
@@ -668,7 +673,7 @@ function main() {
   // --- Where reading left off on this page ---
   // Gmail keeps the document alive across threads. Bind the reading to its original
   // thread, including while a cache lookup or the last voice event is outstanding.
-  const routed = usesFragmentRoute(location);
+  const routed = !!chat || usesFragmentRoute(location);
   let threadKey = null;
   const threadChanged = () => threadKey !== null && threadKey !== pageKey(location);
   // A local PDF's old key is removed while the refreshed text is being hashed.
@@ -758,7 +763,15 @@ function main() {
   const BLOCK_PAUSE_MS = 250; // silence between blocks of text
 
   // The voice reading: a backup's once one has taken over (its engine and speech settings, no key).
-  const readingSettings = () => (state.fallback && state.settings
+  function chatVoice(index) {
+    const scope = state.scope;
+    if (!scope?.chat || state.ocrMode) return null;
+    const root = state.sentences[index]?.root;
+    if (scope.prefs?.separate && root) return scope.prefs[speaker(root, chat, scope.prefs) || 'reply'];
+    return scope.mode === 'auto' ? 'local' : null;
+  }
+
+  const readingSettings = () => state.chatSettings || (state.fallback && state.settings
     ? { ...state.settings, engine: state.fallback.engine, [state.fallback.engine]: state.fallback.options }
     : state.settings);
   // System voices don't report playback progress, so they get one sentence per request.
@@ -833,11 +846,13 @@ function main() {
       return nextKindlePage();
     }
     // Reading on through a chat: what it says now after the sentence just read (refreshTail).
-    if (!first && i > 0 && followsChat()) {
+    if (!first && i > 0 && followsChat() && !state.scope.mode) {
       refreshTail(i - 1, { end: i >= state.sentences.length });
       if (state.stale) return;
     }
     if (i < 0 || i >= state.sentences.length) return finish();
+    const selectedVoice = chatVoice(i);
+    state.chatSettings = selectedVoice ? chatSettings(state.settings, selectedVoice) : null;
     // Jumps and Play after a paused clip can also cross the return boundary.
     if (state.sentences[i].blockIndex !== state.sentences[state.idx]?.blockIndex) goBackAt('paragraph');
     const quick = first || state.quick > 0;
@@ -879,6 +894,8 @@ function main() {
     // A Google Doc's text is the tab's that was open when it was read.
     if (docs && !state.ocrMode && !docsStillOpen()) return docsMoved();
     state.idx = i;
+    const localChat = chatVoice(i);
+    if (localChat !== selectedVoice) state.chatSettings = localChat ? chatSettings(state.settings, localChat) : null;
     // The clip's text must still be on the page as it was found, or be found again (rebind.js).
     if (isRanged() && !ensureBound(i, end)) return;
     state.stale = false;
@@ -900,7 +917,7 @@ function main() {
       reportTranscript({ truncated: state.transcriptTruncated });
     }
     highlight(i, { gentle: first });
-    if (first && !singleSentence()) {
+    if (first && !singleSentence() && !localChat) {
       // Jumping into a clip that's still cached (going back, say): play it from this sentence.
       const clip = await cachedClip(i);
       if (seq !== state.seq || state.status === 'paused' || expireThread()) return;
@@ -918,12 +935,14 @@ function main() {
     const startAt = start < i
       ? (chunkMap.parts.length ? spokenSentenceEndFraction(chunkMap, i - 1) : sentenceEndFraction(state.sentences, start, end, i - 1))
       : 0;
-    const prefetch = chunksFrom(state.sentences, end + 1, PREFETCH_CHUNKS, state.quick);
+    // Never prefetch across a speaker boundary, or through the default provider for local chat.
+    const prefetch = localChat ? [] : chunksFrom(state.sentences, end + 1, PREFETCH_CHUNKS, state.quick);
     const main = state.toMain;
     state.toMain = false;
     const lang = readingLang();
     state.chunk.audioKey = audioKey(lang);
     const res = await send({ type: 'speak', seq, text: spoken, prefetch, startAt, main, lang,
+      ...(localChat && { localChat }),
       ...(expectedFreeEngine && { expectedFreeEngine }) });
     if (res?.error && seq === state.seq) {
       if (res.code === 'disconnected') disconnected();
@@ -1240,7 +1259,7 @@ function main() {
     const read = (blocks, options) => sentencesOf(blocks, { lang: pageLang(), skipIncompleteLast: false, ...options });
     if (roots) return read(extractBlocks(roots, scope.options), scope.options);
     if (scope.selection) return read(extractBlocks(scope.root?.isConnected ? scope.root : document.body, scope.options), scope.options);
-    const text = automaticText(document, location);
+    const text = automaticText(document, location, scope.prefs);
     return read(text.blocks, text.options);
   }
 
@@ -1269,8 +1288,9 @@ function main() {
     checkTimer = 0;
     endAbsence();
     if (state.selectionOnly) {
+      const targeted = !!state.scope?.mode;
       stop();
-      ui.setInfo('The selected text changed. Select it again to read it.');
+      ui.setInfo(targeted ? 'The message changed. Read it again when it is ready.' : 'The selected text changed. Select it again to read it.');
       return;
     }
     state.stale = true;
@@ -1311,7 +1331,7 @@ function main() {
   function refreshTail(last, { end = false } = {}) {
     if (!pageChanged && !(end && state.heldBack.length)) return;
     pageChanged = false;
-    const text = automaticText(document, location);
+    const text = automaticText(document, location, state.scope.prefs);
     if (!text.chat) return;
     const fresh = sentencesOf(text.blocks, { lang: pageLang(), skipIncompleteLast: false, ...text.options });
     const found = relocate(state.sentences, last, last, fresh);
@@ -1370,7 +1390,8 @@ function main() {
     // No clip was sent if Pause overtook a cache lookup. A failed voice also
     // leaves no reusable clip, even if the backup uses the same engine.
     if (state.chunk?.audioKey !== audioKey(readingLang())) return play(state.idx);
-    const res = await send({ type: 'resume', seq });
+    const localChat = chatVoice(state.idx);
+    const res = await send({ type: 'resume', seq, ...(localChat && { localChat }) });
     if (!res?.resumed && seq === state.seq && state.status === 'loading') play(state.idx);
   }
 
@@ -1569,9 +1590,8 @@ function main() {
     return { ...read, doc: now };
   }
 
-  // The page's text for Tellry's reader view (reader-doc.js): its blocks, as plain text. (A promise
-  // of it for a Google Doc.)
-  function readerText() {
+  // The page's text for Tellry's reader view (reader-doc.js), with the same filters as playback.
+  async function readerText() {
     if (kindle) return { code: 'unsupported-page' }; // pictures of pages, recognised as they're read
     if (docs) {
       return docsText().then(({ blocks, truncated }) => (blocks.length
@@ -1579,14 +1599,15 @@ function main() {
         : { code: 'no-text' }), (error) => ({ code: 'google-docs', error: error.message }));
     }
     if (isPdf()) return { code: 'pdf', url: location.href };
-    const { blocks, truncated } = readerBlocks(automaticText(document, location).blocks);
+    const prefs = chat ? await preferences() : null;
+    const { blocks, truncated } = readerBlocks(automaticText(document, location, prefs).blocks);
     if (!blocks.length) return { code: 'no-text' };
     return { url: location.href, title: document.title, lang: document.documentElement.lang || '', blocks, truncated };
   }
 
   // `selection`: read just this Range instead of the page. `forPick`: preparing only to let the
   // user hover/click a sentence without disturbing another tab's active reading state/transcript.
-  async function prepare({ selection = null, forPick = false, fromSelection = false, queued = false } = {}) {
+  async function prepare({ selection = null, forPick = false, fromSelection = false, queued = false, chatMode = null, expectedChat } = {}) {
     preparation?.abort();
     if (routed) threadKey = pageKey(location);
     if (state.selectionOnly) discardList();
@@ -1611,8 +1632,10 @@ function main() {
     let prepared = false;
     let docsTruncated = false;
     try {
+      const prefs = chat ? await preferences() : null;
       const settings = forThisPage(await getSettings());
       controller.signal.throwIfAborted();
+      if (chatMode === 'auto' && (!prefs?.auto || document.hidden)) return false;
       if (expireThread()) return false;
       state.settings = settings;
       state.rate = state.settings.rate;
@@ -1639,14 +1662,18 @@ function main() {
         ui.setInfo('');
       } else if (selection) buildSelection(selection);
       else {
-        await textReady(controller.signal);
+        if (!chatMode) await textReady(controller.signal);
         controller.signal.throwIfAborted();
-        build();
+        if (chatMode && (!stillHere() || chatScope(document, chat, prefs, chatMode).blocks?.map(b => b.text).join('\n') !== expectedChat)) {
+          if (chatMode !== 'auto') ui.setInfo('The message changed. Read it again when ready.');
+          return false;
+        }
+        build(prefs, chatMode);
       }
       controller.signal.throwIfAborted();
-      state.selectionOnly = !!selection;
+      state.selectionOnly = !!selection || !!chatMode;
       if (state.sentences.length) {
-        let i = selection || forPick ? 0 : selectionStart();
+        let i = selection || forPick || chatMode ? 0 : selectionStart();
         let resumed = false;
         if (i < 0 && !fromSelection && !isIncognito()) {
           // Keep the preparation cancellable until the saved place is known.
@@ -1667,7 +1694,7 @@ function main() {
         return { index: i >= 0 ? i : fromSelection ? 0 : firstVisibleSentence(), resumed };
       }
       // The reading queue moves on (before "idle", which would pause it).
-      if (!selection) send({ type: 'reader-finished', outcome: 'no-text' });
+      if (!selection && !chatMode) send({ type: 'reader-finished', outcome: 'no-text' });
       fail(kindle ? 'No readable English text found. Try a larger font and a text page rather than the cover.'
         : selection ? 'No readable text in the selection.' : docs ? 'This document has no text to read.' : 'No readable text found on this page.', { code: 'no-text' });
       return false;
@@ -1924,6 +1951,7 @@ function main() {
     state.transcriptPublished = false;
     endAbsence();
     state.fallback = null; // the next reading starts with the main voice (unless one is kept)
+    state.chatSettings = null;
     voidDecision();
     ui.clearNotice(); // a note about a backup was about this reading
     if (!kindle || state.status !== 'idle') send({ type: 'stop' });
@@ -2285,7 +2313,7 @@ function main() {
       return;
     }
     if (msg.type === 'reader-text') {
-      Promise.resolve(readerText()).then(sendResponse);
+      readerText().then(sendResponse, () => sendResponse({ code: 'no-text' }));
       return true;
     }
     // A fresh page export must never inherit a selection or change the player's replay list.
@@ -2309,7 +2337,7 @@ function main() {
           if (isPdf()) return { error: 'This is a PDF: open it in reader view to save it as audio.', code: 'pdf', url: location.href };
           await textReady();
           const settings = forThisPage(await getSettings());
-          sentences = pageSentences(settings).sentences;
+          sentences = pageSentences(settings, chat ? await preferences() : null).sentences;
         }
         return { sentences: sentences.map(({ text, blockIndex, trailingClosures }) => ({
           text, blockIndex, ...(trailingClosures && { trailingClosures }),
@@ -2318,6 +2346,27 @@ function main() {
       return true;
     }
     if (msg.type === 'control') {
+      if (msg.action === 'latest' || msg.action === 'unread') {
+        const href = location.href;
+        if (!chat || (msg.expectedUrl && msg.expectedUrl !== href)) {
+          sendResponse({ error: 'Open the chat again before reading.' });
+          return;
+        }
+        preferences().then(prefs => {
+          if (href !== location.href) return sendResponse({ error: 'The conversation changed.' });
+          const scope = chatScope(document, chat, prefs, msg.action);
+          if (scope.error) {
+            if (state.status === 'idle') { ui.show(); ui.setInfo(scope.error); }
+            sendResponse({ error: scope.error });
+            return;
+          }
+          cancelPick();
+          stop();
+          start({ chatMode: msg.action, expectedChat: scope.blocks.map(b => b.text).join('\n') });
+          sendResponse({ ok: true });
+        }).catch(() => sendResponse({ error: 'Could not check the latest message.' }));
+        return true;
+      }
       if (msg.action === 'resume-recent') {
         let samePage = false;
         try {
@@ -2488,10 +2537,45 @@ function main() {
     });
   });
 
+  let unfollow;
+  let generation = 0;
+  function disarm() {
+    generation++;
+    unfollow?.();
+    unfollow = null;
+  }
+  async function arm() {
+    disarm();
+    if (!chat || isIncognito() || location.protocol !== 'https:') return;
+    const version = generation;
+    const prefs = await preferences();
+    if (!prefs.auto || version !== generation || !connected()) return;
+    unfollow = followReplies(document, chat, prefs, async (reply) => {
+      const seq = state.seq;
+      const href = location.href;
+      if (state.preparing || state.picking || state.status !== 'idle' || !(await send({ type: 'chat-idle' }))?.idle) return;
+      if (generation !== version || !connected() || seq !== state.seq || href !== location.href || document.hidden ||
+          state.status !== 'idle' || state.preparing || state.picking) return;
+      const scope = chatScope(document, chat, prefs, 'auto');
+      if (scope.error || scope.blocks.map(b => b.text).join('\n') !== reply.text) return;
+      start({ chatMode: 'auto', expectedChat: reply.text });
+    });
+  }
+  if (chat) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'local' || !changes[chatKey(location.hostname)]) return;
+      if (state.preparing || state.scope?.chat) { stop(); discardList(); }
+      arm().catch(() => {});
+    });
+    window.addEventListener('pagehide', disarm);
+    window.addEventListener('pageshow', (e) => { if (e.persisted) arm().catch(() => {}); });
+  }
+
   // A script left from before an update gives way to this one: the old player goes, quietly.
   document.dispatchEvent(new CustomEvent('narro-replaced'));
   document.querySelectorAll('#ai-reader-host').forEach((old) => old.remove()); // older versions
   document.addEventListener('narro-replaced', () => {
+    disarm();
     cancelPick();
     state.ocrMode = false;
     lastOcrRetry = null;
@@ -2566,6 +2650,7 @@ function main() {
       }, { knownModels: KNOWN_MODELS, knownVoices: KNOWN_VOICES }));
     },
   });
+  if (chat) arm().catch(() => {});
 }
 
 // Model names and voice ids on Tellry's own lists: the only ones a bug report may name.

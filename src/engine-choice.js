@@ -165,7 +165,7 @@ export function createEngineAccess({
     },
 
     // choose owns the engine write. Callers can refresh their display from storage on success.
-    async choose(engine, settings, { beforeAsk } = {}) {
+    async choose(engine, settings, { beforeAsk, applyLocalVoice } = {}) {
       if (!Object.hasOwn(ENGINES, engine)) return { status: 'superseded' };
       const choice = pendingChoice(settings, engine, { id: randomId(), at: now() });
       const immediate = await withLock(async () => {
@@ -175,6 +175,8 @@ export function createEngineAccess({
           let applied = false;
           await updateSettings((s) => {
             if (engine === 'localServer' && (serverIdOf(s) !== choice.server || serverOrigin(s) !== choice.serverOrigin)) return;
+            // Commit an offline pack and engine together under both locks.
+            if (!choice.origins) applyLocalVoice?.(s);
             s.engine = engine;
             applied = true;
           });

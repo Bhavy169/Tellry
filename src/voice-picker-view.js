@@ -134,10 +134,12 @@ export function createVoicePicker(host, options) {
   function row(entry) {
     const radio = el(doc, 'input', { type: 'radio', name: `vp-${n}`, value: entry.key });
     radio.checked = entry.key === chosen;
+    const name = el(doc, 'span', { className: 'vp-name', text: entry.name });
+    if (entry.readyOffline) name.append(el(doc, 'span', { className: 'vp-ready', text: 'Ready offline' }));
     const parts = entry.serverTerms ? [entry.costLabel, entry.details] : [entry.details, entry.costLabel];
     const description = parts.filter(Boolean).join(' · ');
     return el(doc, 'div', { className: 'vp-voice', 'data-cost': entry.cost, 'data-server': !!entry.serverTerms }, [
-      el(doc, 'label', {}, [radio, el(doc, 'span', { className: 'vp-name', text: entry.name }), el(doc, 'span', { className: 'vp-desc', text: description, title: description })]),
+      el(doc, 'label', {}, [radio, name, el(doc, 'span', { className: 'vp-desc', text: description, title: description })]),
       previewButton(entry),
     ]);
   }

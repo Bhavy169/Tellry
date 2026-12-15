@@ -46,7 +46,7 @@ const SITES = {
 
 const OPENAI = { engine: 'openai', openai: { model: 'gpt-4o-mini-tts' }, highlightWords: true, autoScroll: false };
 
-function chatPage(site, { rows = null, settings = OPENAI, url = site.url, main = null } = {}) {
+function chatPage(site, { rows = null, settings = OPENAI, url = site.url, main = null, prefs = {}, idle = true } = {}) {
   const body = rows ?? (site.row('1', `<p data-first>The <b>copper bridge</b> crosses the river.</p>`) + site.row('2', `<p data-last>Wild <i>swans</i> return to the valley.</p>`));
   main ??= `<div>Fixture navigation.</div><div id="pane">${site.chat(body)}</div><div role="textbox" contenteditable="true">${DRAFT}</div>`;
   const dom = new JSDOM(`<!doctype html><html lang="en"><head><style>${SR_ONLY}</style></head><body><main>${main}</main></body></html>`, {
@@ -78,13 +78,14 @@ function chatPage(site, { rows = null, settings = OPENAI, url = site.url, main =
       onMessage: { addListener: (listener) => listeners.add(listener), removeListener: (listener) => listeners.delete(listener) },
       sendMessage: async (message) => {
         messages.push(message);
+        if (message.type === 'chat-idle') return { idle };
         if (message.type === 'cached') return { index: -1 };
         if (message.type === 'resume') return { resumed: true };
         return { ok: true };
       },
       connect: () => ({ onDisconnect: { addListener() {} } }),
     },
-    storage: { local: { get: async () => ({ settings }), set: async () => {} }, onChanged: { addListener() {} } },
+    storage: { local: { get: async () => ({ settings, ['chatReading:' + window.location.hostname]: prefs }), set: async () => {} }, onChanged: { addListener() {} } },
   };
   window.eval(bundle);
   const deliver = (message) => new Promise((resolve) => {
@@ -126,6 +127,67 @@ for (const [name, site] of Object.entries(SITES)) {
     }
   });
 }
+
+for (const [label, site] of Object.entries(SITES)) {
+  test(label + ': latest ignores older messages and keeps speaker synthesis local', async t => {
+    const page = chatPage(site, { prefs: { separate: true } });
+    t.after(() => page.window.close());
+    assert.ok((await page.deliver({ type: 'control', action: 'latest' })).ok);
+    await until(() => page.spoken().length, 'latest speech');
+    assert.equal(page.spoken()[0].text, LAST);
+    assert.equal(page.spoken()[0].localChat, 'af_heart');
+    assert.equal(page.spoken()[0].prefetch.length, 0);
+  });
+}
+test('normal conversation playback uses the two selected voices on their own turns', async t => {
+  const rows = SITES.chatgpt.row('1', FIRST).replace('ChatGPT said:', 'You said:') + SITES.chatgpt.row('2', LAST);
+  const page = chatPage(SITES.chatgpt, { rows, prefs: { separate: true, mine: 'af_bella', reply: 'am_michael' } });
+  t.after(() => page.window.close());
+  page.control('toggle');
+  await until(() => page.spoken().length, 'question');
+  const first = page.spoken()[0];
+  assert.equal(first.localChat, 'af_bella');
+  assert.equal(first.text, FIRST);
+  assert.equal(first.prefetch.length, 0);
+  page.event({ event: 'started', seq: first.seq });
+  page.event({ event: 'ended', seq: first.seq });
+  await until(() => page.spoken().length === 2, 'answer');
+  assert.equal(page.spoken()[1].localChat, 'am_michael');
+  assert.equal(page.spoken()[1].text, LAST);
+});
+
+test('Discord unread requires a divider and reads only messages after it', async t => {
+  const page = chatPage(SITES.discord);
+  t.after(() => page.window.close());
+  const read = () => page.deliver({ type: 'control', action: 'unread' });
+  assert.match((await read()).error, /unread marker/);
+  assert.equal(page.spoken().length, 0);
+  page.$('li').insertAdjacentHTML('afterend', '<li id="---new-messages-bar">New</li>');
+  assert.ok((await read()).ok);
+  await until(() => page.spoken().length, 'unread speech');
+  assert.equal(page.spoken()[0].text, LAST);
+});
+
+test('automatic reading waits for completion and never uses the cloud voice or repeats a redraw', async t => {
+  const page = chatPage(SITES.chatgpt, { prefs: { auto: true } });
+  t.after(() => page.window.close());
+  await wait(50);
+  page.$('ol').insertAdjacentHTML('beforeend', SITES.chatgpt.row('3', 'You asked.').replace('ChatGPT said:', 'You said:'));
+  await wait(170);
+  assert.match((await page.deliver({ type: 'control', action: 'latest' })).error, /No finished/);
+  page.$('ol').insertAdjacentHTML('beforeend', SITES.chatgpt.row('4', '<p class="result-streaming">First draft</p>'));
+  await wait(1800);
+  assert.equal(page.spoken().length, 0);
+  page.$('.result-streaming').outerHTML = '<p>Finished answer.</p>';
+  await until(() => page.spoken().length, 'stable answer');
+  const clip = page.spoken()[0];
+  assert.equal(clip.localChat, 'local');
+  assert.equal(clip.text, 'Finished answer.');
+  page.event({ event: 'ended', seq: clip.seq });
+  page.$('ol').innerHTML = page.$('ol').innerHTML;
+  await wait(1850);
+  assert.equal(page.spoken().length, 1);
+});
 
 async function finishDraft(page) {
   const range = page.window.document.createRange();

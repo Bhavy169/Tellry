@@ -24,6 +24,15 @@ for (const method of ['get', 'set', 'remove']) {
 const fake = fakeChrome({ local, sync });
 const { send, senders } = fake;
 
+test('automatic downloads consult the current device switch for every request from offscreen', async () => {
+  const request = { type: 'model-download-allowed', target: 'background' };
+  await local.set({ settings: { strictOffline: true } });
+  assert.deepEqual(await send(request, senders.offscreen), { allowed: false });
+  await local.set({ settings: { strictOffline: false } });
+  assert.deepEqual(await send(request, senders.offscreen), { allowed: true });
+  assert.ok(!(await send(request, senders.tab(7)))?.allowed);
+});
+
 before(async () => {
   globalThis.chrome = fake.chrome;
   globalThis.location = fake.location;
@@ -568,6 +577,22 @@ test('on-device mode takes precedence over system speech, prefetch and saved bac
   await send({ type: 'stop' }, senders.tab(9));
   await local.set({ settings: { engine: 'kokoro' } });
   assert.deepEqual(await send(check, senders.offscreen), { allowed: true });
+});
+
+test('automatic and two-speaker chats override both cloud speech and the backup chain', async () => {
+  await local.set({ settings: { engine: 'openai', fallbacks: [{ engine: 'gemini', options: {} }] } });
+  const tab = { ...senders.tab(9), url: 'https://chatgpt.com/c/test' };
+  for (const [localChat, seq] of [['local', 233], ['am_michael', 234]]) {
+    const reply = await send({ type: 'speak', seq, text: 'Test.', localChat }, tab);
+    assert.equal(reply.ok, true);
+    const call = fake.runtimeMessages.findLast(m => m.cmd === 'speak');
+    assert.equal(call.seq, seq);
+    assert.equal(call.settings.engine, 'kokoro');
+    assert.equal(call.settings.onDeviceOnly, true);
+    assert.deepEqual(call.settings.fallbacks, []);
+    if (localChat !== 'local') assert.equal(call.settings.kokoro.voice, localChat);
+    await send({ type: 'stop' }, tab);
+  }
 });
 
 test('a removed backup cannot resume its paused audio even when the main engine is the same', async () => {

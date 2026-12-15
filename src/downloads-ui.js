@@ -1,12 +1,25 @@
 // Voice files live in the extension's Cache Storage. Only hash them on request,
 // never on every settings-page visit. The worker uses the same pins and locks.
 import { languageName } from './voice-catalog.js';
-import { createModelDownloads, modelPacks, packForSettings } from './model-downloads.js';
+import { createModelDownloads, modelPacks, packForSettings, readyPackIds, suggestPack } from './model-downloads.js';
 
 const size = (bytes) => bytes < 1000 ? `${bytes} B`
-  : bytes < 1e6 ? `${Math.ceil(bytes / 1000)} KB` : `${+(bytes / 1e6).toFixed(1)} MB`;
+  : bytes < 1e6 ? `${Math.ceil(bytes / 1000)} KB`
+  : bytes < 1e9 ? `${+(bytes / 1e6).toFixed(1)} MB` : `${+(bytes / 1e9).toFixed(1)} GB`;
 
-export function mountDownloads(root, current, manager = createModelDownloads()) {
+export function hardwareAdvice(webGpu, memory) {
+  if (memory && memory <= 4) return 'For limited memory, try Kitten TTS 2 Nano with 4-bit weights or a single Piper voice.';
+  return webGpu ? 'WebGPU is available. Try Kokoro on WebGPU for English, or Piper for a smaller download.'
+    : 'For CPU playback, try Kokoro on CPU for English or Piper for a smaller download.';
+}
+
+export function metered(connection) {
+  return !!(connection?.saveData || connection?.metered || connection?.type === 'cellular');
+}
+
+export function mountDownloads(root, current, usePack, manager = createModelDownloads()) {
+  const document = root.ownerDocument;
+  const { navigator, Option } = document.defaultView;
   const $ = (selector) => root.querySelector(selector);
   const details = $('details');
   const select = $('select');
@@ -19,6 +32,67 @@ export function mountDownloads(root, current, manager = createModelDownloads()) 
   const clear = $('#download-clear');
   const packs = modelPacks();
   let snapshot, controller, retry, selectedByUser, active;
+  const use = $('#download-use');
+  const offer = $('#offline-offer');
+  const offerButton = offer.querySelector('button');
+  let ready = new Set();
+  let remaining;
+  let scan = 0;
+  let restricted = false;
+
+  function offerReady() {
+    const { settings, webGpu } = current();
+    const pack = suggestPack(settings, ready, webGpu, navigator.onLine === false);
+    offer.hidden = !pack || !!controller;
+    if (!pack) return;
+    offer.querySelector('span').textContent = pack.label + ' is ready offline.';
+    offerButton.onclick = () => choose(pack, offerButton);
+  }
+
+  async function choose(pack, button) {
+    if (controller || !ready.has(pack.id)) return;
+    button.disabled = true;
+    try {
+      if (!await usePack(pack, current().webGpu)) throw new Error();
+      selectedByUser = false;
+      notice.textContent = pack.label + ' selected.';
+    } catch {
+      const message = 'Could not select this voice. Try again.';
+      notice.textContent = message;
+      offer.querySelector('span').textContent = message;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function scanReady() {
+    const mine = ++scan;
+    const ids = await readyPackIds().catch(() => new Set());
+    if (mine !== scan || controller || details.open) return;
+    ready = ids;
+    offerReady();
+  }
+
+  function network() {
+    $('#download-metered').hidden = !metered(navigator.connection);
+  }
+  navigator.connection?.addEventListener?.('change', network);
+  network();
+  document.defaultView.addEventListener('online', offerReady);
+  document.defaultView.addEventListener('offline', scanReady);
+  document.defaultView.addEventListener('focus', () => { if (!details.open) scanReady(); });
+  scanReady();
+
+  async function storage() {
+    try {
+      const { quota, usage } = await navigator.storage.estimate();
+      remaining = Math.max(0, quota - usage);
+    } catch {
+      remaining = undefined;
+    }
+    if (details.open) render();
+  }
+
   const warning = $('#cache-warning');
   const showWarning = (value) => { warning.hidden = !value; };
   chrome.storage.local.get('modelCacheWarning').then((data) => showWarning(data.modelCacheWarning)).catch(() => {});
@@ -60,7 +134,18 @@ export function mountDownloads(root, current, manager = createModelDownloads()) 
     state.classList.toggle('ready', !!record?.ready);
     state.textContent = !record ? 'Not checked' : record.ready ? 'Ready offline' :
       record.corrupt ? 'Damaged files' : record.bytes ? 'Some files saved' : 'Not downloaded';
-    $('#download-size').textContent = `${size(pack.bytes)} in total`;
+    const { webGpu } = current();
+    const unsupported = !webGpu && pack.id.startsWith('kokoro:webgpu:');
+    $('#download-recommendation').textContent = unsupported ? 'WebGPU unavailable. Choose the CPU version of this voice.' : hardwareAdvice(webGpu, navigator.deviceMemory);
+    $('#download-size').textContent = size(pack.bytes) + ' in total' +
+      (record && !record.ready ? ' · about ' + size(record.missingBytes) + ' to download' : '');
+    $('#download-storage').textContent = Number.isFinite(remaining)
+      ? 'About ' + size(remaining) + ' of browser storage available.' + (record?.missingBytes > remaining ? ' This download may not fit.' : '')
+      : 'Browser storage estimate unavailable.';
+    use.hidden = !record?.ready || unsupported;
+    use.disabled = !!controller;
+    use.onclick = () => choose(pack, use);
+    offerReady();
     $('#download-total').textContent = snapshot ? `${size(snapshot.bytes)} stored` : '';
     action.textContent = retry === pack.id ? 'Retry download' : record?.corrupt ? 'Repair' :
       record?.bytes ? 'Finish download' : 'Download now';
@@ -75,7 +160,7 @@ export function mountDownloads(root, current, manager = createModelDownloads()) 
   async function run(kind) {
     if (controller) return;
     const id = select.value;
-    if (kind === 'clear' && !confirm('Remove all downloaded voice files? Tellry will download them again when needed.')) return;
+    if (kind === 'clear' && !confirm('Remove all downloaded voice files? You may need to download them again.')) return;
     controller = new AbortController();
     const { signal } = controller;
     cancel.hidden = kind === 'remove' || kind === 'clear';
@@ -120,7 +205,10 @@ export function mountDownloads(root, current, manager = createModelDownloads()) 
         result = signal.aborted ? 'Check cancelled.' : 'Could not check saved files. Check that browser storage is available.';
       }
     }
+    ++scan;
+    ready = new Set(snapshot?.packs.filter((p) => p.ready).map((p) => p.id));
     controller = null;
+    storage();
     cancel.hidden = progress.hidden = true;
     options();
     render();
@@ -128,7 +216,8 @@ export function mountDownloads(root, current, manager = createModelDownloads()) 
   }
 
   details.ontoggle = () => {
-    if (!details.open || controller) return;
+    if (controller) return;
+    if (!details.open) return scanReady();
     selectedByUser = false;
     options();
     run('inspect');
@@ -142,9 +231,13 @@ export function mountDownloads(root, current, manager = createModelDownloads()) 
 
   // Follow engine, model and device changes until the user browses another pack.
   return () => {
-    if (!details.open || controller) return;
     const { settings, webGpu } = current();
-    if (active === packForSettings(settings, webGpu)?.id) return;
+    const limited = settings.onDeviceOnly || settings.strictOffline;
+    if (limited && !restricted && !details.open) scanReady();
+    restricted = limited;
+    offerReady();
+    if (!details.open || controller) return;
+    if (active === packForSettings(settings, webGpu)?.id) return render();
     options();
     render();
   };

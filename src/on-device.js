@@ -20,6 +20,21 @@ export function deviceError() {
   return Object.assign(new Error(DEVICE_MESSAGE), { code: 'on-device-only' });
 }
 
+// Dedicated workers have no storage API. Their extension host answers each cache
+// miss independently, including requests from already-running speech and exports.
+export async function modelDownloadAllowed() {
+  try {
+    if (globalThis.chrome?.storage?.local) {
+      const { settings } = await chrome.storage.local.get('settings');
+      return !settings?.strictOffline;
+    }
+    const reply = await chrome.runtime.sendMessage({ target: 'background', type: 'model-download-allowed' });
+    return reply?.allowed === true;
+  } catch {
+    return false;
+  }
+}
+
 // Check again at the point of transmission. An older tab, prefetch, retry or export
 // can outlive its settings snapshot. Offscreen documents only have chrome.runtime.
 export async function requireRemoteSpeech() {

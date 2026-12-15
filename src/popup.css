@@ -23,6 +23,24 @@ body { background: var(--bg); }
 .read-actions .row { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
 .read-actions .row.single { grid-template-columns: 1fr; }
 .read-actions .row .btn { min-height: 30px; }
+#chat-tools, #chat-form .actions { display: flex; gap: 6px; }
+#chat-tools button, #chat-form button { flex: 1; }
+#chat-dialog { padding: 14px; margin: auto; width: 336px; max-height: calc(100vh - 16px); background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 14px; }
+#chat-dialog::backdrop { background: rgb(0 0 0 / .38); }
+#chat-dialog[open] { display: block; overflow-y: auto; }
+#chat-form { display: grid; gap: 9px; }
+#chat-form h2 { font-size: 17px; margin: 0; }
+#chat-form p { font-size: 12px; color: var(--muted); line-height: 1.4; margin: 0; }
+#chat-form p:empty { display: none; }
+#chat-form fieldset, #chat-voices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; min-width: 0; }
+#chat-form fieldset { border: 1px solid var(--border); border-radius: 9px; padding: 8px; margin: 0; }
+#chat-form label { font-size: 13px; display: flex; align-items: center; gap: 6px; min-width: 0; }
+#chat-form input[type=checkbox] { margin: 0; accent-color: var(--green); }
+#chat-voices label, #chat-form #discord-user { flex-direction: column; align-items: stretch; }
+#chat-voices select { appearance: auto; }
+#chat-form select, #discord-user input { width: 100%; background: var(--field); color: var(--fg); border: 1px solid var(--border-strong); border-radius: 6px; padding: 5px; }
+#auto-section { display: grid; gap: 5px; }
+#chat-form .actions { position: sticky; bottom: -14px; padding: 6px 0; background: var(--bg); }
 .sel-note { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
 .sel-note svg { color: var(--green-text); }
 

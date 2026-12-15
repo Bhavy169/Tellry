@@ -40,11 +40,16 @@
       <button type="button" class="btn primary big" id="read"></button>
       <p class="sel-note" id="selection-note" hidden></p>
       <div class="row single" id="read-row">
+        <button type="button" class="btn" id="latest" hidden>Read latest reply</button>
         <button type="button" class="btn" id="read-page" hidden>Read whole page</button>
         <button type="button" class="btn" id="pick" title="Click any sentence on the page to start there">Start from…</button>
       </div>
     </div>
 
+    <div id="chat-tools" hidden>
+      <button class="btn small" type="button" id="unread" hidden>Read unread messages</button>
+      <button class="btn small" type="button" id="chat-options" aria-haspopup="dialog">Chat settings</button>
+    </div>
     <!-- The page in other forms. Each button is drawn at its final size and stays disabled until
          popup.js has set it up for the page in the tab, so nothing moves as the popup opens. -->
     <div class="page-tools" id="page-tools">
@@ -164,6 +169,32 @@
     <p class="sr-only" role="status" aria-live="polite" id="update-said"></p>
   </main>
 
+  <dialog id="chat-dialog" aria-labelledby="chat-heading">
+    <form id="chat-form">
+      <h2 id="chat-heading">Chat settings</h2>
+      <p id="chat-host"></p>
+      <fieldset><legend>Skip when reading</legend>
+        <label><input type="checkbox" name="skipOwn">My messages</label>
+        <label><input type="checkbox" name="skipCode">Code blocks</label>
+        <label><input type="checkbox" name="skipCitations">Citations</label>
+        <label><input type="checkbox" name="skipReasoning">Reasoning</label>
+      </fieldset>
+      <label id="discord-user" hidden>My display name<input type="text" name="discordName" maxlength="80" autocomplete="off"></label>
+      <div id="auto-section">
+        <label><input type="checkbox" name="auto">Read new replies automatically</label>
+        <p>Only in a visible chat while Tellry is idle. Open Tellry on each visit or grant site access.</p>
+        <button type="button" class="btn small" id="chat-access" hidden>Allow on future visits</button>
+      </div>
+      <label><input type="checkbox" name="separate">Use different voices for each side</label>
+      <div id="chat-voices" hidden>
+        <label>Me<select name="mine"></select></label>
+        <label>Replies<select name="reply"></select></label>
+      </div>
+      <p>Automatic reading and voice pairs use on-device voices only. Voice pairs use English Kokoro. A model download may be needed.</p>
+      <p id="chat-status" role="status"></p>
+      <div class="actions"><button type="button" class="btn" id="chat-cancel">Cancel</button><button type="submit" class="btn primary">Save</button></div>
+    </form>
+  </dialog>
   <!-- The voice chooser (voice-picker.js). -->
   <dialog id="voice-dialog" class="voice-dialog" aria-labelledby="voice-dialog-title"></dialog>
 

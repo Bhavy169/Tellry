@@ -2,6 +2,7 @@
 // All four site documents are synthetic and are supplied by request interception.
 // The extension runs in a fresh Chrome profile. Only the loopback speech server is reachable.
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { launchWithExtension, openSettings, startServer, tabIdOf, until } from './smoke-kit.mjs';
 
 const sites = [
@@ -78,6 +79,40 @@ try {
       });
       const readerState = () => settings.evaluate(async () => (await chrome.storage.session.get('readerState')).readerState);
       const speechStart = server.speech.length;
+      const popup = await chrome.browser.newPage();
+      try {
+        await popup.setViewport({ width: 360, height: 540 });
+        await popup.evaluateOnNewDocument(t => {
+          const query = chrome.tabs.query.bind(chrome.tabs);
+          chrome.tabs.query = info => info.active && info.currentWindow ? chrome.tabs.get(t).then(tab => [tab]) : query(info);
+        }, tab);
+        await popup.goto('chrome-extension://' + chrome.id + '/popup.html');
+        await popup.waitForSelector('#latest', { visible: true });
+        assert.equal(await popup.$eval('#unread', el => !el.hidden), site.name === 'Discord');
+        await popup.click('#chat-options');
+        await popup.waitForSelector('#chat-dialog[open]');
+        await popup.click('[name="separate"]');
+        assert.equal(await popup.$eval('#chat-dialog', d => d.scrollWidth <= d.clientWidth), true);
+        if (process.env.TELLRY_SHOTS && ['Discord', 'ChatGPT'].includes(site.name)) {
+          const value = site.name === 'Discord' ? 'dark' : 'light';
+          await popup.emulateMediaFeatures([{ name: 'prefers-color-scheme', value }]);
+          await popup.screenshot({ path: join(process.env.TELLRY_SHOTS, 'tellry-chat-' + value + '.png') });
+        }
+        await popup.click('#chat-cancel');
+        await popup.click('#latest');
+        await until(async () => (await marks()).text === last, 'latest reply only');
+        await control('stop');
+        if (site.name === 'Discord') {
+          assert.match((await control('unread')).error, /unread marker/);
+          await page.evaluate(() => document.querySelector('ol li').insertAdjacentHTML('afterend', '<li id="---new-messages-bar">New</li>'));
+          assert.ok((await control('unread')).ok);
+          await until(async () => (await marks()).text === last, 'unread after divider');
+          await control('stop');
+        }
+        await page.evaluate(() => { document.querySelector('#pane').scrollTop = 0; });
+      } finally {
+        if (!popup.isClosed()) await popup.close();
+      }
       assert.deepEqual(await start(), { ok: true });
       await until(async () => (await marks()).word, 'word highlight');
       await control('pause');
@@ -149,6 +184,32 @@ try {
       assert.equal((await readerState())?.status, 'paused');
       assert.equal(server.speech.length, requests, 'a redraw resubmitted speech');
       await control('stop');
+      if (site.name === 'ChatGPT') {
+        // With an empty cache, Strict offline should refuse the model. Check
+        // the chosen speech route before failure, without downloading a model.
+        await until(async () => !(await readerState()), 'idle reader');
+        await settings.evaluate(async () => {
+          const { settings } = await chrome.storage.local.get('settings');
+          window.localClips = [];
+          chrome.storage.onChanged.addListener((change, area) => {
+            if (area === 'session' && change.readingSpeech?.newValue?.localChat) {
+              window.localClips.push(change.readingSpeech.newValue.seq);
+            }
+          });
+          await chrome.storage.local.set({ settings: { ...settings, strictOffline: true }, 'chatReading:chatgpt.com': { auto: true } });
+        });
+        await page.bringToFront();
+        await new Promise(resolve => setTimeout(resolve, 250));
+        await page.evaluate(html => document.querySelector('ol').insertAdjacentHTML('beforeend', html),
+          site.row('99', '<p class="result-streaming">Draft text</p>'));
+        await new Promise(resolve => setTimeout(resolve, 1900));
+        assert.equal(await settings.evaluate(() => window.localClips.length), 0);
+        await page.evaluate(() => { document.querySelector('.result-streaming').outerHTML = '<p>Final answer.</p>'; });
+        await until(() => settings.evaluate(() => window.localClips.length === 1), 'automatic in-browser speech');
+        await until(async () => !(await readerState()), 'uncached model refused by strict offline');
+        assert.equal(server.speech.length, requests, 'automatic speech reached the server');
+        await settings.evaluate(() => chrome.storage.local.remove('chatReading:chatgpt.com'));
+      }
       console.log(site.name + ': passed');
     } catch (error) {
       failures.push(site.name + ': ' + error.message);

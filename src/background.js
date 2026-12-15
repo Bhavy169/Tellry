@@ -1,4 +1,5 @@
 import { forSpeech, IN_BROWSER_ENGINES, DEVICE_MESSAGE, deviceError } from './on-device.js';
+import { chatHost, chatSettings, readChatPrefs } from './chat-prefs.js';
 // Service worker: routes messages between the page (content script), the offscreen audio
 // player, and chrome.tts. Kept stateless apart from chrome.storage.session so it survives restarts.
 import { getSettings, updateSettings, originsFor } from './settings.js';
@@ -274,6 +275,11 @@ async function usable(voice) {
  */
 async function speechFailed(tabId, event, { sendError = true } = {}) {
   const session = await chrome.storage.session.get([SPEAKING_KEY, FALLBACK_KEY, 'readerTab']);
+  const clip = session[SPEAKING_KEY];
+  if (clip?.localChat && clip.tabId === tabId && clip.seq === event.seq) {
+    if (sendError) await toTab(tabId, { type: 'tts-event', ...event });
+    return false;
+  }
   const plan = await planFallback({
     tabId,
     event,
@@ -568,6 +574,11 @@ function systemSpeak(tabId, seq, text, settings, lang = 'en') {
 // --- Message handling ---------------------------------------------------------------------------
 
 async function handleFromTab(msg, tabId, title, tabUrl) {
+  if (msg.type === 'chat-idle') {
+    const { readerState } = await chrome.storage.session.get(READER_STATE_KEY);
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    return { idle: !readerState && !!tab?.active && !tab.incognito && tab.url === tabUrl };
+  }
   const page = timesGone(tabId); // the page that asked, before anything is awaited
   if (msg.type === 'speak') {
     speakingTab = tabId;
@@ -604,16 +615,17 @@ async function handleFromTab(msg, tabId, title, tabUrl) {
         if (next === null) await chrome.storage.session.remove(FALLBACK_KEY);
         else if (next !== saved) await chrome.storage.session.set({ [FALLBACK_KEY]: next });
       }
-      const voice = await readingVoice(tabId, settings); // a backup, once one has taken over
+      const voice = msg.localChat ? chatSettings(settings, msg.localChat) : await readingVoice(tabId, settings);
       if (overtaken()) return { ok: true };
       const blocked = serverRefusal(voice);
       if (blocked) return blocked;
       if (msg.expectedFreeEngine && (voice.engine !== msg.expectedFreeEngine || requiresBudgetCheck(voice))) {
         return { error: 'The voice changed. Choose a free voice and try again.' };
       }
-      const backup = await backupShown(tabId, settings, voice);
+      const backup = msg.localChat ? null : await backupShown(tabId, settings, voice);
       if (overtaken()) return { ok: true };
-      await chrome.storage.session.set({ [SPEAKING_KEY]: { tabId, seq: msg.seq, voice: voiceIdentity(voice) } });
+      await chrome.storage.session.set({ [SPEAKING_KEY]: { tabId, seq: msg.seq, voice: voiceIdentity(voice),
+        ...(msg.localChat && { localChat: true }) } });
       if (overtaken()) return { ok: true };
       if (voice.engine === 'system') {
         await toOffscreen({ cmd: 'stop' }, { create: false });
@@ -702,7 +714,7 @@ async function handleFromTab(msg, tabId, title, tabUrl) {
       return { ok: true };
     case 'resume': {
       await stopPreview(true);
-      const voice = await readingVoice(tabId, settings);
+      const voice = msg.localChat ? chatSettings(settings, msg.localChat) : await readingVoice(tabId, settings);
       const clip = (await chrome.storage.session.get(SPEAKING_KEY))[SPEAKING_KEY];
       if (overtaken() || clip?.tabId !== tabId || clip.seq !== msg.seq || clip.voice !== voiceIdentity(voice)) {
         return { resumed: false };
@@ -796,6 +808,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.target === 'background' && msg.type === 'model-cache-error' && fromOffscreen(sender)) {
     chrome.storage.local.set({ modelCacheWarning: true }).catch(() => {});
     return false;
+  }
+  if (msg.target === 'background' && msg.type === 'model-download-allowed') {
+    if (!fromOffscreen(sender)) return;
+    getSettings().then(
+      s => sendResponse({ allowed: !s.strictOffline }),
+      () => sendResponse({ allowed: false }),
+    );
+    return true;
   }
   if (msg.target === 'background' && msg.type === 'remote-speech-allowed') {
     if (!fromOffscreen(sender)) return;
@@ -893,6 +913,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   // The popup's and the reader page's Read button: never a web page's content script.
+  if (msg.type === 'arm-chat' && isNarroPage(sender)) {
+    chrome.tabs.get(msg.tabId).then(tab => activateChat(tab)).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+    return true;
+  }
   if (msg.type === 'start-reading' && isNarroPage(sender)) {
     startReading(msg.tabId, msg.mode).then(sendResponse, (e) => sendResponse({ error: e.message }));
     return true;
@@ -1154,6 +1178,12 @@ async function haltPreview(interrupted = false) {
 
 // --- Entry points: popup, keyboard shortcuts, context menu --------------------------------------
 
+async function activateChat(tab) {
+  if (!tab?.url?.startsWith('https://') || tab.incognito) return;
+  const host = new URL(tab.url).hostname;
+  if (chatHost(host) && (await readChatPrefs(host)).auto) await ensureContent(tab.id);
+}
+
 async function ensureContent(tabId) {
   try {
     const res = await chrome.tabs.sendMessage(tabId, { type: 'ping' });
@@ -1167,6 +1197,11 @@ async function ensureContent(tabId) {
 // tab. A file on this computer (file://), where Tellry may not even run, goes there too, to be chosen.
 async function startReading(tabId, mode = 'toggle') {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (mode === 'latest' || mode === 'unread') {
+    if (!chatHost(siteHostOf(tab?.url))) return { error: 'Open a supported chat first.' };
+    await ensureContent(tabId);
+    return chrome.tabs.sendMessage(tabId, { type: 'control', action: mode, expectedUrl: tab.url }, { frameId: 0 });
+  }
   if (tab?.url?.startsWith('file:') && isPdfUrl(tab.url)) return openPdfReader(tab, tab.url, { read: mode });
   const page = await ensureContent(tabId);
   if (page?.pdf && tab) return openPdfReader(tab, page.url, { read: mode });
@@ -1523,7 +1558,8 @@ async function queueMessage(msg) {
 }
 
 // (Chrome's tabs.onUpdated takes no filter, unlike Firefox's: other changes are dropped here.)
-chrome.tabs.onUpdated.addListener((tabId, change) => {
+chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
+  if (change.status === 'complete') activateChat(tab).catch(() => {});
   if (change.status === 'loading' || change.url) {
     clearOcrGrant(tabId).catch(() => {});
   }
@@ -1548,7 +1584,7 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
     if (res?.error && tab?.id != null) toTab(tab.id, { type: 'control', action: 'stop' });
     return;
   }
-  const action = { 'play-pause': 'toggle', 'pick-start': 'pick', 'read-selection': 'selection' }[command];
+  const action = { 'play-pause': 'toggle', 'pick-start': 'pick', 'read-selection': 'selection', 'read-latest': 'latest' }[command];
   if (action && tab?.id != null) startReading(tab.id, action).catch(() => {});
 });
 

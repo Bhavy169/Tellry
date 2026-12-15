@@ -3,6 +3,7 @@
 // the model; the next request starts a new worker, which loads it again. Kept free of the browser so
 // it can be tested on its own.
 
+import { modelDownloadAllowed } from './on-device.js';
 import { DEFAULT_MODEL_IDLE_MINUTES, modelIdleMinutes } from './model-idle.js';
 
 /**
@@ -24,7 +25,7 @@ export const cancelledError = () => Object.assign(new Error('cancelled'), { canc
  * a new one is made. A cancelled request settles at once for its caller, but counts as work until the
  * worker answers it: a queued one is answered at once, a running one when it finishes.
  */
-export function createLocalHost({ createWorker, setTimer = setTimeout, clearTimer = clearTimeout, onReclaim = () => {}, onCacheError = () => {} }) {
+export function createLocalHost({ createWorker, setTimer = setTimeout, clearTimer = clearTimeout, onReclaim = () => {}, onCacheError = () => {}, allowDownload = modelDownloadAllowed }) {
   let worker = null;
   let nextId = 0;
   let idleMs = idleDelay(DEFAULT_MODEL_IDLE_MINUTES);
@@ -60,6 +61,13 @@ export function createLocalHost({ createWorker, setTimer = setTimeout, clearTime
     // Messages from a worker that has been replaced are ignored.
     w.onmessage = ({ data }) => {
       if (w !== worker) return;
+      if (data.type === 'model-download-check') {
+        Promise.resolve().then(allowDownload).catch(() => false).then((allowed) => {
+          data.port.postMessage(w === worker && callers.size > 0 && allowed === true);
+          data.port.close();
+        });
+        return;
+      }
       if (data.type === 'cache-error') return onCacheError();
       if (data.type === 'status') {
         for (const caller of callers.values()) caller.onStatus?.(data.status);

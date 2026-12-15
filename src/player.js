@@ -34,6 +34,7 @@ const SAID_IN_FULL = new Set(['keys-locked', 'keys-unreadable', 'key-missing', '
  * label follows it: the settings, and so the voice chooser and the next reading, keep the main voice.
  */
 export function readingVoice(state) {
+  if (state?.chatSettings) return state.chatSettings;
   const backup = state?.fallback;
   if (!state?.settings || !backup || typeof backup.engine !== 'string') return state?.settings;
   return { ...state.settings, engine: backup.engine, [backup.engine]: backup.options && typeof backup.options === 'object' ? backup.options : {} };
