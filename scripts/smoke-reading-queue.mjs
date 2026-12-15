@@ -10,10 +10,10 @@
 //   - a page is skipped while it's read;
 //   - a page on a site Tellry was never given (site.test) waits for access, and the queue goes on;
 //   - a PDF on a site Tellry may read, served without CORS headers, is read in reader view;
-//   - a PDF on a site Tellry was never given (pdfs.test) waits for access;
+//   - a PDF on a site Tellry was never given (localhost) waits for access;
 //   - Chrome itself is restarted part-way: the queue keeps its list, puts the page it was reading
 //     back first, waits for Play, and then reads to the end.
-// Only 127.0.0.1 is granted up front. Host names other than site.test and pdfs.test (both mapped to
+// Only 127.0.0.1 is granted up front. Host names other than site.test and localhost (both mapped to
 // loopback) resolve to nothing, so nothing can reach a real service.
 //
 //   node build.mjs && node scripts/smoke-reading-queue.mjs [dist]
@@ -47,7 +47,7 @@ const local = (path) => `${server.origin}${path}`;
 const elsewhere = (host, path) => `http://${host}:${server.port}${path}`;
 const ORDER = [
   local('/a.html'), local('/empty.html'), local('/b.html'), local('/c.html'), local('/d.html'),
-  elsewhere('site.test', '/far.html'), local('/doc.pdf'), elsewhere('pdfs.test', '/locked.pdf'), local('/e.html'),
+  elsewhere('site.test', '/far.html'), local('/doc.pdf'), elsewhere('localhost', '/locked.pdf'), local('/e.html'),
 ];
 const nameOf = (url) => `${new URL(url).hostname === '127.0.0.1' ? '' : `${new URL(url).hostname}`}${new URL(url).pathname}`;
 const statusOf = (view) => Object.fromEntries(view.items.map((item) => [nameOf(item.url), item.status + (item.error && item.status !== 'needs-access' ? `(${item.error})` : '')]));
@@ -59,7 +59,7 @@ const currentName = (view) => {
 const dist = process.argv[2] || 'dist';
 const extension = copyExtension(dist);
 const profile = mkdtempSync(join(tmpdir(), 'narro-queue-profile-'));
-const args = [`--host-resolver-rules=MAP site.test 127.0.0.1, MAP pdfs.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`];
+const args = [`--host-resolver-rules=MAP site.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost`];
 const settings = { engine: 'localServer', autoScroll: false, rate: 2, localServer: { baseUrl: `${server.origin}/v1`, apiKey: '', model: 'kokoro', voice: 'af_heart' } };
 const problems = [];
 let chrome;
@@ -92,7 +92,7 @@ try {
   assert.ok(added.results.every((result) => result.ok), JSON.stringify(added));
   assert.deepEqual(await run.send({ action: 'add', url: `${local('/a.html')}#again` }), { code: 'duplicate', id: added.results[0].id });
   assert.deepEqual(await run.send({ action: 'add', url: 'file:///etc/hosts' }), { code: 'invalid-url' });
-  assert.deepEqual((await run.send({ action: 'origins' })).origins.sort(), ['http://pdfs.test/*', 'http://site.test/*'], 'only the two sites never given');
+  assert.deepEqual((await run.send({ action: 'origins' })).origins.sort(), ['http://localhost/*', 'http://site.test/*'], 'only the two sites never given');
   assert.deepEqual(await run.send({ action: 'play' }), { ok: true });
 
   // a: read to the end in its own tab, though its address changed twice; the empty page is marked
@@ -140,7 +140,7 @@ try {
   console.log('d.html skipped, and its reading stopped');
 
   // site.test: never given, so it waits; the PDF after it is read in reader view (no CORS headers:
-  // Tellry's access to 127.0.0.1 downloads it); the PDF on pdfs.test waits; e is read.
+  // Tellry's access to 127.0.0.1 downloads it); the PDF on localhost waits; e is read.
   const readerPdf = `chrome-extension://${run.id}/reader.html`;
   await until(async () => currentName(await view(run)) === '/doc.pdf', 'the PDF to start', { timeout: 40000 });
   await until(() => run.browser.targets().some((t) => t.url().startsWith(`${readerPdf}?pdf=`)), 'the PDF to open in reader view', { timeout: 10000 });
@@ -149,11 +149,11 @@ try {
   state = await view(run);
   assert.deepEqual(statusOf(state), {
     '/a.html': 'done', '/empty.html': 'failed(no-text)', '/b.html': 'done', '/c.html': 'done', '/d.html': 'skipped',
-    'site.test/far.html': 'needs-access', '/doc.pdf': 'done', 'pdfs.test/locked.pdf': 'needs-access', '/e.html': 'done',
+    'site.test/far.html': 'needs-access', '/doc.pdf': 'done', 'localhost/locked.pdf': 'needs-access', '/e.html': 'done',
   });
   assert.ok(!heard('A PDF on a site Tellry was never given.')(), 'nothing read from the site never given');
   assert.ok(!server.requests.includes('/locked.pdf') && !server.requests.includes('/far.html'), 'nothing downloaded from the sites never given');
-  assert.deepEqual((await run.send({ action: 'origins' })).origins.sort(), ['http://pdfs.test/*', 'http://site.test/*'], 'access still to ask for');
+  assert.deepEqual((await run.send({ action: 'origins' })).origins.sort(), ['http://localhost/*', 'http://site.test/*'], 'access still to ask for');
   const changes = await run.settingsPage.evaluate(() => window.queueChanges);
   assert.ok(changes >= 9, `the settings page was told of each change (${changes})`);
   console.log('queue ended:', JSON.stringify(statusOf(state)));

@@ -4,14 +4,7 @@ import { listeningTimes, playbackTime, listeningClock, passages, chapterPage, ti
 import { libraryId, libraryItems, libraryLink, editLibrary, libraryProgress } from '../src/library.js';
 import { normalizeTranscript, transcriptWindow, MAX_TRANSCRIPT_BYTES } from '../src/transcript-store.js';
 import { fingerprint } from '../src/positions.js';
-
-function fixture() {
-  const data = {};
-  return {
-    async get(key) { return { [key]: structuredClone(data[key]) }; },
-    async set(next) { Object.assign(data, structuredClone(next)); },
-  };
-}
+import { fakeArea } from './helpers/fake-storage.js';
 
 test('transcript follows a late sentence in a long book with absolute paragraph indexes', () => {
   const text = '\u0001'.repeat(4100) + ' Searchable text after the display limit.';
@@ -57,7 +50,7 @@ test('literal search and chapter paging keep absolute sentence numbers without d
 });
 
 test('only saved documents get completion history, and bookmarks survive a restart or another read', async () => {
-  const storage = fixture(), key = 'reader:synthetic', id = await libraryId(key);
+  const storage = fakeArea(), key = 'reader:synthetic', id = await libraryId(key);
   await libraryProgress(storage, key, true);
   assert.deepEqual(await libraryItems(storage), []);
   const doc = { title: 'My book', url: 'file:///example.epub', text: 'Not retained', note: 'Test note' };

@@ -9,6 +9,9 @@ import { DISPLAY_DEFAULTS, displayOf } from './reading-display.js';
 import { SPEECH_RULES_DEFAULTS, normalizeSpeechRules } from './speech-rules.js';
 import { normalizeSiteOverrides } from './site-prefs.js';
 
+// Only these engines can be selected directly during onboarding.
+export const isWelcomeEngine = engine => ['system', 'kokoro', 'kitten'].includes(engine);
+
 export const DEFAULT_SETTINGS = {
   // Kokoro by default: it runs in the browser, so a new install reads aloud with no API key.
   engine: 'kokoro', // openai | elevenlabs | gemini | kokoro | localServer | system

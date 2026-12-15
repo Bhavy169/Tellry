@@ -658,13 +658,16 @@ test('position messages from separate tabs share the same store and ignore incog
   const write = (key, sender, entry = { index: 1, sentence: 'abc', time: 1 }) =>
     send({ type: 'write-position', entry, key }, sender);
   const a = senders.tab(1), b = senders.tab(2);
+  const { openReading } = await import('../src/reading-crypto.js');
+  const entries = () => openReading('positions', local.peek('positions'));
+  await local.set({ rememberReading: true });
   await Promise.all([write('a', a), write('b', b)]);
-  assert.deepEqual(Object.keys(local.peek('positions')).sort(), ['a', 'b']);
+  assert.deepEqual(Object.keys(await entries()).sort(), ['a', 'b']);
   await write('a', { ...a, tab: { ...a.tab, incognito: true } }, null);
-  assert.ok(local.peek('positions').a);
+  assert.ok((await entries()).a);
   await Promise.all([write('a', a, null), write('c', b)]);
-  assert.deepEqual(Object.keys(local.peek('positions')).sort(), ['b', 'c']);
-  await local.remove('positions');
+  assert.deepEqual(Object.keys(await entries()).sort(), ['b', 'c']);
+  await local.remove(['positions', 'rememberReading']);
 });
 
 test('Global commands: stop-reading stops the reading tab', async () => {

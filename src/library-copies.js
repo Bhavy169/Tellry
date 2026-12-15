@@ -1,5 +1,5 @@
-// Only Reader and the side panel use this database. The extension worker and
-// content scripts never need access to the stored text.
+// Only Reader, the panel and the upgrade migration use this extension database.
+import { sealReading, openReading, isSealed, verifiedReading } from './reading-crypto.js';
 import { localDocId, readerDocOf } from './reader-doc.js';
 import { LIBRARY_KEY, libraryId, libraryItems, editLibrary } from './library.js';
 import { withLock } from './locks.js';
@@ -41,17 +41,37 @@ export async function keepCopy(storage, doc, heading) {
   // leave a metadata-only item, never a hidden copy without a Library entry.
   await editLibrary(storage, id, 'save', { title: copy.doc.title });
   const saved = await editLibrary(storage, id, 'keep', {
-    write: () => access('readwrite', store => store.put(copy, id)),
+    write: async () => {
+      const sealed = await sealReading('copy:' + id, copy);
+      await access('readwrite', store => store.put(sealed, id));
+    },
   });
   if (!saved) throw new Error('The library item was removed.');
   return id;
+}
+
+// Hold the same lock as removal so migration cannot resurrect a deleted copy.
+async function readAndMigrate(id) {
+  const stored = await access('readonly', store => store.get(id));
+  if (stored === undefined) return null;
+  const copy = await openReading('copy:' + id, stored);
+  if (!isSealed(stored) && await checkedCopy(copy, id)) {
+    const sealed = await verifiedReading('copy:' + id, copy);
+    await access('readwrite', store => store.put(sealed, id));
+  }
+  return copy;
+}
+
+export async function migrateCopies() {
+  const ids = await access('readonly', store => store.getAllKeys());
+  for (const id of ids) await withLock(LIBRARY_KEY, () => readAndMigrate(id));
 }
 
 export async function loadCopy(storage, id) {
   if (chrome.extension.inIncognitoContext || !/^[a-f0-9]{64}$/.test(id)) return null;
   const copy = await withLock(LIBRARY_KEY, async () => {
     if (!(await libraryItems(storage)).some(item => item.id === id && item.offline)) return null;
-    return access('readonly', store => store.get(id));
+    return readAndMigrate(id);
   });
   return checkedCopy(copy, id);
 }

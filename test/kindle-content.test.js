@@ -29,6 +29,7 @@ function fixture({ store = { settings: { engine: 'system' } } } = {}) {
       onMessage: { addListener: (listener) => listeners.add(listener), removeListener: (listener) => listeners.delete(listener) },
       sendMessage: async (message) => {
         messages.push(message);
+        if (message.type === 'read-position') return store.positions?.[message.key] ?? null;
         if (message.type === 'write-position') {
           store.positions ??= {};
           if (message.entry === null) delete store.positions[message.key];

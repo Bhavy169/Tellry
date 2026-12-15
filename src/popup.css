@@ -10,6 +10,10 @@ body { background: var(--bg); }
 .popup-top-actions { display: flex; align-items: center; gap: 3px; }
 .popup-top-actions .icon-btn { width: 30px; height: 30px; }
 
+.history-choice { padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; }
+.history-choice p { font-size: 13px; line-height: 1.4; margin: 0 0 7px; }
+.history-choice div { display: flex; gap: 6px; }
+
 /* Now reading strip inside the compact popup */
 .popup .now { padding: 8px 10px; gap: 5px; }
 .popup .now .round { width: 32px; height: 32px; }

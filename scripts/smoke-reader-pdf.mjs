@@ -7,8 +7,8 @@
 //
 // PDFs come from two sites on loopback: 127.0.0.1, which Tellry is given access to up front (as for
 // the speech server, standing in for the access the toolbar button gives a tab's own site), and
-// pdfs.test, which it isn't. Where Chrome can press the toolbar button over DevTools (126 and
-// later), the real popup opens on a pdfs.test PDF and its Read reads it with only that click's
+// localhost, which it isn't. Where Chrome can press the toolbar button over DevTools (126 and
+// later), the real popup opens on a localhost PDF and its Read reads it with only that click's
 // access, as Tellry ships. No real site or provider is reached.
 // Run with Chrome 147 or newer.
 //   node build.mjs && node scripts/smoke-reader-pdf.mjs [dist]
@@ -49,9 +49,9 @@ const server = await startServer({
   '/toolbar.pdf': pdf('A book opened from the toolbar'),
   '/web.html': { body: '<!doctype html><html lang="en"><title>Web</title><body><main><p>A web page.</p></main></body></html>' },
 });
-const other = `http://pdfs.test:${server.port}`; // the same server, under a site Tellry isn't given
+const other = `http://localhost:${server.port}`; // the same server, under a site Tellry isn't given
 const chrome = await launchWithExtension(process.argv[2] || 'dist', {
-  args: [`--host-resolver-rules=MAP pdfs.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`],
+  args: [`--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost`],
 });
 const problems = [];
 try {
@@ -267,17 +267,22 @@ try {
     console.log('Choose where to start on a PDF tab opens it in reader view to choose there');
   }
 
+  const blocked = await openReader(`?pdf=${encodeURIComponent('http://pdfs.test/blocked.pdf')}`);
+  await until(async () => /HTTPS.*choose the file/.test(await status(blocked)), 'HTTP to offer a local file');
+  assert.equal((await view(blocked)).access, false);
+  await blocked.close();
+
   // --- A site Tellry hasn't been given --------------------------------------------------------------
   const elsewhere = await openReader(`?pdf=${encodeURIComponent(`${other}/toolbar.pdf`)}`);
   await whenShown(elsewhere, '#pdf-access', { timeout: 15000 });
-  assert.equal(await elsewhere.evaluate(() => document.querySelector('#pdf-allow').textContent), 'Allow access to pdfs.test');
+  assert.equal(await elsewhere.evaluate(() => document.querySelector('#pdf-allow').textContent), 'Allow access to localhost');
   assert.equal((await view(elsewhere)).loading, false);
   console.log('A PDF on a site Tellry has no access to offers', JSON.stringify(await elsewhere.evaluate(() => document.querySelector('#pdf-access-text').textContent)));
   // Chrome asks the person; headless Chrome can't, and says no. That's said, with the way round it.
   await elsewhere.click('#pdf-allow');
   const refused = await until(async () => {
     const text = await status(elsewhere);
-    return /wasn't given access to pdfs\.test/.test(text) && text;
+    return /wasn't given access to localhost/.test(text) && text;
   }, 'the refusal to be said', { timeout: 15000 }).catch(() => null);
   console.log('Allow access, refused:', refused ? JSON.stringify(refused) : '(Chrome showed its question; not answered here)');
   await elsewhere.close();
@@ -329,8 +334,8 @@ try {
     await shownText(reader);
     const clip = await until(() => server.speech[start], 'reading the PDF with only the toolbar click\'s access', { timeout: 20000 });
     assert.match(clip, /^A book opened from the toolbar/);
-    assert.equal(await settingsPage.evaluate((o) => chrome.permissions.contains({ origins: [`${o}/*`] }), 'http://pdfs.test'), false, 'no lasting access was given');
-    console.log('Toolbar button on a pdfs.test PDF → Read this PDF → read', JSON.stringify(clip), 'with no lasting access');
+    assert.equal(await settingsPage.evaluate((o) => chrome.permissions.contains({ origins: [`${o}/*`] }), 'http://localhost'), false, 'no lasting access was given');
+    console.log('Toolbar button on a localhost PDF → Read this PDF → read', JSON.stringify(clip), 'with no lasting access');
     await stop(await ownTab(reader));
 
     // The same on a PDF on this computer (Chrome allows unpacked Tellry file URLs).

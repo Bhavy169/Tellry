@@ -1,8 +1,16 @@
 import { withLock } from './locks.js';
+import { sealReading, openReading, isSealed, verifiedReading } from './reading-crypto.js';
 
 // Saved explicitly, separate from automatic Recent positions. Never persist the
 // transcript, file bytes or excerpts here. Optional Reader text lives in IndexedDB.
 export const LIBRARY_KEY = 'listeningLibrary';
+const PROGRESS_PREFIX = LIBRARY_KEY + ':';
+const progressKey = id => PROGRESS_PREFIX + id;
+const validId = id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id);
+export function progressId(key) {
+  const id = key.startsWith(PROGRESS_PREFIX) && key.slice(PROGRESS_PREFIX.length);
+  return validId(id) ? id : null;
+}
 export async function libraryId(key) {
   const data = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
   return Array.from(new Uint8Array(data), n => n.toString(16).padStart(2, '0')).join('');
@@ -16,15 +24,87 @@ export function libraryLink(raw) {
   return '';
 }
 
+// Reads never migrate or request the Library lock. Offline copies and backup
+// merges already hold it. Reject unreadable records before making any edits.
+export async function libraryMetadata(storage) {
+  return decodeMetadata((await storage.get(LIBRARY_KEY))[LIBRARY_KEY]);
+}
+
+async function decodeMetadata(stored) {
+  if (stored === undefined) return [];
+  const items = await openReading(LIBRARY_KEY, stored);
+  const ids = new Set();
+  if (!Array.isArray(items)) throw new Error('Cannot read the saved library.');
+  for (const item of items) {
+    if (!validId(item?.id) || ids.has(item.id) || !Array.isArray(item.marks) ||
+        (!isSealed(stored) && typeof item.completed !== 'boolean')) throw new Error('Cannot read the saved library.');
+    ids.add(item.id);
+  }
+  return items;
+}
+
+// A complete record (legacy, new or imported) includes completed. Split it
+// into metadata and a small independently authenticated position in one set.
+// Existing split records pass through without touching their positions.
+export async function writeLibrary(storage, items, removed) {
+  const changes = {};
+  const metadata = await Promise.all(items.map(async item => {
+    if (!Object.hasOwn(item, 'completed')) return item;
+    const { completed, anchor, progress, remaining, ...rest } = item;
+    const key = progressKey(item.id);
+    changes[key] = await verifiedReading(key, { completed, anchor, progress, remaining, updated: item.updated });
+    return rest;
+  }));
+  changes[LIBRARY_KEY] = await verifiedReading(LIBRARY_KEY, metadata);
+  // Even if interrupted before cleanup, no position survives removal.
+  if (removed) changes[progressKey(removed)] = await sealReading(progressKey(removed), null);
+  await storage.set(changes);
+  if (removed) await storage.remove(progressKey(removed));
+}
+
+export function migrateLibrary(storage) {
+  return withLock(LIBRARY_KEY, async () => {
+    const stored = (await storage.get(LIBRARY_KEY))[LIBRARY_KEY];
+    if (stored === undefined || isSealed(stored)) return;
+    await writeLibrary(storage, await decodeMetadata(stored));
+  });
+}
+
+export async function openProgress(id, stored) {
+  if (!isSealed(stored)) throw new Error('Cannot read saved progress.');
+  return openReading(progressKey(id), stored);
+}
+
+export function applyProgress(item, place) {
+  delete item.anchor;
+  delete item.progress;
+  delete item.remaining;
+  const updated = Math.max(item.updated, place.updated);
+  Object.assign(item, place, { updated });
+}
+
+async function loadProgress(storage, items) {
+  const split = items.filter(item => !Object.hasOwn(item, 'completed'));
+  if (!split.length) return;
+  const records = await storage.get(split.map(item => progressKey(item.id)));
+  await Promise.all(split.map(async item => {
+    const place = await openProgress(item.id, records[progressKey(item.id)]);
+    if (!place) throw new Error('The saved item was removed.');
+    applyProgress(item, place);
+  }));
+}
+
 export async function libraryItems(storage) {
-  const items = (await storage.get(LIBRARY_KEY))[LIBRARY_KEY];
-  return Array.isArray(items) ? items.filter(item => item && Array.isArray(item.marks)) : [];
+  const items = await libraryMetadata(storage);
+  await loadProgress(storage, items);
+  return items.sort((a, b) => b.updated - a.updated);
 }
 
 export function editLibrary(storage, id, action, data = {}) {
   return withLock(LIBRARY_KEY, async () => {
-    if (!/^[a-f0-9]{64}$/.test(id)) throw new Error('Invalid document.');
-    const items = await libraryItems(storage);
+    if (!validId(id)) throw new Error('Invalid document.');
+    if (action === 'completed') return changeProgress(storage, id, !!data.value, data.entry);
+    const items = await libraryMetadata(storage);
     let item = items.find(i => i.id === id);
     if (!item) {
       if (action !== 'save' && (action !== 'bookmark' || data.markId)) return false;
@@ -41,12 +121,12 @@ export function editLibrary(storage, id, action, data = {}) {
         // the tab closes mid-write the entry can still be removed or repaired.
         const kept = item.offline;
         item.offline = true;
-        await storage.set({ [LIBRARY_KEY]: items });
+        await writeLibrary(storage, items);
         try { await data.write(); }
         catch (error) {
           if (!kept) {
             delete item.offline;
-            await storage.set({ [LIBRARY_KEY]: items });
+            await writeLibrary(storage, items);
           }
           throw error;
         }
@@ -63,18 +143,6 @@ export function editLibrary(storage, id, action, data = {}) {
         if (!item.collection) delete item.collection;
         break;
       case 'favourite': item.favourite = !item.favourite; break;
-      case 'completed':
-        if (item.completed === !!data.value && !data.entry) return false;
-        item.completed = !!data.value;
-        if (item.completed) {
-          item.progress = 1;
-          item.remaining = 0;
-          delete item.anchor;
-        } else if (!data.entry && item.progress === 1) {
-          delete item.remaining;
-          delete item.progress;
-        }
-        break;
       case 'unmark':
         item.marks = item.marks.filter(mark => mark.id !== data.markId);
         break;
@@ -96,47 +164,95 @@ export function editLibrary(storage, id, action, data = {}) {
       }
       default: throw new Error('Unknown library change.');
     }
-    const entry = data.entry;
-    if (entry && !item.completed && Number.isInteger(entry.index) && entry.index >= 0 &&
-        /^[a-z0-9]{1,12}$/.test(entry.sentence) && Number.isFinite(entry.progress) &&
-        entry.progress >= 0 && entry.progress < 1 && Number.isInteger(entry.remaining) && entry.remaining >= 0) {
-      if (action === 'completed' && item.anchor?.index === entry.index &&
-          item.anchor.sentence === entry.sentence && item.remaining === entry.remaining) return false;
-      item.anchor = { index: entry.index, sentence: entry.sentence };
-      item.progress = entry.progress;
-      item.remaining = Math.min(entry.remaining, 1e9);
+    if (data.entry && (action === 'save' || action === 'bookmark')) {
+      await loadProgress(storage, [item]);
+      if (!item.completed) updatePlace(item, false, data.entry);
     }
     item.updated = Date.now();
-    await storage.set({ [LIBRARY_KEY]: items.sort((a, b) => b.updated - a.updated) });
+    await writeLibrary(storage, items, action === 'remove' && id);
     return true;
   });
 }
 
-// Only an explicitly saved item changes state on completion or a new reading.
-export function libraryProgress(storage, key, completed, entry, isSaved = () => true) {
-  return withLock('tellry-library-progress', async () => {
-    const id = await libraryId(key);
-    if (!await isSaved(id)) return false;
-    return editLibrary(storage, id, 'completed', { value: completed, entry });
-  });
+function updatePlace(place, completed, entry) {
+  if (completed) {
+    if (place.completed) return false;
+    delete place.anchor;
+    place.progress = 1;
+    place.remaining = 0;
+  } else if (entry) {
+    if (!Number.isSafeInteger(entry.index) || entry.index < 0 || typeof entry.sentence !== 'string' ||
+        !/^[a-z0-9]{1,12}$/.test(entry.sentence) || !Number.isFinite(entry.progress) ||
+        entry.progress < 0 || entry.progress >= 1 || !Number.isInteger(entry.remaining) || entry.remaining < 0) return false;
+    const remaining = Math.min(entry.remaining, 1e9);
+    if (!place.completed && place.anchor?.index === entry.index && place.anchor.sentence === entry.sentence &&
+        place.remaining === remaining && place.progress === entry.progress) return false;
+    place.anchor = { index: entry.index, sentence: entry.sentence };
+    place.progress = entry.progress;
+    place.remaining = remaining;
+  } else {
+    if (!place.completed) return false;
+    delete place.remaining;
+    delete place.progress;
+  }
+  place.completed = completed;
+  place.updated = Date.now();
+  return true;
+}
+
+// Only a saved item has a position. Recheck under the same lock as deletion,
+// even when a worker hasn't received the storage change yet.
+async function changeProgress(storage, id, completed, entry) {
+  const key = progressKey(id);
+  const stored = (await storage.get(key))[key];
+  if (stored === undefined) {
+    // A real edit can precede the startup migration of an older profile.
+    const items = await libraryMetadata(storage);
+    const item = items.find(i => i.id === id);
+    if (!item) return false;
+    if (!Object.hasOwn(item, 'completed')) throw new Error('Cannot read saved progress.');
+    if (!updatePlace(item, completed, entry)) return false;
+    await writeLibrary(storage, items);
+  } else {
+    const place = await openProgress(id, stored);
+    if (!place || !updatePlace(place, completed, entry)) return false;
+    await storage.set({ [key]: await sealReading(key, place) });
+  }
+  return true;
+}
+
+export function libraryProgress(storage, key, completed, entry) {
+  return withLock(LIBRARY_KEY, async () => changeProgress(storage, await libraryId(key), completed, entry));
 }
 
 // In the service worker, avoid loading the whole library for every position
 // update on an unsaved page. Never cache titles, addresses or notes here.
 export function progressWriter(storage, changes) {
-  let ids;
-  const index = items => new Set(Array.isArray(items) ? items.map(item => item?.id) : []);
+  let ids, pending;
   changes.addListener((delta, area) => {
-    if (area === 'local' && delta[LIBRARY_KEY]) ids = index(delta[LIBRARY_KEY].newValue);
+    if (area === 'local' && delta[LIBRARY_KEY]) ids = undefined;
   });
-  async function isSaved(id) {
-    if (!ids) {
-      const items = await libraryItems(storage);
-      ids ??= index(items);
+  return (key, completed, entry) => {
+    // Collapse queued seeks, never delay a lone update behind a timer. Pause,
+    // stop and completion all wait for the actual storage write.
+    if (!completed && entry && pending?.key === key) {
+      pending.entry = entry;
+      return pending.write;
     }
-    return ids.has(id);
-  }
-  return (key, completed, entry) => libraryProgress(storage, key, completed, entry, isSaved);
+    const batch = { key, entry };
+    pending = !completed && entry ? batch : null;
+    batch.write = withLock(LIBRARY_KEY, async () => {
+      // A lock can be granted synchronously. Include other seeks from the
+      // same turn before taking the latest entry for this batch.
+      await Promise.resolve();
+      if (pending === batch) pending = null;
+      const id = await libraryId(key);
+      ids ??= new Set((await libraryMetadata(storage)).map(item => item.id));
+      if (!ids.has(id)) return false;
+      return changeProgress(storage, id, completed, batch.entry);
+    });
+    return batch.write;
+  };
 }
 
 export function matchesLibrary(item, view, collection, query) {

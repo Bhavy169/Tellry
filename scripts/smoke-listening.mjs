@@ -1,13 +1,16 @@
 // A synthetic book in Reader view. Only the local speech fixture is reachable.
 import assert from 'node:assert/strict';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { launchWithExtension, openSettings, startServer } from './smoke-kit.mjs';
+import { launchWithExtension, openSettings, startServer, until } from './smoke-kit.mjs';
+import { libraryExtension, savedItems } from './smoke-library-data.mjs';
 
 const server = await startServer();
+const extension = libraryExtension(process.argv[2] || 'dist');
 let instance, panel;
 const errors = [];
 try {
-  instance = await launchWithExtension(process.argv[2] || 'dist');
+  instance = await launchWithExtension(extension, { extension });
   const { browser, id } = instance;
   const root = 'chrome-extension://' + id + '/';
   await openSettings(browser, id, { engine: 'localServer',
@@ -35,7 +38,7 @@ try {
   const shot = async name => {
     if (process.env.TELLRY_SHOTS) await panel.screenshot({ path: join(process.env.TELLRY_SHOTS, name + '.png') });
   };
-  const data = () => panel.evaluate(async () => (await chrome.storage.local.get('listeningLibrary')).listeningLibrary);
+  const data = () => savedItems(panel);
   await shown('#sp-bookmark');
   await shown('#sp-timing');
   await panel.waitForFunction(() => document.querySelector('#sp-status-pill').dataset.status === 'playing');
@@ -95,7 +98,7 @@ try {
   assert.ok(await panel.evaluate(() => document.querySelector('.sp-sentence.is-active').textContent.includes('waterfall')));
   console.log('PASS: chapter navigation, rewind, saved note, favourite, reload and chapter timer');
   await panel.click('#sp-toggle');
-  await panel.waitForFunction(async () => (await chrome.storage.local.get('listeningLibrary')).listeningLibrary[0].completed, { timeout: 20000 });
+  await until(async () => (await data())[0]?.completed, 'saved completion', { timeout: 20000 });
   assert.deepEqual((await data())[0].marks, saved.marks);
   assert.deepEqual(errors, []);
   console.log('PASS: library survives completion with the bookmark intact');
@@ -103,5 +106,8 @@ try {
   if (panel) console.error(await panel.evaluate(() => document.body.innerText.slice(0, 450)).catch(() => ''), errors);
   throw e;
 } finally {
-  try { await instance?.close(); } finally { await server.close(); }
+  try { await instance?.close(); } finally {
+    await server.close();
+    rmSync(extension, { recursive: true, force: true });
+  }
 }

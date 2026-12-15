@@ -3,10 +3,13 @@
 // Listening in the side panel) is passed explicitly.
 
 import { pageIdentity } from './page-identity.js';
+import { openReading, sealReading, isSealed, verifiedReading } from './reading-crypto.js';
 import { withLock } from './locks.js';
 
 export const POSITIONS_KEY = 'positions';
 const STORAGE_KEY = POSITIONS_KEY;
+export const HISTORY_KEY = 'rememberReading';
+const LOCK = 'tellry-positions';
 const MAX_PAGES = 200;
 const MAX_TITLE_CHARS = 200;
 const MAX_URL_CHARS = 2048;
@@ -55,12 +58,63 @@ export function findPosition(sentences, saved, { allowIndex = false } = {}) {
   return allowIndex && saved.index < sentences.length ? saved.index : -1;
 }
 
-async function readAll(storage) {
-  return (await storage.get(STORAGE_KEY))[STORAGE_KEY] || {};
+// Keep the page's exact identity for matching, without saving signed links or
+// credentials as reopenable URLs. Distinct queries and Gmail routes stay distinct.
+function sensitive(address) {
+  if (typeof address !== 'string' || !/^https?:\/\//i.test(address)) return false;
+  try {
+    const u = new URL(address);
+    return !!(u.username || u.password || /(?:^|[?&#;])(?:[a-z0-9_.-]*?(?:token|signature|secret|credential|password|auth|api[_-]?key)|sig|code|key|resourcekey|session(?:id)?|jwt|x-amz-[^=]+)=/i.test(
+      '?' + [...u.searchParams.keys()].map(key => key + '=').join('&') + u.hash));
+  } catch { return true; }
 }
 
-export async function loadPosition(storage, key) {
-  return (await readAll(storage))[key] || null;
+async function positionId(key) {
+  if (!sensitive(key)) return key;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+  return 'private:' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+}
+function cleanEntry(entry) {
+  const { url, ...rest } = entry;
+  return url && !sensitive(url) ? { ...rest, url } : rest;
+}
+
+async function legacyEntries(stored) {
+  const result = Object.create(null);
+  for (const [key, entry] of Object.entries(stored || {})) {
+    if (entry && typeof entry === 'object') result[await positionId(key)] = cleanEntry(entry);
+  }
+  return result;
+}
+
+async function readAll(storage) {
+  const stored = (await storage.get(STORAGE_KEY))[STORAGE_KEY];
+  if (!stored) return Object.create(null);
+  if (!isSealed(stored)) return legacyEntries(await openReading(STORAGE_KEY, stored));
+  return Object.assign(Object.create(null), await openReading(STORAGE_KEY, stored));
+}
+
+export function migratePositions(storage) {
+  return withLock(LOCK, async () => {
+    const raw = (await storage.get(STORAGE_KEY))[STORAGE_KEY];
+    if (!raw || isSealed(raw)) return;
+    const entries = await legacyEntries(await openReading(STORAGE_KEY, raw));
+    await storage.set({ [STORAGE_KEY]: await verifiedReading(STORAGE_KEY, entries) });
+  });
+}
+
+export async function loadPosition(storage, key, automatic = false) {
+  // An upgrade can still resume existing positions until the user opts out.
+  if (automatic && (await storage.get(HISTORY_KEY))[HISTORY_KEY] === false) return null;
+  return (await readAll(storage))[await positionId(key)] || null;
+}
+
+export function historyChoice(storage, enabled) {
+  return withLock(LOCK, () => storage.set({ [HISTORY_KEY]: !!enabled }));
+}
+
+export function clearHistory(storage) {
+  return withLock(LOCK, () => storage.remove(STORAGE_KEY));
 }
 
 /**
@@ -90,18 +144,20 @@ export function positionEntry(sentences, index, meta = null) {
 
 // Different web origins cannot share a Web Lock. Content scripts send just the
 // fingerprint and metadata to the worker. It and the side panel share this lock.
-export function writePosition(storage, key, entry) {
-  return withLock('tellry-positions', async () => {
+export function writePosition(storage, key, entry, automatic = false) {
+  return withLock(LOCK, async () => {
+    if (automatic && entry !== null && (await storage.get(HISTORY_KEY))[HISTORY_KEY] !== true) return false;
+    key = await positionId(key);
     const all = await readAll(storage);
     if (entry === null) {
       if (!Object.hasOwn(all, key)) return false;
       delete all[key];
     } else {
-      all[key] = entry;
+      all[key] = cleanEntry(entry);
       const keys = Object.keys(all).sort((a, b) => (all[b]?.updatedAt ?? all[b]?.time ?? 0) - (all[a]?.updatedAt ?? all[a]?.time ?? 0));
       for (const old of keys.slice(MAX_PAGES)) delete all[old];
     }
-    await storage.set({ [STORAGE_KEY]: all });
+    await storage.set({ [STORAGE_KEY]: await sealReading(STORAGE_KEY, all) });
     return true;
   });
 }

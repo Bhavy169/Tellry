@@ -1,11 +1,9 @@
 // First-run onboarding & quick-start guide (welcome.html).
-import { getSettings, updateSettings } from './settings.js';
+import { getSettings, isWelcomeEngine } from './settings.js';
 import { followAccent } from './accent.js';
 import { voiceTarget } from './voice-targets.js';
 
-const DIRECT_ENGINES = new Set(['system', 'kokoro', 'kitten']);
-
-export function initWelcome(doc = document, env = { chrome: globalThis.chrome, getSettings, updateSettings }) {
+export function initWelcome(doc = document, env = { chrome: globalThis.chrome, getSettings }) {
   const $ = (selector) => doc.querySelector(selector);
   const radios = [...doc.querySelectorAll('input[name="welcome-engine"]')];
   const previewBtn = $('#welcome-preview');
@@ -55,7 +53,7 @@ export function initWelcome(doc = document, env = { chrome: globalThis.chrome, g
   } catch {}
 
   const reflectEngine = (engine) => {
-    const value = DIRECT_ENGINES.has(engine) ? engine : 'cloud';
+    const value = isWelcomeEngine(engine) ? engine : 'cloud';
     for (const radio of radios) radio.checked = radio.value === value;
     if (previewBtn) {
       previewBtn.disabled = value === 'cloud';
@@ -83,12 +81,14 @@ export function initWelcome(doc = document, env = { chrome: globalThis.chrome, g
       reflectEngine(radio.value);
       setStatus('Saving choice…');
       try {
-        await env.updateSettings((s) => { s.engine = radio.value; });
+        const result = await env.chrome.runtime.sendMessage({ target: 'background', type: 'welcome-engine', engine: radio.value });
+        if (!result?.ok) throw new Error("Couldn't save your voice choice.");
         currentSettings = await env.getSettings?.().catch(() => ({ ...currentSettings, engine: radio.value }));
         setStatus(radio.value === 'system'
           ? 'System voice selected — ready to read right away.'
           : `${radio.value === 'kokoro' ? 'Kokoro' : 'Kitten TTS'} selected — downloads once on first play, then works offline.`);
       } catch (error) {
+        reflectEngine(currentSettings?.engine);
         setStatus(error?.message || "Couldn't save your voice choice.", true);
       }
     });
@@ -112,7 +112,7 @@ export function initWelcome(doc = document, env = { chrome: globalThis.chrome, g
       return;
     }
     const latest = currentSettings || (await env.getSettings?.().catch(() => null));
-    if (!latest || !DIRECT_ENGINES.has(latest.engine)) {
+    if (!latest || !isWelcomeEngine(latest.engine)) {
       openOptions('voices');
       return;
     }

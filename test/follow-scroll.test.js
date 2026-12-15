@@ -104,6 +104,42 @@ test('text not laid out (in a closed part of the page) is not followed', () => {
   assert.equal(scrolls.pane.length + scrolls.page.length, 0);
 });
 
+test('word following reads each pane once, measuring the sentence only at a band edge after reflow', () => {
+  const { pane, el, scrolls, at } = paneWorld();
+  let paneReads = 0;
+  let sentenceReads = 0;
+  let bottom = 200;
+  const sentence = { getBoundingClientRect() { sentenceReads++; return box(100, bottom); } };
+  const rect = pane.getBoundingClientRect;
+  pane.getBoundingClientRect = () => { paneReads++; return rect(); };
+  for (let i = 0; i < 100; i++) keepInView(at(100 + i), el, { sentence });
+  assert.deepEqual([paneReads, sentenceReads], [100, 0]);
+  keepInView(at(390), el, { sentence });
+  assert.equal(scrolls.pane.length, 0, 'a short sentence fits');
+  bottom = 1500;
+  keepInView(at(390), el, { sentence });
+  assert.deepEqual([paneReads, sentenceReads], [102, 2]);
+  assert.equal(scrolls.pane.length, 1, 'a rewrapped sentence now needs line following');
+});
+
+test('nested panes use the line position after the inner scroll and remeasure on the next word', () => {
+  const { pane, el, scrolls, at } = paneWorld();
+  const outer = pane.parentElement;
+  outer.style.overflowY = 'auto';
+  Object.defineProperties(outer, { scrollHeight: { value: 1200 }, clientHeight: { value: 300 } });
+  const moves = [];
+  let top = 100;
+  outer.getBoundingClientRect = () => box(top, top + 300);
+  outer.scrollTo = (options) => moves.push(options);
+  const sentence = at(0, 1200);
+  keepInView(at(900), el, { sentence });
+  assert.equal(scrolls.pane.length, 1);
+  assert.equal(moves.length, 0, 'the inner pane already brought the line into both bands');
+  top = -80;
+  keepInView(at(900), el, { sentence });
+  assert.deepEqual(moves, [{ top: 160, behavior: 'smooth' }]);
+});
+
 test('a reversed message pane can scroll above zero', () => {
   const { pane, el, scrolls, at } = paneWorld();
   pane.style.display = 'flex';

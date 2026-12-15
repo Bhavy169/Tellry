@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { transformSync } from 'esbuild';
 import { JSDOM } from 'jsdom';
+import { checkOcrCores } from './ocr-cores.mjs';
 
 // Review changes to packages that supply executable code, including copied workers and WASM.
 // Other lockfile entries (tests, native Node backends, etc.) don't enter the browser package.
@@ -110,6 +111,7 @@ export function checkHtml(file, source) {
 }
 
 export function checkPackage(dir, inputs = []) {
+  checkOcrCores(`${dir}/ocr`);
   const bundled = new Set(inputs);
   checkManifest(JSON.parse(readFileSync(`${dir}/manifest.json`, 'utf8')));
   const files = readdirSync(dir, { recursive: true }).map(f => f.replaceAll('\\', '/'));
@@ -127,6 +129,9 @@ export function checkPackage(dir, inputs = []) {
       if (file.endsWith('.html')) checkHtml(file, source);
       else {
         checkScript(file, source);
+        if (['content.js', 'welcome.js'].includes(file) && /\b(?:createSecretStore|indexedDbDeviceKeys)\b/.test(source)) {
+          errors.push(`${file}: unexpected API key vault implementation.`);
+        }
         // esbuild retains source boundaries in unminified bundles. The PDF entry only imports
         // its dependency. Copied vendor assets under ort/, espeak/, ocr/ and pdf/wasm/ are separate.
         const marker = file === 'pdf/pdf.worker.mjs' ? 'node_modules/pdfjs-dist/build/pdf.worker.mjs'

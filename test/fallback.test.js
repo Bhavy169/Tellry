@@ -126,7 +126,7 @@ test('Backups: the player says which voice took over and why', () => {
 
 // --- The decision the background makes on a failure -------------------------------------------
 
-// These readers agreed in advance to backups that cost money (askPaid off); asking first is below.
+// Turning off cost prompts is independent of permission to share text.
 const agreed = { askPaid: false };
 const reading = (overrides = {}) => ({
   tabId: 7,
@@ -139,8 +139,14 @@ const reading = (overrides = {}) => ({
   ...overrides,
 });
 
+async function acceptBackup(base) {
+  const question = await planFallback(base);
+  assert.equal(question.send.event, 'fallback-ask');
+  return decideFallback({ ...base, id: question.send.ask, choice: 'use', saved: question.state });
+}
+
 test('Backups: a failure the backup can get past starts it, from the same sentence', async () => {
-  const plan = await planFallback(reading());
+  const plan = await acceptBackup(reading());
   assert.equal(plan.send.event, 'fallback');
   assert.equal(plan.send.seq, 4, 'for the sentence that failed: the reader replays it');
   assert.equal(plan.send.notice, 'Using backup: Gemini (OpenAI is out of credit)');
@@ -167,7 +173,7 @@ test('Backups: never after a stop, for another tab or an older sentence, or for 
 });
 
 test('Backups: when one fails the next takes over; when none is left the main voice\'s error is shown', async () => {
-  const first = await planFallback(reading());
+  const first = await acceptBackup(reading());
   const second = await planFallback(reading({
     saved: first.state,
     event: { seq: 6, event: 'error', message: 'Gemini 503: overloaded', reason: 'server' },
@@ -200,7 +206,7 @@ test('Backups: unusable ones are skipped, and with none usable the error shows a
   // One backup read, then the next can't be used: one used, one skipped.
   let usable = true;
   const canUse = async (voice) => (voice.engine === 'kokoro' && !usable ? { ok: false, code: 'no-access' } : { ok: true });
-  const first = await planFallback(reading({ canUse }));
+  const first = await acceptBackup(reading({ canUse }));
   usable = false;
   const out = await planFallback(reading({ canUse, saved: first.state, event: { seq: 5, event: 'error', message: 'Gemini 500', reason: 'server' }, speaking: { tabId: 7, seq: 5 } }));
   assert.deepEqual(out.send.fallbacks, { used: 1, skipped: [{ index: 1, code: 'no-access' }] });
@@ -211,11 +217,11 @@ test('Backups: unusable ones are skipped, and with none usable the error shows a
 });
 
 test('Backups: a changed main voice starts afresh; two backups on the main engine are named by voice', async () => {
-  const first = await planFallback(reading());
-  const changed = await planFallback(reading({ saved: first.state, settings: settings({ engine: 'elevenlabs', fallbacks: [gemini('Kore')], fallbackPrefs: agreed }) }));
+  const first = await acceptBackup(reading());
+  const changed = await acceptBackup(reading({ saved: first.state, settings: settings({ engine: 'elevenlabs', fallbacks: [gemini('Kore')], fallbackPrefs: agreed }) }));
   assert.equal(changed.state.index, 0, 'a saved state for another main voice is not carried over');
 
-  const sameEngine = await planFallback(reading({
+  const sameEngine = await acceptBackup(reading({
     settings: settings({ engine: 'gemini', gemini: { model: 'gemini-3.8-flash-tts', voice: 'Puck' }, fallbacks: [gemini('Kore')], fallbackPrefs: agreed }),
     event: { seq: 4, event: 'error', message: 'Gemini 429: slow down', reason: 'rate-limit' },
   }));
@@ -248,7 +254,7 @@ test('Backups: saved servers are named by their own names, so two servers can be
     fallbacks: [{ engine: 'localServer', profile: 'b', options: { model: 'kokoro', voice: 'af_heart' } }],
     fallbackPrefs: agreed,
   });
-  const plan = await planFallback(reading({ settings: saved, event: { seq: 4, event: 'error', message: 'Local server 401', reason: 'auth' } }));
+  const plan = await acceptBackup(reading({ settings: saved, event: { seq: 4, event: 'error', message: 'Local server 401', reason: 'auth' } }));
   assert.equal(plan.send.notice, 'Using backup: 127.0.0.1:2 (Laptop turned down the API key)', 'an unnamed server goes by its address');
 });
 
@@ -275,7 +281,7 @@ test('Asking first: on by default; how much a voice costs, and who gets the text
   const s = settings();
   assert.deepEqual(consentFacts({ ...s, engine: 'gemini', gemini: { model: 'gemini-3.8-flash-tts' } }, { costs: COSTS }), { tier: 'paid', receiver: 'Google', price: 'about $0.0135 a minute' });
   assert.deepEqual(consentFacts({ ...s, engine: 'elevenlabs', elevenlabs: { model: 'eleven_flash_v2_5' } }, { costs: COSTS }), { tier: 'paid', receiver: 'ElevenLabs', price: '$0.05 per 1,000 characters' }, 'billed by the text: its own rate');
-  assert.deepEqual(consentFacts({ ...s, engine: 'openrouter', openrouter: { model: 'x' } }, { costs: COSTS }), { tier: 'paid', receiver: 'OpenRouter', price: '' }, 'no price is made up');
+  assert.deepEqual(consentFacts({ ...s, engine: 'openrouter', openrouter: { model: 'x' } }, { costs: COSTS }), { tier: 'paid', receiver: 'OpenRouter and the model provider', price: '' }, 'no price is made up');
   assert.deepEqual(consentFacts({ ...s, engine: 'localServer', localServer: { baseUrl: 'https://garage.lan:8880/v1' } }), { tier: 'unknown', receiver: 'garage.lan:8880', price: '' });
   assert.equal(consentFacts({ ...s, engine: 'kokoro' }).tier, 'free');
 });
@@ -380,10 +386,10 @@ test('Asking first: a backup reads only while it is still what was chosen and ag
   assert.equal(activeBackup(state, base.settings, 8), null, 'another tab');
   assert.equal(activeBackup(state, settings({ engine: 'openai', fallbacks: [kokoro] }), 7), null, 'removed from the backups');
   assert.equal(activeBackup(state, settings({ engine: 'elevenlabs', fallbacks: [gemini('Kore')] }), 7), null, 'another main voice');
-  // Agreed to in advance (asking off), then asking turned back on: it needs the reader's yes again.
-  const silent = await planFallback(reading());
-  assert.deepEqual(activeBackup(silent.state, reading().settings, 7), gemini('Kore'));
-  assert.equal(activeBackup(silent.state, settings({ engine: 'openai', fallbacks: [gemini('Kore'), kokoro] }), 7), null);
+  // An old price approval cannot act as consent to share text, even with asking off.
+  assert.equal(activeBackup({ ...state, shared: undefined }, reading().settings, 7), null);
+  assert.equal(activeBackup({ ...state, approved: [] }, base.settings, 7), null);
+  assert.deepEqual(activeBackup({ ...state, approved: [] }, reading().settings, 7), gemini('Kore'));
   // A free backup needs no yes.
   const free = await planFallback(asking({ settings: settings({ engine: 'openai', fallbacks: [kokoro] }) }));
   assert.deepEqual(activeBackup(free.state, settings({ engine: 'openai', fallbacks: [kokoro] }), 7), kokoro);
@@ -393,14 +399,15 @@ test('Asking first: a backup reads only while it is still what was chosen and ag
 test('Asking first: the question says who gets the text and what it costs, and never guesses', () => {
   const paid = fallbackQuestion({ from: 'OpenAI', to: 'ElevenLabs', reason: 'credit', tier: 'paid', receiver: 'ElevenLabs', price: '$0.05 per 1,000 characters' });
   assert.equal(paid.title, 'OpenAI is out of credit. Read on with ElevenLabs?');
-  assert.equal(paid.body, 'ElevenLabs costs money: the text would go to ElevenLabs, at $0.05 per 1,000 characters. Nothing is sent to it unless you choose it.');
+  assert.match(paid.body, /send message or document text, including upcoming passages, to ElevenLabs/);
+  assert.match(paid.body, /costs \$0\.05 per 1,000 characters/);
   assert.deepEqual(paid.actions.map((a) => a.action), ['fallback-use', 'fallback-skip', 'fallback-settings']);
   assert.equal(paid.actions[0].label, 'Use ElevenLabs');
   const noPrice = fallbackQuestion({ from: 'Gemini', to: 'OpenRouter', reason: 'offline', tier: 'paid', receiver: 'OpenRouter', price: '' });
   assert.equal(noPrice.title, "You're offline. Read on with OpenRouter?");
-  assert.match(noPrice.body, /Tellry doesn't know its price\./);
+  assert.match(noPrice.body, /Tellry doesn’t know its price\./);
   const server = fallbackQuestion({ from: 'OpenAI', to: 'Garage', reason: 'server', tier: 'unknown', receiver: 'garage.lan:8880', price: '' });
-  assert.equal(server.body, "Garage may cost money: the text would go to garage.lan:8880, and Tellry doesn't know what it charges. If it runs free, mark it Free in Settings. Nothing is sent to it unless you choose it.");
+  assert.match(server.body, /to garage\.lan:8880.*may charge.*unless you choose it/);
 });
 
 test('Backups: the note says when the main voice reads again, and offers to stay or go back', () => {
@@ -414,29 +421,28 @@ test('Backups: the note says when the main voice reads again, and offers to stay
   assert.deepEqual(manual.actions[1], { action: 'main-voice', label: 'Back to OpenAI' });
 });
 
-test('Backups: one kept past its reading reads on in the next tab, and fails over from itself', async () => {
-  const first = await planFallback(reading());
+test('Backups: a sticky external backup needs fresh consent in the next tab', async () => {
+  const first = await acceptBackup(reading());
   const kept = { ...first.state, sticky: true };
-  assert.deepEqual(activeBackup(kept, reading().settings, 9), gemini('Kore'), 'any tab');
-  // It fails in tab 9: the next backup, named as taking over from it.
+  assert.equal(activeBackup(kept, reading().settings, 9), null);
   const next = await planFallback(reading({ tabId: 9, readerTab: 9, speaking: { tabId: 9, seq: 4 }, saved: kept, event: { ...reading().event, reason: 'offline' } }));
-  assert.equal(next.send.event, 'fallback');
-  assert.equal(next.send.from, 'Gemini');
-  assert.equal(next.send.to, 'Kokoro');
+  assert.equal(next.send.event, 'fallback-ask');
+  assert.equal(next.send.from, 'OpenAI');
+  assert.equal(next.send.to, 'Gemini');
   assert.equal(next.state.tabId, 9);
   // Not kept: another tab starts with the main voice.
   assert.equal(activeBackup(first.state, reading().settings, 9), null);
 });
 
 test('Backups: "Only when I choose" keeps the backup past the end of the reading', async () => {
-  const manual = settings({ engine: 'openai', fallbacks: [gemini('Kore'), kokoro], fallbackPrefs: { askPaid: false, goBack: 'manual' } });
+  const manual = settings({ engine: 'openai', fallbacks: [kokoro, gemini('Kore')], fallbackPrefs: { askPaid: false, goBack: 'manual' } });
   const plan = await planFallback(reading({ settings: manual }));
   assert.equal(plan.send.event, 'fallback');
   assert.equal(plan.send.sticky, true, 'the player offers "Back to …"');
   assert.equal(plan.state.sticky, true, 'background.js keeps it when the reading stops');
-  assert.deepEqual(activeBackup(plan.state, manual, 9), gemini('Kore'), 'and the next reading, in any tab, carries on with it');
+  assert.deepEqual(activeBackup(plan.state, manual, 9), kokoro, 'and the next reading, in any tab, carries on with it');
   assert.equal(backToMain(plan.state), null, 'until the reader goes back');
-  const page = await planFallback(reading());
+  const page = await acceptBackup(reading());
   assert.equal(page.state.sticky, undefined);
   assert.equal(page.send.sticky, false);
 });
@@ -449,11 +455,11 @@ const costed = (profile, cost) => {
   return copy;
 };
 
-test('Asking first: a server the reader marked free isn’t asked about; one marked paid is, as paid', async () => {
+test('Asking first: both free and paid servers require sharing consent with the right cost', async () => {
   const server = (cost) => costed({ id: 'g', name: 'Garage', baseUrl: 'https://garage.lan:8880/v1', model: 'kokoro', voices: '', voice: 'af_heart' }, cost);
   const target = { engine: 'localServer', profile: 'g', options: { model: 'kokoro', voice: 'af_heart' } };
   const withServer = (cost) => settings({ engine: 'openai', localServerProfiles: [server(cost)], fallbacks: [target] });
-  assert.equal((await planFallback(asking({ settings: withServer('free') }))).send.event, 'fallback', 'marked free: reads on');
+  assert.equal((await planFallback(asking({ settings: withServer('free') }))).send.event, 'fallback-ask');
   const paid = await planFallback(asking({ settings: withServer('paid') }));
   assert.deepEqual([paid.send.event, paid.send.tier, paid.send.receiver], ['fallback-ask', 'paid', 'garage.lan:8880']);
   assert.equal((await planFallback(asking({ settings: withServer() }))).send.tier, 'unknown');
@@ -541,9 +547,8 @@ test('Spending limit: only a free backup reads on; a paid or unknown-cost one is
   assert.equal(checked, 0, 'not even checked: nothing is asked of a voice that may cost money');
   // A server the reader marked free counts as free.
   const freeServer = settings({ ...onlyPaid, localServerProfiles: [costed(server, 'free')], fallbacks: [{ engine: 'localServer', profile: 'g' }] });
-  assert.equal((await planFallback(reading({ event, settings: freeServer }))).send.event, 'fallback');
-  // Another failure (not the limit) is unchanged: the paid backup reads.
-  assert.equal((await planFallback(reading())).send.notice, 'Using backup: Gemini (OpenAI is out of credit)');
+  assert.equal((await acceptBackup(reading({ event, settings: freeServer }))).send.event, 'fallback');
+  assert.equal((await acceptBackup(reading())).send.notice, 'Using backup: Gemini (OpenAI is out of credit)');
 });
 
 test('Spending limit: hasFreeFallback says whether one of the backups is free', async () => {

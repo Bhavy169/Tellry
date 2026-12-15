@@ -10,6 +10,7 @@ import { icon } from './ui.js';
 
 /** What to say when a page couldn't be added (`code` from the service worker). */
 export const ADD_PROBLEMS = {
+  'private-queue': "You can't add pages to the reading queue in Incognito.",
   duplicate: 'That page is already waiting in the queue.',
   'invalid-url': 'Tellry can queue web pages only: addresses starting https:// or http://.',
   'queue-full': 'The queue is full. Clear finished pages to make room.',
@@ -117,7 +118,7 @@ const ACTION_ICONS = {
  * Resolves once the queue is drawn.
  */
 export async function setUpQueue(root, {
-  mode = 'page', canAdd = true, setStatus = () => {}, openSettings = () => {},
+  mode = 'page', canAdd = true, privateWindow = false, setStatus = () => {}, openSettings = () => {},
   send = (message) => chrome.runtime.sendMessage({ type: 'queue', ...message }), readerStateKey = 'readerState',
 } = {}) {
   const popup = mode === 'popup';
@@ -266,11 +267,13 @@ export async function setUpQueue(root, {
     $('#queue-skip').addEventListener('click', () => control('skip'));
     $('#queue-manage').addEventListener('click', () => openSettings('queue'));
     const add = $('#queue-add');
-    add.disabled = !canAdd;
-    if (!canAdd) add.title = "Chrome doesn't let extensions read this page.";
+    add.disabled = privateWindow || !canAdd;
+    if (add.disabled) add.title = privateWindow ? ADD_PROBLEMS['private-queue'] : "Chrome doesn't let extensions read this page.";
     add.addEventListener('click', async () => {
+      if (add.disabled) return;
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
       if (!tab) return say(ADD_PROBLEMS['not-found'], true);
+      if (tab.incognito) return say(ADD_PROBLEMS['private-queue'], true);
       const result = await ask({ action: 'add', tabId: tab.id });
       if (result?.ok) say('Added to the reading queue.');
       else say(addProblem(result), true);
@@ -283,6 +286,7 @@ export async function setUpQueue(root, {
     $('#queue-clear-all').addEventListener('click', () => ask({ action: 'clear', which: 'all' }));
     $('#queue-add-form').addEventListener('submit', async (event) => {
       event.preventDefault();
+      if (privateWindow) return say(ADD_PROBLEMS['private-queue'], true);
       const input = $('#queue-url');
       const result = await ask({ action: 'add', url: input.value.trim() });
       if (result?.ok) {
@@ -290,7 +294,12 @@ export async function setUpQueue(root, {
         say('Added.');
       } else say(addProblem(result), true);
     });
-    $('#queue-add-form button[type="submit"]').disabled = false;
+    $('#queue-add-form button[type="submit"]').disabled = privateWindow;
+    $('#queue-url').disabled = privateWindow;
+    if (privateWindow) {
+      $('.queue-empty').textContent = 'Nothing in the queue yet.';
+      say(ADD_PROBLEMS['private-queue']);
+    }
     // Asked for on the click itself, before anything is awaited: Chrome allows it only then.
     $('#queue-allow').addEventListener('click', () => {
       if (!origins.length) return;

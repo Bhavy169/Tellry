@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import puppeteer from 'puppeteer-core';
 import { startMockServer } from './mock-speech-server.mjs';
+import { approveMockBackup } from './approve-mock-backup.mjs';
 import { setServerCost } from '../src/local-profiles.js';
 
 const executablePath = process.env.CHROME_FOR_TESTING;
@@ -60,7 +61,8 @@ try {
 
   browser = await puppeteer.launch({
     executablePath, headless: true, pipe: true, enableExtensions: true,
-    args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio'],
+    args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio', '--no-proxy-server',
+      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'],
   });
   const id = await browser.installExtension(copy);
 
@@ -98,7 +100,7 @@ try {
     ],
     activeLocalProfile: 'main',
     fallbacks: [target('paidb'), target('freeb')],
-    // Agreed in advance to paid backups, so only the limit can keep the paid one from reading.
+    // The limit must skip the paid backup, and the free server still needs sharing consent.
     fallbackPrefs: { askPaid: false, goBack: 'paragraph', notify: true },
     budget: { monthlyLimit: 1, warnAt: 0.8, ...budget },
   });
@@ -168,6 +170,7 @@ try {
   // paragraph (goBack 'paragraph'), and each time the limit holds it back before any request.
   const seen = [];
   await control('toggle');
+  await approveMockBackup(cdp, freeBackup, () => assert.deepEqual(counts(), before2));
   const end2 = await until('the free backup to read to the end', async () => {
     const now = await info();
     if (now?.text && now.text !== seen.at(-1)) seen.push(now.text);

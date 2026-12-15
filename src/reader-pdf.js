@@ -12,6 +12,7 @@
 // when Chrome allows Tellry file URLs ("Allow access to file URLs" on its details page). Otherwise a
 // PDF on this computer is chosen with the picker, which needs neither.
 import { limitPdfBlocks, pdfBlocks } from './doc-formats.js';
+import { serverTransport } from './server-transport.js';
 import { formatProblem, isPdfFileHint, readLocalFile, readPastedText } from './reader-files.js';
 
 export { pdfBlocks };
@@ -54,7 +55,9 @@ const hostOf = (site) => site.replace(/^[a-z]+:\/\//, '').replace(/\/\*$/, '');
 /** What to say when a PDF didn't open: `result` is { code, error } from 'pdf-read', or one of this page's own codes. */
 export function pdfProblem(result) {
   switch (result?.code) {
-    case 'not-an-address': return "That isn't a PDF's address. It starts with https:// or http://, or file:// for one on this computer.";
+    case 'not-an-address': return "That isn't a PDF's address. Use a direct HTTPS link or choose a file on this computer.";
+    case 'insecure': return 'Use a direct HTTPS link without a username or password. HTTP only works on this computer. You can also download the PDF and choose the file.';
+    case 'redirect': return 'Tellry cannot follow PDF redirects. Use the final HTTPS link or download the PDF and choose the file.';
     case 'local-file': return "Tellry can open a PDF on this computer by its address only after you press Tellry's button on that PDF's own tab. Or choose it with Choose a PDF file: it stays on this computer.";
     case 'file-access': return "To open PDFs on this computer from their tab, Chrome needs to let Tellry: turn on “Allow access to file URLs” on Tellry's details page. Or choose the file with Choose a PDF file: it stays on this computer.";
     case 'denied': return `Tellry wasn't given access to ${hostOf(result.site)}, so it can't download the PDF. You can download it and choose the file instead.`;
@@ -336,6 +339,12 @@ export function setUpPdf(
   }
 
   async function openAddress(value) {
+    cancel();
+    wanted = '';
+    access.hidden = true;
+    ocrTarget = null;
+    if (ocrBox) ocrBox.hidden = true;
+    if (barOcrButton) barOcrButton.hidden = true;
     let address;
     try {
       address = new URL(String(value).trim());
@@ -348,6 +357,10 @@ export function setUpPdf(
       return 'not-an-address';
     }
     const local = address.protocol === 'file:';
+    if (local ? address.host : serverTransport(address.href).error) {
+      problem({ code: 'insecure' });
+      return 'insecure';
+    }
     if (!local) urlInput.value = address.href;
     history.replaceState(null, '', `?pdf=${encodeURIComponent(address.href)}`);
     const outcome = await readFrom(address.href, { title: pdfName(address.href), url: address.href });

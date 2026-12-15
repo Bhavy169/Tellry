@@ -1,3 +1,4 @@
+import { openReading } from '../src/reading-crypto.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
@@ -42,7 +43,7 @@ test('positions are saved, loaded, cleared and capped at 200 pages', async () =>
   await clearPosition(storage, 'page-a');
   assert.equal(await loadPosition(storage, 'page-a'), null);
   for (let i = 0; i < 205; i++) await savePosition(storage, `page-${i}`, sentences, 0);
-  assert.equal(Object.keys(storage.store.positions).length, 200);
+  assert.equal(Object.keys(await openReading('positions', storage.store.positions)).length, 200);
 });
 
 test('concurrent saves and removals from different tabs keep every change', async () => {
@@ -53,7 +54,7 @@ test('concurrent saves and removals from different tabs keep every change', asyn
     const remove = () => removePosition(storage, 'a');
     await Promise.all(removeFirst ? [remove(), save('b')] : [save('b'), remove()]);
     await Promise.all([save('c'), save('d')]);
-    assert.deepEqual(Object.keys(storage.store.positions).sort(), ['b', 'c', 'd']);
+    assert.deepEqual(Object.keys(await openReading('positions', storage.store.positions)).sort(), ['b', 'c', 'd']);
   }
 });
 
@@ -82,6 +83,7 @@ function article(storage, url = 'https://example.com/article#intro') {
       onMessage: { addListener: (listener) => listeners.add(listener), removeListener: (listener) => listeners.delete(listener) },
       sendMessage: async (message) => {
         messages.push(message);
+        if (message.type === 'read-position') return loadPosition(storage, message.key);
         if (message.type === 'write-position') return { changed: await writePosition(storage, message.key, message.entry) };
         return { ok: true };
       },
@@ -111,8 +113,10 @@ test('a local file keeps an old position only when both sentence count and text 
     page.message({ type: 'control', action: 'toggle' });
     await t.waitFor(() => assert.equal(page.speaks().length, 1));
     assert.equal(page.speaks()[0].text, matches ? text : 'Boats left early.');
-    await t.waitFor(() => assert.equal(storage.store.positions[key]?.index, matches ? 2 : 0));
-    assert.equal(legacy in storage.store.positions, !matches);
+    await t.waitFor(async () => {
+      assert.equal((await loadPosition(storage, key))?.index, matches ? 2 : 0);
+      assert.equal(!!await loadPosition(storage, legacy), !matches);
+    });
   }
 });
 
@@ -176,7 +180,7 @@ test('reading resumes where it stopped on the page, and finishing clears it', as
     page.message({ type: 'tts-event', event: 'ended', seq: page.speaks().at(-1).seq });
     await wait(20);
   }
-  assert.equal(storage.store.positions['https://example.com/article'], undefined);
+  assert.equal(await loadPosition(storage, 'https://example.com/article'), null);
   page.message({ type: 'control', action: 'stop' });
   page.dom.window.close();
 });

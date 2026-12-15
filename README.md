@@ -58,8 +58,8 @@ Free previews can play automatically. Automatic previews for paid voices and ser
 costs each have their own opt-in. A manual **Preview** on a paid voice can incur a charge.
 
 In **Settings → Fallbacks**, add up to three backup voices in the order you want to try them.
-If a voice fails, reading can continue at the same sentence. By default the player asks before it
-sends that sentence to a paid or unknown-cost backup.
+If a voice fails, reading can continue at the same sentence. The player asks before sending
+this reading to a backup system voice, speech server or cloud provider, including free ones.
 
 ### Keep speech on this device
 
@@ -149,7 +149,9 @@ a small Piper voice needs about as much as Kokoro. Kokoro and Supertonic use Web
 - **Play/pause, previous/next sentence**, and speed from 0.5× to 3× with pitch preserved.
 - **Start anywhere:** Point and select capability. Select text and right-click → *Read aloud from here*.
 - **Read just a selection:** Select text, then press *Read selection* in the toolbar popup or right-click → *Read selection aloud*. Tellry reads exactly what's highlighted, even outside the main article, and stops at its end.
-- **Resumes where you left off** on each page.
+- **Remember where I stopped** is optional. Turn it on or clear recent positions in Settings → Reading. Saved Library items keep their own progress. Automatic history skips reopening links with recognised access tokens.
+- **Reading data** is encrypted on this device. The queue, Library and saved documents, bookmarks, notes and recent positions use a key in your Chrome profile. Anyone controlling the whole profile can still read them. Library backup files are plain JSON. Incognito readings hide titles and disable queue additions, saved player positions and audio exports.
+- **Online PDFs** need direct HTTPS links. Use the local file picker if the site redirects or requires an unsupported connection.
 - **Jump to a paragraph** from the player's position bar or from the toolbar popup, even when another tab is in front. Previous and next still move by a sentence.
 - **Move or minimise the player.** Click the move handle, or focus it and press Enter or Space, to choose the bottom centre or a corner. You can also drag the handle or move it with the arrow keys. Press Home or double-click the handle to forget this site's position. The player returns to your shared position from earlier versions, or to the bottom centre if you have none. The popup can also pause, resume and stop reading.
 - **Kindle Cloud Reader:** reads book pages with on-device OCR and turns pages automatically ([details](#kindle-cloud-reader)).
@@ -185,7 +187,7 @@ a small Piper voice needs about as much as Kokoro. Kokoro and Supertonic use Web
 
 ## Install
 
-Tellry 3.5.0 requires Chrome 147 or newer.
+Tellry 3.6.0 requires Chrome 147 or newer.
 
 Install [Tellry from the Chrome Web Store](https://chromewebstore.google.com/detail/oldghehkhfmajhkcldgidjecopckgjdl)
 or load it as an unpacked extension using the steps below. Either download a release, which needs nothing else, or build it yourself. The voices

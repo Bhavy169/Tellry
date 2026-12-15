@@ -2,7 +2,7 @@ import { forSpeech, IN_BROWSER_ENGINES, DEVICE_MESSAGE, deviceError } from './on
 import { chatHost, chatSettings, readChatPrefs } from './chat-prefs.js';
 // Service worker: routes messages between the page (content script), the offscreen audio
 // player, and chrome.tts. Kept stateless apart from chrome.storage.session so it survives restarts.
-import { getSettings, updateSettings, originsFor } from './settings.js';
+import { getSettings, updateSettings, originsFor, isWelcomeEngine } from './settings.js';
 import { serverRefusal } from './server-transport.js';
 import { createEngineAccess } from './engine-choice.js';
 import { secrets, withEngineKey, SecretsLockedError, KEY_LOCK_ALARM } from './secrets.js';
@@ -11,12 +11,12 @@ import { READER_STATE_KEY, REMOTE_ACTIONS, nextReaderState, badgeFor, seekTarget
 import { READER_TRANSCRIPT_KEY, normalizeTranscript } from './transcript-store.js';
 import { errorCode, freeVoiceFor } from './diagnostics.js';
 import { createPlacementStore, siteKey } from './player-placement.js';
-import { writePosition } from './positions.js';
-import { progressWriter, libraryItems, libraryLink } from './library.js';
+import { loadPosition, writePosition, migratePositions } from './positions.js';
+import { migrateLibrary, progressWriter, libraryItems, libraryLink } from './library.js';
 import { geminiLibrary, geminiPersonalVoices, isCatalogVoice, GEMINI_LIBRARY_KEY, GEMINI_PERSONAL_KEY } from './gemini-voices.js';
 import { PREVIEW_TEXT, previewTier, previewDecision, previewPrefs, safeSampleUrl } from './previews.js';
 import { targetSettings, canReadWith, voiceTarget, voiceIdentity } from './voice-targets.js';
-import { planFallback, decideFallback, activeBackup, backToMain, consentFacts, chunkingVoice } from './fallback.js';
+import { planFallback, decideFallback, activeBackup, backToMain, consentFacts, chunkingVoice, requiresSharingConsent } from './fallback.js';
 import MODELS from './models.json' with { type: 'json' };
 import { requestVoicePicker } from './voice-picker-request.js';
 import { captureKindle } from './kindle-capture.js';
@@ -32,6 +32,8 @@ import {
 import { followActionIcon } from './action-icon.js';
 import { ttsWordSpan, voiceReportsWords, textLang as pageLang } from './word-timing.js';
 import { createReadingQueue, originPattern, queueUrl } from './reading-queue.js';
+import { protectedQueue } from './reading-crypto.js';
+import { migrateCopies } from './library-copies.js';
 import { idbValue } from './idb-kv.js';
 import { createExportHandler, EXPORT_QUOTE_ALARM } from './export-flow.js';
 import { authorizeClip, exportCredentials } from './export-authority.js';
@@ -97,7 +99,7 @@ async function consumeOcrGrant(tabId, senderUrl = '') {
 chrome.storage.session.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })?.catch(() => {});
 // Chrome sync too: it holds the synced preferences, other computers' usage and any encrypted keys,
 // and the content script never reads it. (chrome.storage.local stays readable there: the page
-// script reads the settings, without keys, and the reading positions from it.)
+// script reads the settings without keys. It asks the worker for a position.)
 chrome.storage.sync.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })?.catch(() => {});
 secrets.migrate().catch((error) => console.error('Tellry: moving API keys out of the settings failed.', error));
 
@@ -193,9 +195,8 @@ async function stopSpeech() {
 // - SPEAKING_KEY: the sentence being read and its key-free voice identity, so a failure that arrives
 //   after a stop never starts a backup and a removed backup's paused audio isn't reused;
 // - FALLBACK_KEY: the backup reading this tab's reading, from the first failure until the reading
-//   stops: { tabId, primary, target, index, tried, skipped, primaryError, approved, pending?,
-//   sticky?, shown }. `pending`: a question about a backup that may cost money, still open;
-//   `sticky`: kept past the end of the reading, until the reader goes back to the main voice.
+//   stops. `approved` covers price, `shared` covers external speech for this tab and reading scope.
+//   Only an in-browser backup may stay active across readings.
 
 const SPEAKING_KEY = 'readingSpeech';
 const FALLBACK_KEY = 'readingFallback';
@@ -205,8 +206,8 @@ const FALLBACK_KEY = 'readingFallback';
 async function endReading() {
   const saved = (await chrome.storage.session.get(FALLBACK_KEY))[FALLBACK_KEY];
   await chrome.storage.session.remove(SPEAKING_KEY);
-  if (saved?.sticky && saved.target) {
-    const { pending: _, ...kept } = saved;
+  if (saved?.sticky && !requiresSharingConsent(saved.target)) {
+    const { pending: _, shared, approved, ...kept } = saved;
     await chrome.storage.session.set({ [FALLBACK_KEY]: kept });
   } else {
     await chrome.storage.session.remove(FALLBACK_KEY);
@@ -215,13 +216,18 @@ async function endReading() {
 
 /**
  * The voice to read `tabId`'s sentences with: its backup while one reads (fallback.js activeBackup:
- * still listed, the same main voice, and agreed to if it may cost money), else the main one. Every
+ * still listed, the same main voice, sharing and spending approved), else the main one. Every
  * request for the reading's audio (speaking, prefetching, looking in the cache) goes through here,
  * so a backup still waiting for the reader's answer gets nothing.
  */
-async function readingVoice(tabId, settings) {
-  const saved = (await chrome.storage.session.get(FALLBACK_KEY))[FALLBACK_KEY];
-  const target = activeBackup(saved, settings, tabId);
+async function readingVoice(tabId, settings, msg) {
+  const speculative = msg.type === 'prefetch' || msg.type === 'cached';
+  const session = await chrome.storage.session.get(speculative ? [FALLBACK_KEY, SPEAKING_KEY] : FALLBACK_KEY);
+  const saved = session[FALLBACK_KEY];
+  // Do not redirect speculative text to a remote primary while a question is open,
+  // or while an automatic chat is using its own local voice.
+  if (speculative && (saved?.pending || session[SPEAKING_KEY]?.localChat)) return null;
+  const target = activeBackup(saved, settings, tabId, msg.fallbackScope);
   if (settings.onDeviceOnly && !IN_BROWSER_ENGINES.has(target?.engine)) return settings;
   return (target && targetSettings(settings, target)) || settings;
 }
@@ -249,7 +255,7 @@ async function settingsForTabId(tabId) {
   return tabSettings(settings, tab?.url);
 }
 
-// Who receives the text, and about what it costs, before a backup that may cost money reads.
+// Who receives the text, and about what it costs, before an external backup reads.
 const consent = (voice) => consentFacts(voice, { costs: MODELS.cost });
 
 // A backup that costs money (spending.js requiresBudgetCheck) is skipped while the monthly limit holds paid
@@ -292,7 +298,7 @@ async function speechFailed(tabId, event, { sendError = true } = {}) {
     consent,
     stillSpeaking: async () => {
       const now = (await chrome.storage.session.get(SPEAKING_KEY))[SPEAKING_KEY];
-      return now?.tabId === tabId && now.seq === event.seq;
+      return now?.tabId === tabId && now.seq === event.seq && now.scope === clip.scope;
     },
   });
   if (plan.state === null) await chrome.storage.session.remove(FALLBACK_KEY);
@@ -317,8 +323,12 @@ async function fallbackDecided(tabId, msg) {
     consent,
   });
   // Only while that question is still the one saved: a stop or a new failure meanwhile wins.
-  const now = (await chrome.storage.session.get(FALLBACK_KEY))[FALLBACK_KEY];
-  if (now?.pending?.id !== msg.ask) return { event: 'fallback-void' };
+  const latest = await chrome.storage.session.get([FALLBACK_KEY, SPEAKING_KEY, 'readerTab']);
+  const now = latest[FALLBACK_KEY];
+  const clip = latest[SPEAKING_KEY];
+  if (!now?.pending || now.pending.id !== msg.ask || latest.readerTab !== tabId ||
+      clip?.tabId !== tabId || clip.seq !== now.pending.seq || clip.localChat ||
+      now.scope !== msg.fallbackScope || clip.scope !== now.scope) return { event: 'fallback-void' };
   if (plan.state === null) await chrome.storage.session.remove(FALLBACK_KEY);
   else if (plan.state) await chrome.storage.session.set({ [FALLBACK_KEY]: plan.state });
   return plan.send;
@@ -351,13 +361,15 @@ async function clearTranscriptIfTab(tabId) {
   if (saved?.tabId === tabId) await chrome.storage.session.remove(READER_TRANSCRIPT_KEY);
 }
 
+// Use the same title for the extension's controls and the offscreen player's Media Session.
+const playbackTitle = (tab) => tab.incognito ? 'Private page' : tab.title;
+
 function reportState(tab, { status, sentenceIndex, sentenceCount, paragraphIndex, paragraphCount }) {
   if (!STATUSES.includes(status)) return Promise.reject(new Error('Unknown reading status.'));
   return enqueueStateChange(async () => {
     const current = (await chrome.storage.session.get(READER_STATE_KEY))[READER_STATE_KEY] ?? null;
-    const title = tab.incognito ? 'Private page' : tab.title;
     const next = nextReaderState(current, {
-      tabId: tab.id, status, title, sentenceIndex, sentenceCount, paragraphIndex, paragraphCount,
+      tabId: tab.id, status, title: playbackTitle(tab), sentenceIndex, sentenceCount, paragraphIndex, paragraphCount,
     });
     if (next !== current) await setReaderState(next);
     if (status === 'idle') await clearTranscriptIfTab(tab.id);
@@ -620,7 +632,7 @@ async function handleFromTab(msg, tabId, title, tabUrl) {
         if (next === null) await chrome.storage.session.remove(FALLBACK_KEY);
         else if (next !== saved) await chrome.storage.session.set({ [FALLBACK_KEY]: next });
       }
-      const voice = msg.localChat ? chatSettings(settings, msg.localChat) : await readingVoice(tabId, settings);
+      const voice = msg.localChat ? chatSettings(settings, msg.localChat) : await readingVoice(tabId, settings, msg);
       if (overtaken()) return { ok: true };
       const blocked = serverRefusal(voice);
       if (blocked) return blocked;
@@ -629,7 +641,7 @@ async function handleFromTab(msg, tabId, title, tabUrl) {
       }
       const backup = msg.localChat ? null : await backupShown(tabId, settings, voice);
       if (overtaken()) return { ok: true };
-      await chrome.storage.session.set({ [SPEAKING_KEY]: { tabId, seq: msg.seq, voice: voiceIdentity(voice),
+      await chrome.storage.session.set({ [SPEAKING_KEY]: { tabId, seq: msg.seq, voice: voiceIdentity(voice), scope: msg.fallbackScope,
         ...(msg.localChat && { localChat: true }) } });
       if (overtaken()) return { ok: true };
       if (voice.engine === 'system') {
@@ -676,7 +688,7 @@ async function handleFromTab(msg, tabId, title, tabUrl) {
     case 'fallback-stay': {
       // "Stay with …": the backup reading now reads on past this reading, until the reader goes back.
       const saved = (await chrome.storage.session.get(FALLBACK_KEY))[FALLBACK_KEY];
-      if (saved?.tabId === tabId && activeBackup(saved, settings, tabId)) {
+      if (saved?.tabId === tabId && activeBackup(saved, settings, tabId, msg.fallbackScope)) {
         await chrome.storage.session.set({ [FALLBACK_KEY]: { ...saved, sticky: true } });
       }
       return { ok: true };
@@ -693,14 +705,14 @@ async function handleFromTab(msg, tabId, title, tabUrl) {
       return { ok: true };
     }
     case 'cached': {
-      const voice = await readingVoice(tabId, settings);
-      if (voice.engine === 'system' || serverRefusal(voice) || !Array.isArray(msg.texts)) return { index: -1 };
+      const voice = await readingVoice(tabId, settings, msg);
+      if (!voice || voice.engine === 'system' || serverRefusal(voice) || !Array.isArray(msg.texts)) return { index: -1 };
       return (await toOffscreen({ cmd: 'cached', texts: msg.texts, settings: voice }, { create: false })) ?? { index: -1 };
     }
     case 'prefetch':
       if (Array.isArray(msg.texts)) {
-        const voice = await readingVoice(tabId, settings);
-        if (voice.engine === 'system' || serverRefusal(voice)) return { ok: true };
+        const voice = await readingVoice(tabId, settings, msg);
+        if (!voice || voice.engine === 'system' || serverRefusal(voice)) return { ok: true };
         const changes = keyChanges;
         const speech = await withEngineKey(voice).catch((error) => {
           if (error instanceof SecretsLockedError) return null; // nothing to warm while locked
@@ -719,7 +731,7 @@ async function handleFromTab(msg, tabId, title, tabUrl) {
       return { ok: true };
     case 'resume': {
       await stopPreview(true);
-      const voice = msg.localChat ? chatSettings(settings, msg.localChat) : await readingVoice(tabId, settings);
+      const voice = msg.localChat ? chatSettings(settings, msg.localChat) : await readingVoice(tabId, settings, msg);
       const clip = (await chrome.storage.session.get(SPEAKING_KEY))[SPEAKING_KEY];
       if (overtaken() || clip?.tabId !== tabId || clip.seq !== msg.seq || clip.voice !== voiceIdentity(voice)) {
         return { resumed: false };
@@ -798,12 +810,29 @@ const placements = createPlacementStore(chrome.storage.local);
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.target === 'offscreen' || msg.target === 'pages' || msg.target === 'export') return; // not for us
+  if (msg.target === 'background' && msg.type === 'welcome-engine') {
+    if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('welcome.html') ||
+        sender.frameId !== 0 || !isWelcomeEngine(msg.engine)) return;
+    updateSettings(s => { s.engine = msg.engine; })
+      .then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+    return true;
+  }
+  if (msg.type === 'read-position') {
+    if (!sender.tab || sender.tab.incognito || sender.frameId > 0 || typeof msg.key !== 'string' || !msg.key) return;
+    // Only the requested sentence anchor ever crosses into the page.
+    loadPosition(chrome.storage.local, msg.key, true).then(entry => {
+      if (!entry) return sendResponse(null);
+      const { sentence, index, sentenceCount, updatedAt, time } = entry;
+      sendResponse({ sentence, index, sentenceCount, updatedAt, time });
+    }, () => sendResponse(null));
+    return true;
+  }
   if (msg.type === 'write-position') {
     if (!sender.tab || sender.tab.incognito || sender.frameId > 0 || typeof msg.key !== 'string' || !msg.key) return;
     const progress = typeof msg.completed === 'boolean'
       ? libraryProgress(msg.key, msg.completed, msg.entry && msg.place &&
           { ...msg.place, index: msg.entry.index, sentence: msg.entry.sentence }).catch(() => {}) : null;
-    Promise.all([writePosition(chrome.storage.local, msg.key, msg.entry), progress])
+    Promise.all([writePosition(chrome.storage.local, msg.key, msg.entry, true), progress])
       .then(([changed]) => sendResponse({ changed }), () => sendResponse({ changed: false }));
     return true;
   }
@@ -854,7 +883,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (msg.type === 'reader-state' && sender.tab) {
     // The queue hears it first, in the order the page sent it (before a later reader-finished).
-    if (sender.frameId === 0) queue.readerState(pageOf(sender), msg.status, pageTitle(sender.tab.title)).catch(queueFailed);
+    if (sender.frameId === 0 && !sender.tab.incognito) queue.readerState(pageOf(sender), msg.status, pageTitle(sender.tab.title)).catch(queueFailed);
     reportState(sender.tab, msg).then(() => sendResponse({ ok: true }), (e) => sendResponse({ error: e.message }));
     return true;
   }
@@ -870,6 +899,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // The page read to its end, or found nothing to read: the reading queue moves on.
   if (msg.type === 'reader-finished') {
     if (!sender.tab || sender.frameId !== 0) return;
+    if (sender.tab.incognito) return sendResponse({ ok: true });
     queue.finished(pageOf(sender), { outcome: msg.outcome === 'no-text' ? 'no-text' : 'finished', selection: !!msg.selection })
       .then(() => sendResponse({ ok: true }), (e) => sendResponse({ error: e.message }));
     return true;
@@ -899,12 +929,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   // The reading queue's controls, from Tellry's own pages only.
   if (msg.type === 'queue' && sender.url?.startsWith(chrome.runtime.getURL(''))) {
-    queueMessage(msg).then(sendResponse, (e) => sendResponse({ error: e.message }));
+    queueMessage(msg, sender).then(sendResponse, (e) => sendResponse({ error: e.message }));
     return true;
   }
   // Exporting as MP3: a quote first, then the export of exactly what was quoted.
   if (typeof msg.type === 'string' && msg.type.startsWith('export-') && sender.url?.startsWith(chrome.runtime.getURL(''))) {
-    handleExport(msg).then(sendResponse, (e) => sendResponse({ error: e.message, code: e.code }));
+    exportMessage(msg, sender).then(sendResponse, (e) => sendResponse({ error: e.message, code: e.code }));
     return true;
   }
   // The popup's "Open in reader view", for the tab it was opened on; Tellry's own pages only.
@@ -1033,6 +1063,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // the page names, and nothing else of its address is kept.
   if (msg.type === 'player-placement' || msg.type === 'save-player-placement') {
     if (!sender.tab || sender.frameId !== 0) return;
+    // The player already tracks moves, presets and resets in the current document.
+    if (sender.tab.incognito) return sendResponse(msg.type === 'player-placement' ? { placement: null, shared: null } : { ok: true });
     const site = siteKey(sender.url);
     const work = msg.type === 'player-placement'
       ? placements.load(site)
@@ -1048,7 +1080,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (sender.tab) {
     // With the message, only Tellry's own code for the error (see diagnostics.js), such as 'locked'.
-    handleFromTab(msg, sender.tab.id, sender.tab.title, sender.url || sender.tab.url)
+    handleFromTab(msg, sender.tab.id, playbackTitle(sender.tab), sender.url || sender.tab.url)
       .then(sendResponse, (e) => sendResponse({ error: e.message, code: errorCode(e) }));
     return true;
   }
@@ -1380,7 +1412,24 @@ async function openReaderFromMenu(tab) {
   await chrome.tabs.create({ url: `${READER_PAGE}?problem=${problem}`, index: tab.index + 1, openerTabId: tab.id, windowId: tab.windowId });
 }
 
+// Popups and side panels can send without a tab. Use the sending document, never
+// the last focused window (which may belong to a different browsing context).
+async function privateSource(sender) {
+  if (sender.tab) return sender.tab.incognito;
+  if (!sender.documentId) return false;
+  const [context] = await chrome.runtime.getContexts({ documentIds: [sender.documentId] }).catch(() => []);
+  return !context || context.incognito;
+}
+
 // --- Exporting as MP3 (export-flow.js) ----------------------------------------------------------
+
+const PRIVATE_EXPORT = { code: 'private-export', error: 'Saving audio is unavailable in Incognito.' };
+
+async function exportMessage(msg, sender) {
+  // Leave cancellation, dismissal and cleanup available.
+  if ((msg.type === 'export-quote' || msg.type === 'export-start') && await privateSource(sender)) return PRIVATE_EXPORT;
+  return handleExport(msg);
+}
 
 async function priceTable() {
   try {
@@ -1394,10 +1443,12 @@ async function priceTable() {
 // can't read says why, by its code: needs-access (no access to its site: the popup's button gives it
 // until the tab moves on), unreadable, or pdf (a PDF in Chrome's viewer, whose text reader view reads).
 async function sentencesFrom(msg) {
-  if (Array.isArray(msg.sentences)) return msg.sentences;
+  if (Array.isArray(msg.sentences) && !Object.hasOwn(msg, 'tabId')) return msg.sentences;
   if (!Number.isInteger(msg.tabId)) throw Object.assign(new Error('Say which tab, or which sentences, to export.'), { code: 'no-source' });
   const refuse = (code, message) => Object.assign(new Error(message), { code });
   const tab = await chrome.tabs.get(msg.tabId).catch(() => null);
+  if (!tab) throw refuse('unreadable', 'That tab has closed.');
+  if (tab.incognito) throw refuse(PRIVATE_EXPORT.code, PRIVATE_EXPORT.error);
   const pdf = "A PDF in Chrome's viewer: its text is read in reader view.";
   if (tab?.url?.startsWith('file:') && isPdfUrl(tab.url)) throw refuse('pdf', pdf);
   let page;
@@ -1432,13 +1483,13 @@ const pageOf = (sender) => ({ tabId: sender.tab.id, documentId: sender.documentI
 const queueFailed = (error) => console.error('Tellry: reading queue', error);
 
 const queue = createReadingQueue({
-  store: idbValue('reading-queue'),
+  store: protectedQueue(idbValue('reading-queue')),
   lock: (fn) => navigator.locks.request('narro-reading-queue', fn),
   env: {
     readerUrl: (url) => `${READER_PAGE}?pdf=${encodeURIComponent(url)}`,
     async getTab(tabId) {
       const tab = await chrome.tabs.get(tabId).catch(() => null);
-      if (!tab) return null;
+      if (!tab || tab.incognito) return null;
       const url = tab.url || await readerTabAddress(tab);
       return { id: tab.id, status: tab.status, active: tab.active, windowId: tab.windowId, url, pendingUrl: tab.pendingUrl };
     },
@@ -1541,6 +1592,7 @@ async function addToQueue({ url, title, tabId, pdf }) {
   if (Number.isInteger(tabId)) {
     const tab = await chrome.tabs.get(tabId).catch(() => null);
     if (!tab) return { code: 'not-found' };
+    if (tab.incognito) return { code: 'private-queue' };
     const reader = await readerTabAddress(tab);
     if (reader) {
       const original = await readerOriginal(reader, tab);
@@ -1556,10 +1608,11 @@ async function addToQueue({ url, title, tabId, pdf }) {
   return queue.add({ url, title, pdf: pdf === true || (pdf !== false && isPdfUrl(url)) });
 }
 
-async function queueMessage(msg) {
+async function queueMessage(msg, sender) {
   switch (msg.action) {
     case 'get': return queue.get();
     case 'add':
+      if (await privateSource(sender)) return { code: 'private-queue' };
       if (Array.isArray(msg.items)) {
         const results = [];
         for (const item of msg.items.slice(0, 50)) results.push(await addToQueue(item ?? {}));
@@ -1604,6 +1657,18 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
 chrome.permissions.onAdded.addListener(() => queue.accessChanged().catch(queueFailed));
 // Whatever woke this worker, the queue is reconciled with the open tabs before it handles anything.
 queue.recover().catch(queueFailed);
+
+// Retry after an interrupted upgrade. A failed migration never replaces the
+// original record, and future writes use the protected format independently.
+async function migrateReadingData() {
+  const storage = chrome.storage.local;
+  if ((await storage.get('readingDataVersion')).readingDataVersion === 1) return;
+  await migratePositions(storage);
+  await migrateLibrary(storage);
+  await migrateCopies();
+  await storage.set({ readingDataVersion: 1 });
+}
+migrateReadingData().catch(() => console.warn('Reading data upgrade incomplete. Tellry will retry on the next start.'));
 
 chrome.commands.onCommand.addListener(async (command, tab) => {
   // Global shortcuts have no default keys; people can set them at chrome://extensions/shortcuts.
@@ -1659,11 +1724,11 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   }
   // (A menu has nowhere to say what happened: the queue's list in the popup and settings shows it.)
   if (info.menuItemId === 'queue-page') {
-    addToQueue({ tabId: tab.id }).catch(queueFailed);
+    if (!tab.incognito) addToQueue({ tabId: tab.id }).catch(queueFailed);
     return;
   }
   if (info.menuItemId === 'queue-link') {
-    if (typeof info.linkUrl === 'string') addToQueue({ url: info.linkUrl }).catch(queueFailed);
+    if (!tab.incognito && typeof info.linkUrl === 'string') addToQueue({ url: info.linkUrl }).catch(queueFailed);
     return;
   }
   const mode = { 'read-selection': 'selection', 'read-from-here': 'from-selection', 'pick-start': 'pick' }[info.menuItemId];

@@ -3,6 +3,7 @@
 // when a PDF is read (see offscreen.js).
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist/build/pdf.mjs';
 import { pageBlocks, parsePageRange, pdfSentences } from './pdf-text.js';
+import { serverTransport } from './server-transport.js';
 
 export const MAX_PDF_BYTES = 100 * 1024 * 1024;
 
@@ -89,7 +90,7 @@ export async function extractPdfText(data, { pages: range = '', by = 'index', la
 }
 
 /**
- * Fetches a PDF's bytes: an http(s) address Tellry has access to, a file:// one when Chrome allows
+ * Fetches a PDF's bytes: HTTPS or loopback HTTP, a local file:// address when Chrome allows
  * Tellry file access, or a blob: address made by one of Tellry's own pages (a file someone chose).
  * At most `maxBytes` are taken in: the body is read as it arrives and the download stopped as soon
  * as it passes that, whatever Content-Length said or whether it said anything (a compressed or
@@ -103,13 +104,18 @@ export async function fetchPdf(url, { signal, maxBytes = MAX_PDF_BYTES } = {}) {
     throw pdfError('invalid', 'That PDF address isn\'t valid.');
   }
   if (!['http:', 'https:', 'file:', 'blob:'].includes(parsed.protocol)) throw pdfError('invalid', 'PDFs can be read from web, file and blob addresses only.');
-  // With cookies first, so a PDF behind a sign-in downloads as it does in the tab. A site that
-  // allows any origin (Access-Control-Allow-Origin: *) refuses a request with cookies, so it's
-  // asked again without them.
+  const local = parsed.protocol === 'file:' || parsed.protocol === 'blob:';
+  if (local ? parsed.host : serverTransport(parsed.href).error) {
+    throw pdfError('insecure', 'Use a direct HTTPS link without a username or password, or download the PDF and choose the file.');
+  }
+  // Only HTTPS can use site cookies. Retry anonymously for public sites with wildcard CORS.
+  // Manual mode stops before the next hop and lets us distinguish redirects from missing access.
+  const modes = local ? ['same-origin'] : parsed.protocol === 'https:' ? ['include', 'omit'] : ['omit'];
   let response;
-  for (const credentials of parsed.protocol === 'blob:' ? ['same-origin'] : ['include', 'omit']) {
+  for (const credentials of modes) {
+    if (signal?.aborted) throw pdfError('cancelled', 'Reading the PDF was cancelled.');
     try {
-      response = await fetch(parsed.href, { signal, credentials });
+      response = await fetch(parsed.href, { signal, credentials, redirect: 'manual' });
       break;
     } catch (error) {
       if (signal?.aborted) throw pdfError('cancelled', 'Reading the PDF was cancelled.');
@@ -118,6 +124,10 @@ export async function fetchPdf(url, { signal, maxBytes = MAX_PDF_BYTES } = {}) {
   }
   const tooLarge = () => pdfError('too-large', `The PDF is over ${Math.round(maxBytes / 1024 / 1024)} MB.`);
   const stop = () => response.body?.cancel().catch(() => {});
+  if (response.type === 'opaqueredirect' || [301, 302, 303, 307, 308].includes(response.status)) {
+    stop();
+    throw pdfError('redirect', 'Tellry cannot follow PDF redirects. Use the final HTTPS link or download the PDF and choose the file.');
+  }
   if (!response.ok && parsed.protocol !== 'file:') {
     stop();
     throw pdfError('fetch', `The PDF couldn't be downloaded (${response.status}).`);

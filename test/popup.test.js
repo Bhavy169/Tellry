@@ -85,6 +85,20 @@ test('a cloud fallback is disclosed on a chat even with an in-browser main voice
   assert.match(page.$('#message-privacy').textContent, /backup voice/);
 });
 
+test('message privacy covers system backups and the changeable default alongside the primary', async () => {
+  for (const engine of ['kokoro', 'openrouter']) {
+    const page = await openPage('popup.html', {
+      settings: { engine, fallbacks: [{ engine: 'system', options: {} }], fallbackPrefs: { askPaid: false } },
+      tab: { id: 7, url: 'https://chatgpt.com/c/fixture' },
+    });
+    await wait();
+    const note = page.$('#message-privacy');
+    assert.equal(note.hidden, false);
+    assert.match(note.textContent, /asks before a backup voice.*even for free.*System backups can be online.*default can change/);
+    if (engine === 'openrouter') assert.match(note.textContent, /OpenRouter and the model provider/);
+  }
+});
+
 test('Read this page starts reading the active tab and closes the popup', async () => {
   const page = await openPage('popup.html', { settings: { engine: 'kokoro' } });
   await wait();
@@ -153,12 +167,15 @@ test("on a page Chrome keeps extensions out of, Open in reader view stays where 
   assert.equal(page.$('#open-pdf').disabled, false, 'a PDF can be opened from anywhere');
 });
 
-test('Incognito keeps private documents out of the shared reader', async () => {
+test('Incognito keeps private documents out of the shared reader, queue and audio exports', async () => {
   const page = await openPage('popup.html', { tab: { id: 7, incognito: true, url: 'https://example.com/story' } });
-  for (const id of ['open-reader', 'open-pdf', 'open-file']) {
+  for (const id of ['open-reader', 'open-pdf', 'open-file', 'queue-add', 'save-audio']) {
     assert.equal(page.$('#' + id).disabled, true);
     assert.match(page.$('#' + id).title, /Incognito/);
   }
+  page.$('#read').click();
+  await wait();
+  assert.deepEqual(starts(page), [{ type: 'start-reading', tabId: 7, mode: 'toggle' }]);
 });
 
 test('Open a PDF opens the reader page with the PDF picker, beside the tab, and closes', async () => {

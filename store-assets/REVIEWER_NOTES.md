@@ -1,4 +1,4 @@
-# Tellry 3.5.0 reviewer notes
+# Tellry 3.6.0 reviewer notes
 
 Tellry reads text aloud. No account, API key or paid service is needed for the main test.
 
@@ -9,6 +9,9 @@ Tellry reads text aloud. No account, API key or paid service is needed for the m
 
 5. In Reader view paste a short sample. Choose **Keep offline** and review the confirmation before saving. In the side panel choose **Library → Saved items**, then resume the sample. Under **Manage item**, remove the offline copy and then the item. This uses local extension storage and requires no site access. Library backup is a separate, optional JSON download that excludes the saved document text.
 
+6. Choose **Remember** in the popup. Start an article and stop halfway through. Check **Library → Continue listening**, then clear history in **Settings → Reading**. Saved Library items should remain. Choosing **Keep off** prevents automatic saves.
+7. In **Settings → Voices**, turn on **On-device only**. Use a downloaded voice to read the following sample offline in Reader view. “At dawn the tide turned. The little boats slipped past the pier into open water.”
+
 ## Optional features
 
 - In **Settings → Voices**, Chrome system voices marked **online** can send text to their provider. Cloud voices use the reviewer’s own key and may incur charges. Custom speech servers require HTTPS except on localhost or loopback. No credentials are supplied or needed for the steps above.
@@ -18,7 +21,7 @@ Tellry reads text aloud. No account, API key or paid service is needed for the m
 
 ## How to verify the packaged code
 
-- The modern PDF.js bundles are readable in `pdf-extract.js`, `pdf-ocr.js` and `pdf/pdf.worker.mjs`. Open an image-only PDF and choose **Run offline OCR** to exercise the renderer and the packaged Tesseract worker in `ocr/`.
+- The modern PDF.js bundles are readable in `pdf-extract.js`, `pdf-ocr.js` the shared `pdf/shared-*.js` module and `pdf/pdf.worker.mjs`. Open an image-only PDF and choose **Run offline OCR** to exercise the renderer and the packaged Tesseract worker in `ocr/`.
 - The extension includes the WebAssembly runtimes in `ort/` and `ocr/`. The extension policy allows WebAssembly so those local files can run. No speech provider supplies JavaScript or WebAssembly.
 - For the first Kokoro read, inspect `local-worker.js` in DevTools. Model data comes from pinned Hugging Face revisions and is checked against the bundled file sizes and SHA-256 digests. The speech engine runs in the extension. With the same voice cached, disconnect from the network and play another sentence on the open page.
 - The permission to access arbitrary sites is optional. To check the scope, queue a page on a new host and inspect which site Chrome asks to allow.

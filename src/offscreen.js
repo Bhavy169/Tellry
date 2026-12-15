@@ -5,7 +5,7 @@ import { previewText, previewKey, safeSampleUrl } from './previews.js';
 import { failureReason } from './fallback.js';
 import { recognizeKindle, cancelKindle } from './kindle-ocr.js';
 import { recognizeOcrImage, cancelOcr } from './ocr-engine.js';
-import { LEVEL_BANDS, bandLevels, quietestTime } from './levels.js';
+import { LEVEL_BANDS, LEVEL_FPS, bandLevels, quietestTime } from './levels.js';
 import { errorCode, httpStatus } from './diagnostics.js';
 import { synthesizeCounted, wavDurationMs, estimateMs, playedMilliseconds, newRecordId, usageModel } from './usage.js';
 import { withinBudget, budgetSettings } from './spending.js';
@@ -22,9 +22,11 @@ const CACHE_BYTES = 64 * 1024 * 1024;
 // Seconds of audio (at the current speed) left when 'nearly-ended' is sent, so the reader can
 // prepare what comes next (e.g. turn a Kindle page) while the sentence finishes.
 const NEARLY_ENDED_LEAD = 1.5;
+// Give the next synthesis at least four seconds and a margin over the last request.
+const MIN_BUFFERED_MS = 4000;
 const cache = new Map(); // key -> Promise<Blob>, least recently used first
 const sizes = new Map(); // key -> bytes, once the clip is ready
-const durations = new Map(); // key -> seconds, once the clip is decoded
+const durations = new Map(); // key -> seconds, once measured
 const keyOf = (settings, text) => `${cacheKey(settings)}|${text}`;
 
 const audio = new Audio();
@@ -161,16 +163,27 @@ function reportHeard(token) {
   report({ id: newRecordId(), kind: 'heard', engine: token.engine, model: token.model, startedAt: Date.now(), heardMs });
 }
 
-// The clip's length: from a WAV header when it has one, else from the decoded audio, else guessed
-// from its characters.
+// The usage record, buffer gauge and startup decision share one measurement. A WAV needs
+// only its header. Other formats keep the same frame rounding as bandLevels, without
+// running the five filters for every preview, export and unplayed clip.
+const measurements = new WeakMap();
+function clipSeconds(blob) {
+  if (!measurements.has(blob)) {
+    measurements.set(blob, (async () => {
+      const bytes = await blob.arrayBuffer();
+      const ms = wavDurationMs(bytes);
+      if (ms !== null) return ms / 1000;
+      const decoded = await decodeClip(blob, bytes);
+      const frameLength = Math.max(1, Math.round(decoded.sampleRate / LEVEL_FPS));
+      return Math.ceil(decoded.length / frameLength) / LEVEL_FPS;
+    })());
+  }
+  return measurements.get(blob);
+}
+
 async function clipMs(blob, chars) {
   try {
-    const fromHeader = wavDurationMs(await blob.arrayBuffer());
-    if (fromHeader !== null) return { ms: fromHeader, estimated: false };
-  } catch {}
-  try {
-    const levels = await clipLevels(blob);
-    return { ms: Math.round((levels.data.length / levels.bands / levels.fps) * 1000), estimated: false };
+    return { ms: Math.round(await clipSeconds(blob) * 1000), estimated: false };
   } catch {
     return { ms: estimateMs(chars), estimated: true };
   }
@@ -233,16 +246,18 @@ function getAudio(settings, text, onStatus, lang = 'en') {
     const owner = sessionFor(settings);
     p = makeSpeech(settings, text, { onStatus, signal: owner.controller.signal, lang });
     owner.pending.add(key);
-    p.finally(() => owner.pending.delete(key)).catch(() => {});
+    p.finally(() => {
+      // A cache clear or eviction can let a newer request reuse this key.
+      if (!cache.has(key) || cache.get(key) === p) owner.pending.delete(key);
+    }).catch(() => {});
     p.then((blob) => {
       if (cache.get(key) !== p) return;
       sizes.set(key, blob.size);
       trimCache();
       reportBuffer();
-      // Its length, for the buffer gauge; the levels are kept for when it plays.
-      clipLevels(blob).then((levels) => {
+      clipSeconds(blob).then((seconds) => {
         if (cache.get(key) !== p) return;
-        durations.set(key, levels.data.length / levels.bands / levels.fps);
+        durations.set(key, seconds);
         reportBuffer();
       }, () => {});
     }, (error) => {
@@ -298,6 +313,18 @@ function firstCached(settings, texts) {
   return texts.findIndex((text) => cache.has(keyOf(settings, text)));
 }
 
+// Share a decode in progress with the visualizer, but never pin full PCM in the clip cache.
+const decoding = new WeakMap();
+function decodeClip(blob, bytes) {
+  if (!decoding.has(blob)) {
+    decoding.set(blob, (async () => {
+      const context = new OfflineAudioContext(1, 1, 44100);
+      return context.decodeAudioData(bytes ?? await blob.arrayBuffer());
+    })().finally(() => decoding.delete(blob)));
+  }
+  return decoding.get(blob);
+}
+
 // The visualizer's levels for a clip: decoded and band-pass filtered offline, so the audio element
 // plays as before. Kept per clip, since cached clips are played again (previous sentence, resume).
 const levelCache = new WeakMap(); // Blob -> Promise<levels>
@@ -305,7 +332,7 @@ function clipLevels(blob) {
   let p = levelCache.get(blob);
   if (!p) {
     p = (async () => {
-      const decoded = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await blob.arrayBuffer());
+      const decoded = await decodeClip(blob);
       const context = new OfflineAudioContext(LEVEL_BANDS.length, decoded.length, decoded.sampleRate);
       const source = context.createBufferSource();
       source.buffer = decoded;
@@ -457,28 +484,36 @@ async function speak({ tabId, seq, text, prefetch = [], settings, startAt = 0, t
   // A server may echo the key in an error; the reading page never sees it.
   const onStatus = (status) => emit(tabId, seq, 'status', { status: hideKey(status, settings) });
   reportBuffer();
-  // Not ready yet (starting, or synthesis fell behind): buffer before playing, below.
+  const requestedAt = performance.now();
   const buffering = !sizes.has(keyOf(settings, text)) && prefetch.length > 0;
   if (buffering) onStatus('Buffering…');
   try {
     const blob = await getAudio(settings, text, onStatus, lang);
     if (current !== token) return; // superseded while synthesizing
-    // Warm the cache for the next sentences, one at a time to stay under rate limits.
-    (async () => {
-      for (const t of prefetch) {
-        if (current !== token || generation !== prefetchGeneration) return;
-        await getAudio(settings, t, undefined, lang).catch(() => {});
+    // Start analysis only for the selected clip, alongside any remaining buffering.
+    const waveform = clipLevels(blob).catch(() => null);
+    if (prefetch.length && generation === prefetchGeneration) {
+      // One request at a time, sharing the first promise with the startup gate.
+      const next = getAudio(settings, prefetch[0], undefined, lang).catch(() => {});
+      next.then(async () => {
+        for (const t of prefetch.slice(1)) {
+          if (current !== token || generation !== prefetchGeneration) return;
+          await getAudio(settings, t, undefined, lang).catch(() => {});
+        }
+      });
+      if (buffering) {
+        // Short headings, seeks and unknown lengths still wait. Never hold a ready
+        // pair of clips for a slow decoder. Check the live rate after measuring.
+        const minimum = Math.max(MIN_BUFFERED_MS, (performance.now() - requestedAt) * 1.5);
+        const seconds = await Promise.race([next.then(() => null), clipSeconds(blob).catch(() => 0)]);
+        if (seconds !== null && (startAt || !(seconds * 1000 / rate >= minimum))) await next;
+        if (current !== token) return;
       }
-    })();
-    // Wait for the clip after this one too, so playback doesn't stop again as soon as this ends.
-    if (buffering) {
-      await getAudio(settings, prefetch[0], undefined, lang).catch(() => {});
-      if (current !== token) return;
     }
     token.url = URL.createObjectURL(blob);
     audio.src = token.url;
     // Usually ready before the clip starts; if not, the bars join in when it is.
-    clipLevels(blob).then((levels) => current === token && emit(tabId, seq, 'levels', { levels }), () => {});
+    waveform.then((levels) => levels && current === token && emit(tabId, seq, 'levels', { levels }));
     // The whole clip's word timings at once: progress events come only a few times a second.
     const wantsWords = !!settings.highlightWords && settings.engine === 'elevenlabs';
     clipWordTimings(blob, text, { lang, wanted: wantsWords }).then((timings) => current === token && emit(tabId, seq, 'words', timings), () => {});
@@ -871,8 +906,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       navigator.mediaSession.setPositionState();
       break;
     case 'clear-cache':
-      cache.clear();
-      unreportedFailures.clear();
+      prefetchGeneration++;
+      for (const key of cache.keys()) forget(key);
+      reportBuffer();
       break;
   }
   sendResponse({ ok: true });

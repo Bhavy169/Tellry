@@ -20,6 +20,7 @@ import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { startMockServer } from './mock-speech-server.mjs';
+import { approveMockBackup } from './approve-mock-backup.mjs';
 import { launchWithExtension, until, wait, whenShown } from './smoke-kit.mjs';
 
 const dist = resolve(process.argv[2] || 'dist');
@@ -158,7 +159,7 @@ try {
 
   step('with a backup voice: after the 500 the backup reads on, and its card says what to check');
   await control('stop');
-  // Kokoro-FastAPI as the backup (its Voice blends is + from the step above), read without asking.
+  // Kokoro-FastAPI as the backup (its Voice blends is + from the step above).
   const setBackup = (fallbacks) => settingsPage.evaluate(async (fallbacks) => {
     const { settings } = await chrome.storage.local.get('settings');
     await chrome.storage.local.set({ settings: { ...settings, fallbacks, fallbackPrefs: { goBack: 'page', notify: true, askPaid: false } } });
@@ -167,6 +168,7 @@ try {
   await wait(SAVE);
   const backupFrom = voicesSent(fastapi).length;
   await control('toggle');
+  await approveMockBackup(cdp, fastapi, () => assert.equal(voicesSent(fastapi).length, backupFrom));
   const backupCard = await until(() => card().then((c) => (/switched/.test(c?.title ?? '') ? c : null)), 'the backup to take over', { timeout: 30000 });
   console.log('  backup:', JSON.stringify(backupCard));
   assert.equal(backupCard.title, 'LocalAI may not take this voice blend, so Tellry switched to Kokoro-FastAPI');

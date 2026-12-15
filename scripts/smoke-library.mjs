@@ -5,9 +5,10 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { libraryId } from '../src/library.js';
 import { fingerprint } from '../src/positions.js';
-import { copyExtension, launchWithExtension, openSettings, startServer, until } from './smoke-kit.mjs';
+import { launchWithExtension, openSettings, startServer, until } from './smoke-kit.mjs';
+import { libraryExtension, savedItems } from './smoke-library-data.mjs';
 
-const extension = copyExtension(process.argv[2] || 'dist');
+const extension = libraryExtension(process.argv[2] || 'dist');
 const userDataDir = mkdtempSync(join(tmpdir(), 'tl-library-'));
 const article = { body: '<main><p>The next mile follows a riverbank.</p><p>A new bridge crosses the river.</p></main>' };
 const server = await startServer({ '/walk': article });
@@ -36,8 +37,8 @@ async function library() {
   await p.waitForSelector('#sp-saved article', { visible: true });
   return p;
 }
-const items = () => panel.evaluate(async () => (await chrome.storage.local.get('listeningLibrary')).listeningLibrary);
-const stored = () => panel.evaluate(async () => new Promise((resolve, reject) => {
+const items = () => savedItems(panel);
+const stored = (p = panel) => p.evaluate(async () => new Promise((resolve, reject) => {
   const request = indexedDB.open('tellry-reader');
   request.onerror = () => reject(request.error);
   request.onsuccess = () => {
@@ -62,10 +63,13 @@ try {
   book.once('dialog', d => d.dismiss());
   await book.click('#reader-keep');
   assert.equal(await book.evaluate(async () => (await chrome.storage.local.get('listeningLibrary')).listeningLibrary), undefined);
-  assert.equal(await book.evaluate(async () => (await indexedDB.databases()).some(db => db.name === 'tellry-reader')), false);
+  // Startup migration may have created an empty copies store.
+  if (await book.evaluate(async () => (await indexedDB.databases()).some(db => db.name === 'tellry-reader')))
+    assert.equal(await stored(book), 0);
   book.once('dialog', d => d.accept());
   await book.click('#reader-keep');
   await book.waitForFunction(() => document.querySelector('#reader-status').textContent.includes('Saved on this device'));
+  await book.waitForFunction(() => document.querySelector('#reader-keep').textContent === 'Kept offline');
   await shot(book, 'stored-reader');
   panel = await library();
   assert.equal(await stored(), 1);
@@ -161,9 +165,11 @@ try {
   const cdp = await panel.createCDPSession();
   await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: userDataDir });
   const backup = join(userDataDir, 'tellry-library.json');
-  panel.on('dialog', d => d.accept());
+  let warning;
+  panel.on('dialog', d => { warning = d.message(); return d.accept(); });
   await panel.click('#sp-library-export');
   await until(() => existsSync(backup), 'library download');
+  assert.match(warning, /plain[- ]text|unencrypted/i);
   const text = readFileSync(backup, 'utf8');
   assert.equal(JSON.parse(text).items[0].collection, 'Trips');
   assert.doesNotMatch(text, /bend in the river|"offline"/);
@@ -171,6 +177,7 @@ try {
   await panel.click('#sp-saved details button:last-child');
   await panel.waitForFunction(() => !document.querySelector('#sp-saved article'));
   assert.equal(await stored(), 0);
+  assert.deepEqual(await items(), []);
   await (await panel.$('#sp-library-file')).uploadFile(backup);
   await panel.waitForSelector('#sp-saved article');
   assert.equal((await items())[0].offline, undefined);
@@ -182,11 +189,21 @@ try {
   const item = { id: await libraryId(url), title: 'Weekend walks', url, marks: [],
     favourite: false, completed: false, updated: Date.now() };
   const anchor = { index: 1, sentence: fingerprint('A new bridge crosses the river.') };
-  await panel.evaluate((item, anchor) => chrome.storage.local.set({
-    listeningLibrary: [item], positions: { [item.url]: anchor },
-  }), item, anchor);
+  // Simulate an upgrade with both pre-anchor and anchored records. Restart
+  // the actual worker and check migration before attempting playback.
+  const anchored = { ...JSON.parse(text).items[0], updated: item.updated - 1 };
+  await panel.evaluate(async (item, anchor, anchored) => {
+    await chrome.storage.local.remove(['readingDataVersion', 'listeningLibrary:' + anchored.id]);
+    await chrome.storage.local.set({ listeningLibrary: [item, anchored], positions: { [item.url]: anchor } });
+  }, item, anchor, anchored);
+  await run.close();
+  run = await launchWithExtension(extension, { extension, userDataDir });
+  panel = await library();
+  await panel.waitForFunction(async () => (await chrome.storage.local.get('readingDataVersion')).readingDataVersion === 1);
+  assert.deepEqual(await items(), [item, anchored]);
+  console.log('PASS: startup encrypted legacy 3.4 and 3.5 items without losing progress');
   const resume = '#sp-saved button.primary';
-  await panel.waitForSelector(resume);
+  await panel.waitForSelector('#sp-saved article[data-id="' + item.id + '"] button.primary');
   server.speech.length = 0;
   await panel.click(resume);
   await until(() => server.speech.length, 'legacy resume');

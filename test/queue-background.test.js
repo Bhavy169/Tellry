@@ -39,6 +39,8 @@ before(async () => {
   globalThis.chrome = chrome;
   globalThis.location = location;
   globalThis.indexedDB = queueDatabase();
+  // This fixture implements the queue store only, not the Library upgrade.
+  await chrome.storage.local.set({ readingDataVersion: 1 });
   globalThis.fetch = async () => { throw new Error('Unexpected fetch'); };
   chrome.tabs.create = async ({ url }) => {
     tab = { id: 17, status: 'complete', url };
@@ -60,6 +62,54 @@ beforeEach(async () => {
   starts.length = 0;
   controls.length = 0;
   pingUrl = documentUrl = null;
+});
+
+test('queue checks the sender and each resolved tab before inspecting or storing a page', async (t) => {
+  const hidden = { id: 8, incognito: true, title: 'Private article', url: 'https://private.example.test/article' };
+  const regular = { id: 9, incognito: false, title: 'Public article', url: article };
+  t.mock.method(chrome.tabs, 'get', async (id) => id === regular.id ? regular : hidden);
+  const probe = t.mock.method(chrome.scripting, 'executeScript', async () => [{ result: 'text/html' }]);
+  const add = { type: 'queue', action: 'add', url: hidden.url, title: hidden.title };
+  const privateSender = { ...senders.options, tab: hidden };
+  assert.equal((await send(add, privateSender)).code, 'private-queue');
+  assert.equal((await send({ ...add, items: [add, { tabId: 9 }] }, privateSender)).code, 'private-queue');
+  assert.equal((await queue('add', { tabId: 8, incognito: false })).code, 'private-queue');
+  assert.equal(probe.mock.callCount(), 0);
+  assert.deepEqual((await queue('get')).items, []);
+
+  const { results } = await queue('add', { items: [{ tabId: 8 }, { tabId: 9 }] });
+  assert.equal(results[0].code, 'private-queue');
+  assert.equal(results[1].ok, true);
+  assert.deepEqual(probe.mock.calls.map(({ arguments: [call] }) => call.target.tabId), [9]);
+  assert.deepEqual((await queue('get')).items.map(({ title, url }) => [title, url]), [[regular.title, article]]);
+});
+
+test('a pasted address belongs to the sending panel document even with another window open', async (t) => {
+  const panel = { url: chrome.runtime.getURL('sidepanel.html') };
+  const add = { type: 'queue', action: 'add', url: article };
+  t.mock.method(chrome.runtime, 'getContexts', async ({ documentIds: [id] }) =>
+    id === 'closed' ? [] : [{ documentId: id, incognito: id === 'private' }]);
+  for (const documentId of ['private', 'closed']) {
+    assert.equal((await send(add, { ...panel, documentId })).code, 'private-queue');
+  }
+  assert.deepEqual((await queue('get')).items, []);
+  assert.equal((await send(add, { ...panel, documentId: 'regular' })).ok, true);
+});
+
+test('both queue context menus reject private clicks and still work in a regular window', async (t) => {
+  const [click] = chrome.contextMenus.onClicked.listeners;
+  const regular = { id: 9, url: article, incognito: false };
+  const get = t.mock.method(chrome.tabs, 'get', async () => regular);
+  const both = (source, linkUrl) => {
+    click({ menuItemId: 'queue-page' }, source);
+    click({ menuItemId: 'queue-link', linkUrl }, source);
+  };
+  both({ id: 8, incognito: true }, 'https://private.example.test/link');
+  assert.equal(get.mock.callCount(), 0);
+  assert.deepEqual((await queue('get')).items, []);
+  both(regular, inbox);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual((await queue('get')).items.map((item) => item.url).sort(), [article, inbox]);
 });
 
 test('a replacement between tabs.get, the page ping and document targeting receives no Start', async () => {

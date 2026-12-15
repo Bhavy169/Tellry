@@ -190,6 +190,7 @@ async function openSidePanel({
   transcript = null,
   positions = null,
   activeTab = { id: 7, windowId: 1, url: 'https://example.com/story', title: 'Story' },
+  privateWindow = false,
   openTabs = null,
   queueView = { active: false, current: null, items: [] },
   reply = null,
@@ -211,6 +212,8 @@ async function openSidePanel({
   };
 
   window.structuredClone = structuredClone;
+  window.TextEncoder = TextEncoder;
+  window.TextDecoder = TextDecoder;
   Object.defineProperty(window, 'crypto', { value: globalThis.crypto, configurable: true });
   Object.defineProperty(window.navigator, 'locks', { value: profile.locks, configurable: true });
   window.indexedDB = profile.idb;
@@ -249,6 +252,7 @@ async function openSidePanel({
       },
     },
     windows: {
+      getCurrent: async () => ({ incognito: privateWindow }),
       update: async (id, props) => { record.windowsUpdated.push([id, structuredClone(props)]); },
     },
     permissions: { request: async () => true },
@@ -263,6 +267,28 @@ async function openSidePanel({
   await wait(20);
   return { window, document, $, $$, press, profile, record, close: () => window.close() };
 }
+
+test('private panels block both queue inputs, and a regular panel checks the resolved tab again', async () => {
+  for (const privateWindow of [true, false]) {
+    const activeTab = { id: 8, windowId: 2, incognito: true, url: 'https://private.example.test/article' };
+    const sp = await openSidePanel({ activeTab, privateWindow });
+    try {
+      for (const selector of ['#sp-queue-add-tab', '#queue-url', '#queue-add-form button']) {
+        assert.equal(sp.$(selector).disabled, privateWindow);
+      }
+      sp.$('#sp-queue-add-tab').click();
+      if (privateWindow) {
+        sp.$('#queue-url').value = activeTab.url;
+        sp.$('#queue-add-form').dispatchEvent(new sp.window.Event('submit', { cancelable: true }));
+      }
+      await wait();
+      assert.match(sp.$('#panel-queue .queue-message').textContent, /Incognito/);
+      assert.ok(!sp.record.messages.some((msg) => msg.type === 'queue' && msg.action === 'add'));
+    } finally {
+      sp.close();
+    }
+  }
+});
 
 test('side panel empty state guides the user and Read active tab starts reading', async () => {
   const sp = await openSidePanel();
@@ -553,7 +579,7 @@ test('side panel tabs support keyboard arrows, Queue embeds queue controls, and 
 
     // Remove deletes the item from storage and updates UI
     rows[0].querySelector('button[data-action="remove"]').click();
-    await wait(50);
+    await until(() => sp.$$('#sp-recent-list .sp-recent-item').length === 1, 'remove encrypted position');
     assert.equal(sp.$$('#sp-recent-list .sp-recent-item').length, 1);
     assert.equal(sp.$('#sp-recent-list .sp-recent-title').textContent, 'Closed Article');
   } finally {

@@ -1298,7 +1298,12 @@ const call = (name) => (...args) => {
 };
 
 /** The key API for Tellry's pages and service worker (see createSecretStore for each method). */
-export const secrets = Object.freeze(Object.fromEntries(METHODS.map((name) => [name, call(name)])));
+// Constructing the facade only creates closures. Let read-only settings consumers
+// discard it and the entire store implementation reached through call().
+function createFacade() {
+  return Object.freeze(Object.fromEntries(METHODS.map((name) => [name, call(name)])));
+}
+export const secrets = /* @__PURE__ */ createFacade();
 
 /**
  * The settings with the engine in use's key filled in, for synthesis. Only that one key is added,
