@@ -46,6 +46,17 @@ body { background: var(--canvas); }
   display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); padding: 20px;
   background: var(--bg); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-xs);
 }
+#voice-downloads { border-top: 1px solid var(--border); padding-top: 13px; }
+#voice-downloads summary { font-weight: 600; cursor: pointer; }
+#download-total { float: right; font-size: 12.5px; font-weight: 400; color: var(--muted); }
+.downloads-body { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); padding-top: 10px; max-width: 680px; }
+.downloads-body label { font-weight: 550; }
+#download-pack, #download-progress { width: 100%; min-width: 0; accent-color: var(--green-text); }
+.download-buttons, .download-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.download-facts { justify-content: space-between; font-size: 13px; }
+#download-size { color: var(--muted); }
+#download-state.ready { color: var(--green-text); }
+#cache-warning { background: var(--warn-bg); border: 1px solid var(--warn-border); padding: 10px; border-radius: 8px; margin-bottom: 12px; }
 .group h3, .engine-picker h3 { font-family: 'Geist', system-ui, -apple-system, sans-serif; font-size: 15.5px; font-weight: 600; letter-spacing: -0.01em; }
 .row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 .row output { font-weight: 650; font-variant-numeric: tabular-nums; }

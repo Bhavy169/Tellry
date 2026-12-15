@@ -1,3 +1,4 @@
+import { requireRemoteSpeech } from './on-device.js';
 // Text-to-speech engines. Each synthesize() returns a playable audio Blob.
 import { KITTEN_VOICES, isRealtimeModel, speechFields, OPENAI_REALTIME_VOICES, GEMINI_VOICES } from './settings.js';
 import { alignWordTimings } from './word-timing.js';
@@ -56,6 +57,7 @@ async function withRetries(attempt, label, { onStatus, signal, onAttemptFailed, 
     try {
       return await attempt();
     } catch (error) {
+      if (error.code === 'on-device-only') throw error; // nothing was sent
       try {
         onAttemptFailed?.(error);
       } catch {}
@@ -81,7 +83,7 @@ async function request(url, init, label, options = {}) {
     try {
       return await requestOnce(url, init, label, as, timeouts, signal);
     } catch (error) {
-      if (billedOnce && mayHaveBeenBilled(error)) error.mayHaveBeenBilled = true;
+      if (billedOnce && error.code !== 'on-device-only' && mayHaveBeenBilled(error)) error.mayHaveBeenBilled = true;
       throw error;
     }
   };
@@ -99,6 +101,7 @@ const mayHaveBeenBilled = (error) => !error.cancelled && !(error.status >= 400 &
 
 // `signal`: lets the caller cancel (a stopped reading, the Test button, an export), which fails with a `cancelled` error.
 async function requestOnce(url, init, label, as, timeouts, signal) {
+  await requireRemoteSpeech();
   const controller = new AbortController();
   const cancelled = () => cancelledError(label);
   if (signal?.aborted) throw cancelled();
@@ -287,6 +290,7 @@ export async function testSpeech(fields, { signal, onStage, timeouts = LOCAL_SER
 
   onStage?.('reaching');
   const headers = fields.apiKey ? { Authorization: `Bearer ${fields.apiKey}` } : {};
+  await requireRemoteSpeech();
   const reach = AbortSignal.timeout(REACH_TIMEOUT);
   try {
     const res = await fetch(serverRequestUrl(url, '/models'), { ...SERVER_FETCH, headers, signal: anySignal([signal, reach]) });
@@ -339,6 +343,7 @@ async function openaiRealtimeSpeech({ apiKey, model, voice, instructions }, text
   const speakOnce = async () => {
     // The key request has had its retries already (see request), so its errors go straight to the player.
     const token = await clientSecret(model, apiKey, label, options).catch((error) => { throw Object.assign(error, { retryable: false }); });
+    await requireRemoteSpeech();
     return readAloud(token, session, text, label, options.signal);
   };
   const audio = await withRetries(speakOnce, label, options);
@@ -390,12 +395,14 @@ function readAloud(token, { model, voice, instructions }, text, label, signal) {
     const send = (event) => socket.send(JSON.stringify(event));
     startTimer();
 
-    socket.addEventListener('message', ({ data }) => {
+    socket.addEventListener('message', async ({ data }) => {
       if (typeof data !== 'string') return;
       let event;
       try { event = JSON.parse(data); } catch { return; }
       switch (event.type) {
         case 'session.created':
+          try { await requireRemoteSpeech(); } catch (error) { return finish(error); }
+          if (settled) return;
           send({
             type: 'session.update',
             session: {
@@ -411,6 +418,8 @@ function readAloud(token, { model, voice, instructions }, text, label, signal) {
           });
           break;
         case 'session.updated':
+          try { await requireRemoteSpeech(); } catch (error) { return finish(error); }
+          if (settled) return;
           send({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] } });
           send({ type: 'response.create', response: { output_modalities: ['audio'] } });
           break;
@@ -516,6 +525,7 @@ function floatToInt16(f32) {
 // One worker, ended after the idle time in settings.modelIdleMinutes (see local-host.js), which
 // frees the loaded model; the next request starts a new one.
 const localHost = createLocalHost({
+  onCacheError: () => chrome.runtime.sendMessage({ target: 'background', type: 'model-cache-error' }).catch(() => {}),
   createWorker: () => new Worker(chrome.runtime.getURL('local-worker.js'), { type: 'module' }),
 });
 

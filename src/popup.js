@@ -1,3 +1,4 @@
+import { deviceVoice } from './on-device.js';
 // The toolbar popup: read the selection or the page, control whatever is reading, and choose the
 // voice, saved server and speed. Engines, keys and everything set once are on the settings page.
 //
@@ -51,7 +52,7 @@ let unlock = null;
 let today = new Date();
 let newDay = null;
 const siteOverride = () => (currentHost ? overrideForHost(settings?.siteOverrides, currentHost) : null);
-const effectiveSettings = () => (currentHost && settings ? resolveSettingsForHost(settings, currentHost, today) : settings);
+const effectiveSettings = () => resolveSettingsForHost(settings, currentHost, today);
 function currentSources() {
   const localServer = serverList && serverList.key === serverListKey(effectiveSettings()) ? serverList.voices : [];
   return { ...sources, today, live: { ...sources.live, localServer } };
@@ -307,7 +308,7 @@ function renderVoice() {
   const about = describeVoice(eff, currentSources());
   $('#voice-icon').innerHTML = icon(about.icon);
   $('#voice-name').textContent = about.name;
-  $('#voice-detail').textContent = about.detail;
+  $('#voice-detail').textContent = eff.onDeviceOnly ? 'On-device only · ' + about.engineName : about.detail;
 }
 
 function renderServer() {
@@ -460,7 +461,7 @@ function chooseFromPicker(change) {
       s.siteOverrides = setSiteOverride(s.siteOverrides, currentHost, { voice: voiceTarget(copy) });
       return;
     }
-    applyChoice(s, change, sources);
+    applyChoice(s, change, sources, deviceVoice(s));
     if (s.engine === 'localServer') updateActiveProfile(s);
     bringUpToDate(s); // never a model that has shut down, even one chosen as it did
   });

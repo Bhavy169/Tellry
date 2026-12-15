@@ -45,62 +45,92 @@ export async function sha256Hex(bytes) {
   return Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-const matches = async (bytes, entry) => bytes.byteLength === entry.size && (await sha256Hex(bytes)) === entry.sha256;
+// Playback and downloads share the catalogue lock, then take an exclusive lock per file.
+// Inspection and removal need a stable snapshot, so they take the catalogue lock exclusively.
+export function withModelLock(mode, signal, run, name = CACHE_NAME) {
+  signal?.throwIfAborted();
+  const locks = globalThis.navigator?.locks;
+  return locks ? locks.request(name, { mode, ...(signal && { signal }) }, run) : run();
+}
 
-/**
- * A fetch() for the worker's libraries. Hub URLs are answered with verified bytes (see above),
- * `isLocal` URLs (the extension's own files) go to `fetch` as they are, and anything else is refused.
- * `onProgress` receives download progress in Transformers.js's shape.
- */
-export function createVerifiedFetch({ pins, fetch, caches, isLocal = () => false, onProgress = () => {} }) {
-  const inFlight = new Map(); // pinned URL -> Promise<Uint8Array>
+export const legacyUrl = ({ repo, path }) => `https://huggingface.co/${repo}/resolve/main/${path}`;
 
-  async function download(url, entry) {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`couldn't download ${url.split('/').pop()} (HTTP ${res.status})`);
-    // Fetch exposes decoded bytes. Content-Length may count compressed bytes on the wire.
-    const bytes = new Uint8Array(entry.size);
-    let loaded = 0;
-    if (res.body) {
-      const reader = res.body.getReader();
+// Never allocate more than the pin permits. Inspection also counts excess bytes for storage totals.
+// Content-Length can describe compressed wire bytes, so use the actual decoded stream throughout.
+export async function readModelFile(res, entry, { signal, onChunk, countExcess = false } = {}) {
+  signal?.throwIfAborted();
+  let loaded = 0;
+  let bytes;
+  if (res.body) {
+    const reader = res.body.getReader();
+    const cancel = () => { reader.cancel().catch(() => {}); };
+    signal?.addEventListener('abort', cancel, { once: true });
+    try {
       for (;;) {
         const { done, value } = await reader.read();
+        signal?.throwIfAborted();
         if (done) break;
-        if (loaded + value.length > entry.size) {
-          reader.cancel().catch(() => {});
-          throw integrityError(`${url.split('/').pop()} isn't the pinned file (too large)`);
+        if (loaded + value.length <= entry.size) {
+          bytes ??= new Uint8Array(entry.size);
+          bytes.set(value, loaded);
+        } else if (!countExcess) {
+          cancel();
+          throw integrityError('Model file exceeds its pinned size');
         }
-        bytes.set(value, loaded);
         loaded += value.length;
-        onProgress({ status: 'progress', file: url, loaded, total: entry.size });
+        onChunk?.(loaded);
       }
-    } else {
-      const all = new Uint8Array(await res.arrayBuffer());
-      if (all.length > entry.size) throw integrityError(`${url.split('/').pop()} isn't the pinned file (too large)`);
-      bytes.set(all);
-      loaded = all.length;
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+      reader.releaseLock();
     }
-    const got = bytes.subarray(0, loaded);
-    if (!(await matches(got, entry))) throw integrityError(`${url.split('/').pop()} doesn't match its pinned checksum`);
+  } else {
+    bytes = new Uint8Array(await res.arrayBuffer());
+    loaded = bytes.length;
+  }
+  signal?.throwIfAborted();
+  const valid = loaded === entry.size && (await sha256Hex(bytes)) === entry.sha256;
+  signal?.throwIfAborted();
+  return { loaded, bytes: valid ? bytes : null };
+}
+
+// Used directly by explicit downloads to avoid making a second Response copy for the caller.
+// Playback tolerates storage failures. An explicit download supplies a throwing onCacheError.
+export function createVerifiedLoader({ pins, fetch, caches, signal, onProgress = () => {}, onCacheError = () => {} }) {
+  async function download(url, entry) {
+    signal?.throwIfAborted();
+    const res = await fetch(url, signal ? { signal } : undefined);
+    if (!res.ok) throw new Error(`couldn't download ${url.split('/').pop()} (HTTP ${res.status})`);
+    const { bytes } = await readModelFile(res, entry, {
+      signal, onChunk: (loaded) => onProgress({ status: 'progress', file: url, loaded, total: entry.size }),
+    });
+    if (!bytes) throw integrityError(`${url.split('/').pop()} doesn't match its pinned checksum`);
     return bytes;
   }
 
   async function cachedBytes(cache, key, entry) {
-    // A cache can become unavailable between opening it and reading the response body.
+    signal?.throwIfAborted();
     const hit = await cache?.match(key).catch(() => null);
     if (!hit) return null;
-    const buffer = await hit.arrayBuffer().catch(() => null);
-    if (buffer) {
-      const bytes = new Uint8Array(buffer);
-      if (await matches(bytes, entry)) return bytes;
-    }
-    // Failure to evict an unreadable file must still allow a verified replacement.
+    const result = await readModelFile(hit, entry, { signal }).catch(() => null);
+    signal?.throwIfAborted();
+    if (result?.bytes) return result.bytes;
     await cache.delete(key).catch(() => {});
     return null;
   }
 
+  async function save(cache, url, bytes) {
+    signal?.throwIfAborted();
+    try {
+      await cache.put(url, new Response(bytes));
+      return true;
+    } catch (error) {
+      onCacheError(error);
+      return false;
+    }
+  }
+
   async function fromLegacy(cache, url, { repo, path, entry }) {
-    const legacyUrl = `https://huggingface.co/${repo}/resolve/main/${path}`;
     for (const name of LEGACY_CACHES) {
       let legacy;
       try {
@@ -109,35 +139,47 @@ export function createVerifiedFetch({ pins, fetch, caches, isLocal = () => false
       } catch {
         continue;
       }
-      for (const key of [url, legacyUrl]) {
+      for (const key of [url, legacyUrl({ repo, path })]) {
         const bytes = await cachedBytes(legacy, key, entry);
         if (!bytes) continue;
-        if (cache) {
-          // Keep the older offline copy until the new cache has taken it.
-          try {
-            await cache.put(url, new Response(bytes));
-            await legacy.delete(key);
-          } catch {}
-        }
+        // Keep the older offline copy until the new cache has taken it.
+        if (cache && await save(cache, url, bytes)) await legacy.delete(key).catch(() => {});
         return bytes;
       }
     }
     return null;
   }
 
-  async function verified(url, pin) {
+  async function verified(url) {
+    const pin = resolvePin(pins, url);
+    if (!pin?.entry || url !== pinnedUrl(pins, pin.repo, pin.path)) throw integrityError('Expected a pinned model URL');
     let cache = null;
     try {
       cache = await caches.open(CACHE_NAME);
-    } catch {}
+    } catch (error) {
+      onCacheError(error);
+    }
     const cached = await cachedBytes(cache, url, pin.entry);
     if (cached) return cached;
     const adopted = await fromLegacy(cache, url, pin);
     if (adopted) return adopted;
     const bytes = await download(url, pin.entry);
-    await cache?.put(url, new Response(bytes)).catch(() => {});
+    if (cache) await save(cache, url, bytes);
     return bytes;
   }
+
+  return (url) => withModelLock('exclusive', signal, () => verified(url), `${CACHE_NAME}:${url}`);
+}
+
+/**
+ * A fetch() for the worker's libraries. Hub URLs are answered with verified bytes (see above),
+ * `isLocal` URLs (the extension's own files) go to `fetch` as they are, and anything else is refused.
+ * `onProgress` receives download progress in Transformers.js's shape. `onCacheError(error)`
+ * reports a failed cache open or write. Return normally to keep playback working.
+ */
+export function createVerifiedFetch({ pins, fetch, caches, isLocal = () => false, onProgress, onCacheError }) {
+  const verified = createVerifiedLoader({ pins, fetch, caches, onProgress, onCacheError });
+  const inFlight = new Map(); // pinned URL -> Promise<Uint8Array>
 
   return async function verifiedFetch(input, init) {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -150,7 +192,7 @@ export function createVerifiedFetch({ pins, fetch, caches, isLocal = () => false
     const pinned = pinnedUrl(pins, pin.repo, pin.path);
     let pending = inFlight.get(pinned);
     if (!pending) {
-      pending = verified(pinned, pin).finally(() => inFlight.delete(pinned));
+      pending = withModelLock('shared', null, () => verified(pinned)).finally(() => inFlight.delete(pinned));
       inFlight.set(pinned, pending);
     }
     const bytes = await pending;

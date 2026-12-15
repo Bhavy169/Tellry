@@ -11,6 +11,18 @@ The OpenAI and Gemini changes were checked against the providers' documentation 
 2026. The automated tests use synthetic data. [Cloud verification limits](#not-verified)
 describes which behaviours still need a real account.
 
+## Offline speech in 3.2.0
+
+Settings → Voices can download and verify in-browser voices ahead of time. Playback and explicit
+downloads use the same pinned model files. The local On-device only switch takes precedence over
+saved site voices and backups, including previews and audio exports. It does not change permissions
+or sync to other devices.
+
+The browser checks run with temporary profiles and synthetic content. After a build, run
+`npm run test:browser -- --install` to download the Chrome version pinned by Puppeteer and run
+the suite. The separate, optional `node scripts/smoke-offline-restart.mjs` downloads a real Kitten
+model and checks speech after restarting with network access blocked.
+
 ## Summary
 
 ### Tellry 3.1

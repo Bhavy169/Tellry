@@ -256,3 +256,20 @@ test('the worker downloads only through the verified fetch, with the libraries\'
   assert.match(worker, /useBrowserCache = false/);
   assert.match(worker, /defineProperty\(self, 'caches'/);
 });
+
+test('playback reports cache open and write failures while still returning verified audio model bytes', async () => {
+  for (const operation of ['open', 'put']) {
+    const failure = new Error('storage unavailable');
+    const caches = fakeCaches();
+    const open = caches.open;
+    const fail = async () => { throw failure; };
+    caches.open = operation === 'open' ? fail : async (name) => ({ ...await open(name), put: fail });
+    const errors = [];
+    const fetch = createVerifiedFetch({
+      pins, caches, fetch: fakeNetwork({ [PINNED_URL]: good }).fetch,
+      onCacheError: (error) => errors.push(error),
+    });
+    assert.deepEqual(await bytesOf(await fetch(MAIN_URL)), good);
+    assert.deepEqual(errors, [failure]);
+  }
+});

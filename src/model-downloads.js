@@ -1,0 +1,197 @@
+// Only the files the local worker requests. Bundled phonemizers and dictionaries don't use
+// Cache Storage. A pack describes a playable combination, independent of how its files arrived.
+import MODEL_PINS from './model-pins.json' with { type: 'json' };
+import MODELS from './models.json' with { type: 'json' };
+import { DEFAULT_SETTINGS, KOKORO_VOICES, SUPERTONIC_VOICES, KITTEN_MODEL_NAMES } from './settings.js';
+import { KITTEN_REPO } from './kitten.js';
+import { KITTEN2_MODELS, KITTEN_LEGACY_MODEL, kitten2Files, kitten2Languages, kitten2Pins } from './kitten2.js';
+import {
+  CACHE_NAME, LEGACY_CACHES, createVerifiedLoader, legacyUrl, pinnedUrl, readModelFile, resolvePin, withModelLock,
+} from './model-integrity.js';
+
+const pins = { repos: { ...MODEL_PINS.repos, ...kitten2Pins() } };
+const packs = new Map();
+const files = new Map(); // canonical URL -> pin
+const sum = (items, value) => items.reduce((n, item) => n + value(item), 0);
+const size = (url) => files.get(url).entry.size;
+
+function add(id, label, repo, paths) {
+  const urls = paths.map((path) => pinnedUrl(pins, repo, path));
+  for (const url of urls) files.set(url, resolvePin(pins, url));
+  packs.set(id, Object.freeze({
+    id, label, engine: id.split(':')[0], bytes: sum(urls, size), files: Object.freeze(urls),
+  }));
+}
+
+const tokenizer = ['config.json', 'tokenizer.json', 'tokenizer_config.json'];
+for (const [voice, name] of Object.entries(KOKORO_VOICES)) {
+  for (const device of ['wasm', 'webgpu']) {
+    const gpu = device === 'webgpu';
+    add(`kokoro:${device}:${voice}`, `Kokoro · ${name} · ${gpu ? 'WebGPU' : 'CPU'}`,
+      'onnx-community/Kokoro-82M-v1.0-ONNX',
+      [...tokenizer, gpu ? 'onnx/model.onnx' : 'onnx/model_quantized.onnx', `voices/${voice}.bin`]);
+  }
+}
+const supertonic = ['text_encoder', 'latent_denoiser', 'voice_decoder']
+  .flatMap((part) => [`onnx/${part}.onnx`, `onnx/${part}.onnx_data`]);
+for (const [voice, name] of Object.entries(SUPERTONIC_VOICES)) {
+  add(`supertonic:${voice}`, `Supertonic · ${name}`, 'onnx-community/Supertonic-TTS-2-ONNX',
+    [...tokenizer, ...supertonic, `voices/${voice}.bin`]);
+}
+for (const [voice, name] of Object.entries(MODELS.piper)) {
+  const parts = voice.split('-');
+  const locale = parts[0];
+  const path = `${locale.split('_')[0]}/${locale}/${parts.slice(1, -1).join('-')}/${parts.at(-1)}/${voice}.onnx`;
+  add(`piper:${voice}`, `Piper · ${name}`, 'rhasspy/piper-voices', [`${path}.json`, path]);
+}
+add(`kitten:${KITTEN_LEGACY_MODEL}`, KITTEN_MODEL_NAMES[KITTEN_LEGACY_MODEL], KITTEN_REPO,
+  ['voices.npz', 'kitten_tts_nano_v0_8.onnx']);
+for (const [model, spec] of Object.entries(KITTEN2_MODELS)) {
+  for (const language of kitten2Languages(model)) {
+    for (const weights of Object.keys(spec.languages[language].models)) {
+      const { vocab, lexicon, voices, model: onnx } = kitten2Files(model, language, weights);
+      add(`kitten:${model}:${language}:${weights}`, `${spec.name} · ${language.toUpperCase()} · ${weights}`,
+        spec.repo, [vocab, lexicon, voices, onnx].filter(Boolean).map((file) => file.file));
+    }
+  }
+}
+
+export const modelPacks = () => [...packs.values()];
+
+export function packForSettings(settings, webGpu = false) {
+  const engine = settings?.engine;
+  if (!['kokoro', 'supertonic', 'piper', 'kitten'].includes(engine)) return null;
+  const { device, voice, model, language = 'en', weights = 'int8' } = settings[engine] ?? DEFAULT_SETTINGS[engine];
+  if (engine === 'kokoro') {
+    const gpu = device === 'webgpu' || (device === 'auto' && webGpu);
+    return packs.get(`kokoro:${gpu ? 'webgpu' : 'wasm'}:${voice}`) ?? null;
+  }
+  if (engine === 'kitten') {
+    if (model === undefined || model === KITTEN_LEGACY_MODEL) return packs.get(`kitten:${KITTEN_LEGACY_MODEL}`);
+    return packs.get(`kitten:${model}:${language}:${weights}`) ?? null;
+  }
+  return packs.get(`${engine}:${voice}`) ?? null;
+}
+
+function requirePack(id) {
+  const pack = packs.get(id);
+  if (!pack) throw new Error('Unknown model pack');
+  return pack;
+}
+
+// Report the first chunk promptly, then at most every 64 ms. File boundaries are reported
+// separately after verification (and, for downloads, storage), including for cache hits.
+function chunkProgress(offset, total, report) {
+  let next = 0;
+  return (event) => {
+    const now = performance.now();
+    if (event.loaded >= event.total || (event.loaded > 0 && now < next)) return;
+    next = now + 64;
+    report({ loaded: offset() + event.loaded, total });
+  };
+}
+
+// Index keys first, without opening absent caches or keeping Response bodies alive.
+// Only exact keys that playback can use count. Two physical copies occupy space twice.
+async function inventory(caches, signal, onProgress, scope = files) {
+  const records = [];
+  for (const name of [CACHE_NAME, ...LEGACY_CACHES]) {
+    signal?.throwIfAborted();
+    if (!(await caches.has(name))) continue;
+    const cache = await caches.open(name);
+    const keys = new Set((await cache.keys()).map((request) => request.url));
+    for (const [url, pin] of scope) {
+      for (const key of name === CACHE_NAME ? [url] : [url, legacyUrl(pin)]) {
+        if (keys.has(key)) records.push({ cache, key, url });
+      }
+    }
+  }
+  const total = sum(records, ({ url }) => size(url));
+  let loaded = 0;
+  onProgress({ loaded, total });
+  const valid = new Set();
+  const progress = chunkProgress(() => loaded, total, onProgress);
+  for (const record of records) {
+    signal?.throwIfAborted();
+    const { cache, key, url } = record;
+    const response = await cache.match(key);
+    if (!response) throw new Error('Model cache changed during inspection');
+    const result = await readModelFile(response, files.get(url).entry, {
+      signal, countExcess: true, onChunk: (n) => progress({ loaded: n, total: size(url) }),
+    });
+    record.bytes = result.loaded;
+    if (result.bytes) valid.add(url);
+    loaded += size(url);
+    onProgress({ loaded, total });
+  }
+  signal?.throwIfAborted();
+  const ready = modelPacks().filter((pack) => pack.files.every((url) => valid.has(url)));
+  return { records, ready, valid };
+}
+
+// Protect the union of every other complete pack, including combinations made ready by
+// shared files. A group removal can free files that no individual pack owns exclusively.
+function removable({ records, ready }, selected) {
+  const targets = new Set(selected.flatMap((pack) => pack.files));
+  for (const pack of ready) {
+    if (!selected.includes(pack)) for (const url of pack.files) targets.delete(url);
+  }
+  return records.filter(({ url }) => targets.has(url));
+}
+
+const byteCount = (records) => sum(records, (record) => record.bytes);
+
+export function createModelDownloads({ caches = globalThis.caches, fetch = globalThis.fetch?.bind(globalThis) } = {}) {
+  async function inspect({ signal, onProgress = () => {} } = {}) {
+    return withModelLock('exclusive', signal, async () => {
+      const snapshot = await inventory(caches, signal, onProgress);
+      return {
+        bytes: byteCount(snapshot.records),
+        packs: modelPacks().map((pack) => {
+          const copies = snapshot.records.filter(({ url }) => pack.files.includes(url));
+          return {
+            id: pack.id, bytes: byteCount(copies), ready: snapshot.ready.includes(pack),
+            corrupt: copies.some(({ url }) => !snapshot.valid.has(url)),
+            removableBytes: byteCount(removable(snapshot, [pack])),
+          };
+        }),
+      };
+    });
+  }
+
+  async function download(id, { signal, onProgress = () => {} } = {}) {
+    const pack = requirePack(id);
+    return withModelLock('shared', signal, async () => {
+      const total = pack.bytes;
+      let loaded = 0;
+      const load = createVerifiedLoader({
+        pins, caches, fetch, signal,
+        onCacheError(error) { throw error; },
+        onProgress: chunkProgress(() => loaded, total, onProgress),
+      });
+      onProgress({ loaded, total });
+      for (const url of pack.files) {
+        signal?.throwIfAborted();
+        await load(url);
+        signal?.throwIfAborted();
+        loaded += size(url);
+        onProgress({ loaded, total });
+      }
+    });
+  }
+
+  async function remove(id) {
+    const selected = (Array.isArray(id) ? id : [id]).map(requirePack);
+    return withModelLock('exclusive', null, async () => {
+      // Each pack belongs to one repository. Unrelated models need no rehash.
+      const repos = new Set(selected.map((pack) => files.get(pack.files[0]).repo));
+      const scope = [...files].filter(([, pin]) => repos.has(pin.repo));
+      const snapshot = await inventory(caches, null, () => {}, scope);
+      for (const { cache, key } of removable(snapshot, selected)) {
+        if (!(await cache.delete(key))) throw new Error('Could not remove cached model file');
+      }
+    });
+  }
+
+  return { inspect, download, remove };
+}

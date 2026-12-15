@@ -1,3 +1,4 @@
+import { requireRemoteSpeech } from './on-device.js';
 // Gemini's Extended Voice Library: the voices Google lists at GET /v1beta/voices, beyond the 30
 // studio voices in GEMINI_VOICES. Loaded with the user's API key, kept for a day, and filtered here
 // on the fields Google gives each voice (language, accent, gender, pitch, persona, context).
@@ -98,6 +99,7 @@ export async function listGeminiVoices(apiKey, { types = ['prebuilt'], signal, f
 }
 
 async function getJson(url, apiKey, signal, fetch) {
+  await requireRemoteSpeech();
   const timeout = AbortSignal.timeout(TIMEOUT);
   let res;
   try {

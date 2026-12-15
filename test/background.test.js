@@ -547,6 +547,29 @@ test('Pause during backup startup prevents dispatch even if the player becomes r
   await send({ type: 'stop' }, senders.tab(9));
 });
 
+test('on-device mode takes precedence over system speech, prefetch and saved backups', async () => {
+  const target = { engine: 'system', options: {} };
+  const raw = { engine: 'system', onDeviceOnly: true, fallbacks: [target] };
+  const session = fake.chrome.storage.session;
+  const check = { target: 'background', type: 'remote-speech-allowed' };
+  await local.set({ settings: raw });
+  assert.deepEqual(await send(check, senders.offscreen), { allowed: false });
+  assert.equal(await send(check, senders.tab(9)), undefined);
+  const before = fake.spoken.length;
+  await session.set({ readerTab: 9, readingFallback: { tabId: 9, target, primary: voiceIdentity(await getSettings()) } });
+  const messages = fake.runtimeMessages.length;
+  await send({ type: 'speak', seq: 23, text: 'Private page.' }, senders.tab(9));
+  await send({ type: 'prefetch', texts: ['Next text.'] }, senders.tab(9));
+  const sent = fake.runtimeMessages.slice(messages).filter(m => ['speak', 'prefetch'].includes(m.cmd));
+  assert.deepEqual(sent.map(m => m.cmd), ['speak', 'prefetch']);
+  assert.ok(sent.every(m => m.settings.engine === 'kokoro' && !m.settings.fallbacks.length));
+  assert.equal(fake.spoken.length, before);
+  assert.deepEqual(local.peek('settings'), raw);
+  await send({ type: 'stop' }, senders.tab(9));
+  await local.set({ settings: { engine: 'kokoro' } });
+  assert.deepEqual(await send(check, senders.offscreen), { allowed: true });
+});
+
 test('a removed backup cannot resume its paused audio even when the main engine is the same', async () => {
   const session = fake.chrome.storage.session;
   const target = { engine: 'kokoro', options: { voice: 'af_bella' } };

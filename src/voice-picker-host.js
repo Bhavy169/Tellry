@@ -1,3 +1,4 @@
+import { IN_BROWSER_ENGINES } from './on-device.js';
 // Tellry's pages and the voice picker (voice-picker-view.js): which voices to offer, the lists that must be
 // loaded, previews through the background, and the fallback chain. A page (the popup, the settings
 // page, or a new one) gives its settings and saves what's chosen; nothing here imports a page.
@@ -22,6 +23,7 @@ const OK_CODES = new Set(['locked']); // can be chosen now; reading will offer t
  * { engines, servers: Set of profile ids, left: engines not offered }.
  */
 export async function choosable(settings, { keyState = () => secrets.state(), access = hasAccess } = {}) {
+  if (settings?.onDeviceOnly) return { engines: CATALOG_ENGINES.filter((e) => IN_BROWSER_ENGINES.has(e)), servers: new Set(), left: [] };
   const state = await Promise.resolve().then(keyState).catch(() => ({ unreadable: true }));
   const check = (voice) => canReadWith(voice, { hasAccess: access, keyState: () => state })
     .then((r) => r.ok || OK_CODES.has(r.code), () => false);
@@ -70,6 +72,7 @@ export function leftNote(left, { popup = false } = {}) {
 // engine in use: loading it may read the Gemini key; the background never asks for access).
 const loaded = { system: null, geminiLibrary: null };
 export async function loadLists(settings) {
+  if (settings?.onDeviceOnly) return { system: [], geminiLibrary: [] };
   if (!loaded.system) loaded.system = chrome.tts?.getVoices ? chrome.tts.getVoices().catch(() => []) : Promise.resolve([]);
   if (!loaded.geminiLibrary && settings?.engine === 'gemini') {
     loaded.geminiLibrary = chrome.runtime.sendMessage({ type: 'gemini-voices' })

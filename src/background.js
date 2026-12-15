@@ -1,3 +1,4 @@
+import { forSpeech, IN_BROWSER_ENGINES, DEVICE_MESSAGE, deviceError } from './on-device.js';
 // Service worker: routes messages between the page (content script), the offscreen audio
 // player, and chrome.tts. Kept stateless apart from chrome.storage.session so it survives restarts.
 import { getSettings, updateSettings, originsFor } from './settings.js';
@@ -219,6 +220,7 @@ async function endReading() {
 async function readingVoice(tabId, settings) {
   const saved = (await chrome.storage.session.get(FALLBACK_KEY))[FALLBACK_KEY];
   const target = activeBackup(saved, settings, tabId);
+  if (settings.onDeviceOnly && !IN_BROWSER_ENGINES.has(target?.engine)) return settings;
   return (target && targetSettings(settings, target)) || settings;
 }
 
@@ -236,7 +238,7 @@ const OPTION_SECTIONS = ['fallbacks', 'usage', 'voices', 'listening'];
 // mutating the base settings. Derived from sender/tab URL, never from content-script messages.
 function tabSettings(settings, tabUrl) {
   const host = siteHostOf(tabUrl);
-  return host ? resolveSettingsForHost(settings, host) : settings;
+  return resolveSettingsForHost(settings, host);
 }
 
 async function settingsForTabId(tabId) {
@@ -252,6 +254,7 @@ const consent = (voice) => consentFacts(voice, { costs: MODELS.cost });
 // voices back, whatever the main voice's failure: never asked about, as it would be refused. The
 // offscreen document checks the limit again before any request.
 async function usable(voice) {
+  if (voice.onDeviceOnly && !IN_BROWSER_ENGINES.has(voice.engine)) return { ok: false, code: 'on-device-only' };
   if (requiresBudgetCheck(voice) && budgetOn(voice)) {
     const status = await Promise.resolve().then(async () => budgetStatus(await loadUsage(chrome.storage.local), voice)).catch(() => undefined);
     const unavailable = status === undefined && stopsAtLimit(budgetSettings(voice).whenReached);
@@ -582,7 +585,7 @@ async function handleFromTab(msg, tabId, title, tabUrl) {
   }
   const baseSettings = await getSettings();
   const host = siteHostOf(tabUrl);
-  const settings = host ? resolveSettingsForHost(baseSettings, host) : baseSettings;
+  const settings = resolveSettingsForHost(baseSettings, host);
   switch (msg.type) {
     case 'speak': {
       // The page that asked must still be there: a tab closed or reloaded meanwhile has had its
@@ -790,6 +793,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     countUsage(msg.record).then(sendResponse, (e) => sendResponse({ error: e.message }));
     return true;
   }
+  if (msg.target === 'background' && msg.type === 'model-cache-error' && fromOffscreen(sender)) {
+    chrome.storage.local.set({ modelCacheWarning: true }).catch(() => {});
+    return false;
+  }
+  if (msg.target === 'background' && msg.type === 'remote-speech-allowed') {
+    if (!fromOffscreen(sender)) return;
+    getSettings().then((s) => sendResponse({ allowed: !s.onDeviceOnly }), () => sendResponse({ allowed: false }));
+    return true;
+  }
   if (msg.target === 'background' && msg.type === 'budget-check') {
     if (!fromOffscreen(sender)) return;
     checkBudget(msg.engine, { quiet: msg.quiet === true }).then(sendResponse, () => sendResponse({ unavailable: true }));
@@ -798,7 +810,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'export-authorize-clip') {
     if (sender.id !== chrome.runtime.id || sender.tab || sender.url !== chrome.runtime.getURL('offscreen.html')) return;
     authorizeClip(msg.receipt, {
-      getSettings, hydrate: exportCredentials, priceTable, checkBudget, countUsage,
+      getSettings: getSpeechSettings, hydrate: exportCredentials, priceTable, checkBudget, countUsage,
       forSynthesis: msg.cacheOnly !== true, pendingUsage: msg.pendingUsage,
     })
       .then((speech) => sendResponse({ speech }), (e) => sendResponse({ code: e.code || 'unavailable' }));
@@ -1009,8 +1021,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 // Tellry's popup or settings page (which can be open in a tab), never a web page's content script.
 const isNarroPage = (sender) => !!sender.url?.startsWith(chrome.runtime.getURL(''));
 
+async function getSpeechSettings() { return forSpeech(await getSettings()); }
+
 async function loadGeminiLibrary({ refresh, personal }) {
   const settings = await getSettings();
+  if (settings.onDeviceOnly) throw deviceError();
   // Only when Google must be asked: access already granted, then the Gemini key and no other. While
   // keys are locked, secrets.get throws SecretsLockedError (code 'locked').
   const geminiKey = async () => {
@@ -1032,6 +1047,19 @@ async function loadGeminiLibrary({ refresh, personal }) {
 let systemPreview = false; // a preview is speaking through chrome.tts
 let previewVersion = 0;
 
+// Stop pending requests and discard old backup approvals when protection is enabled.
+// The tab independently updates its effective voice at the current sentence.
+chrome.storage.onChanged.addListener((changes, area) => {
+  const change = changes.settings;
+  if (area !== 'local' || !change?.newValue?.onDeviceOnly || change.oldValue?.onDeviceOnly) return;
+  ++previewVersion;
+  ++speechTurn;
+  chrome.tts.stop();
+  systemPreview = false;
+  chrome.storage.session.remove(FALLBACK_KEY).catch(() => {});
+  toOffscreen({ cmd: 'on-device-only' }, { create: false }).catch(() => {});
+});
+
 async function playPreview(msg) {
   const version = ++previewVersion;
   const cancelled = { code: 'cancelled', error: 'Preview replaced.' };
@@ -1043,6 +1071,9 @@ async function playPreview(msg) {
   }
   const settings = await getSettings();
   const voice = msg.target ? targetSettings(settings, msg.target) : settings;
+  if (settings.onDeviceOnly && !IN_BROWSER_ENGINES.has(voice?.engine)) {
+    return { allowed: false, code: 'on-device-only', error: DEVICE_MESSAGE };
+  }
   if (!voice) return { error: 'That voice is no longer available.', code: 'unknown-voice' };
   const blocked = serverRefusal(voice);
   if (blocked) return blocked;
@@ -1319,7 +1350,7 @@ async function sentencesFrom(msg) {
 }
 
 const handleExport = createExportHandler({
-  getSettings, session: chrome.storage.session, sentencesFrom, priceTable, toOffscreen, alarms: chrome.alarms,
+  getSettings: getSpeechSettings, session: chrome.storage.session, sentencesFrom, priceTable, toOffscreen, alarms: chrome.alarms,
   prepareStart: ensureOffscreen, sendStart: sendOffscreen, hydrate: exportCredentials,
 });
 // A quote holds the text it's for: an expired one is cleared when its alarm goes off, and at every start

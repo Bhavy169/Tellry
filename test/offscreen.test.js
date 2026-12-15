@@ -127,6 +127,7 @@ test('an interrupted play promise cannot tell the picker the preview started', a
   let started;
   preview.play = () => new Promise((resolve) => { started = resolve; });
   const pending = send('preview', sample);
+  await new Promise((resolve) => setImmediate(resolve)); // allow the privacy check to finish
   await send('resume');
   started();
   assert.equal((await pending).code, 'cancelled');

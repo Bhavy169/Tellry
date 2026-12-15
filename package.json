@@ -1,6 +1,6 @@
 {
   "name": "tellry",
-  "version": "3.1.2",
+  "version": "3.2.0",
   "description": "Chrome extension that reads web pages aloud with AI voices, in the cloud or entirely in your browser.",
   "license": "MIT AND GPL-3.0-or-later",
   "keywords": [
@@ -28,6 +28,7 @@
     "version": "node scripts/sync-version.mjs && git add manifest.json",
     "watch": "node build.mjs --watch",
     "test": "node --test test/*.test.js",
+    "test:browser": "node scripts/test-browser.mjs",
     "site": "node scripts/build-site.mjs",
     "site:preview": "node scripts/preview-site.mjs",
     "video": "npm --prefix store-assets/remotion run render",
