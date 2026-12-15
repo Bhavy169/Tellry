@@ -24,7 +24,7 @@ export const cancelledError = () => Object.assign(new Error('cancelled'), { canc
  * a new one is made. A cancelled request settles at once for its caller, but counts as work until the
  * worker answers it: a queued one is answered at once, a running one when it finishes.
  */
-export function createLocalHost({ createWorker, setTimer = setTimeout, clearTimer = clearTimeout, onReclaim = () => {} }) {
+export function createLocalHost({ createWorker, setTimer = setTimeout, clearTimer = clearTimeout, onReclaim = () => {}, onCacheError = () => {} }) {
   let worker = null;
   let nextId = 0;
   let idleMs = idleDelay(DEFAULT_MODEL_IDLE_MINUTES);
@@ -60,6 +60,7 @@ export function createLocalHost({ createWorker, setTimer = setTimeout, clearTime
     // Messages from a worker that has been replaced are ignored.
     w.onmessage = ({ data }) => {
       if (w !== worker) return;
+      if (data.type === 'cache-error') return onCacheError();
       if (data.type === 'status') {
         for (const caller of callers.values()) caller.onStatus?.(data.status);
         return;

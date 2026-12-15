@@ -1,3 +1,4 @@
+import { forSpeech } from './on-device.js';
 // The settings page's sections. The page draws its own (Voices, Reading, API keys, Shortcuts) from
 // options.html; a feature that needs a section of its own (usage and spend, fallbacks, how the page
 // looks while reading, backups) adds an entry to EXTRA_SECTIONS, and the page gives it a tab and a
@@ -36,7 +37,7 @@ export const EXTRA_SECTIONS = [
   { id: 'export', label: 'Save as audio', icon: 'download', before: 'keys', mount: (panel, context) => setUpExport({
     section: panel,
     // On the Make the MP3 click: the voice's server or service may need Chrome's permission.
-    beforeStart: async () => (await requestEngineAccess(await context.getSettings())).granted,
+    beforeStart: async () => (await requestEngineAccess(forSpeech(await context.getSettings()))).granted,
     unlockKeys: () => {
       context.openSection('keys');
       context.focusUnlock();

@@ -39,6 +39,7 @@ const verifiedFetch = createVerifiedFetch({
   pins: PINS,
   fetch: self.fetch.bind(self),
   caches: self.caches,
+  onCacheError: () => postMessage({ type: 'cache-error' }),
   isLocal: (url) => new URL(url, self.location.href).origin === self.location.origin,
   onProgress: (event) => reportProgress?.(event),
 });

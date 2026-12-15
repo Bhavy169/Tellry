@@ -13,6 +13,7 @@ export const DEFAULT_SETTINGS = {
   // Kokoro by default: it runs in the browser, so a new install reads aloud with no API key.
   engine: 'kokoro', // openai | elevenlabs | gemini | kokoro | localServer | system
   rate: 1.0,
+  onDeviceOnly: false, // local safety choice, excluded from sync and backup
   skipIncompleteLast: true,
   autoScroll: true,
   // Follow the voice word by word. Voices that can send word timings are asked for them (ElevenLabs

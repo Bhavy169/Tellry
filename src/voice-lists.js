@@ -1,3 +1,4 @@
+import { requireRemoteSpeech } from './on-device.js';
 // The voices and models each engine offers, the words for the voice in use, and the changes a
 // choice makes to the settings. Shared by the popup's voice chooser and the settings page, and the
 // contract a fuller voice picker plugs into:
@@ -332,6 +333,7 @@ export function describeVoice(settings, sources = {}) {
 
 /** ElevenLabs' voices for this API key, as choices. */
 export async function loadElevenLabsVoices(apiKey, { fetch: get = fetch, signal } = {}) {
+  await requireRemoteSpeech();
   const res = await get('https://api.elevenlabs.io/v1/voices', { headers: { 'xi-api-key': apiKey }, redirect: 'error', signal });
   if (!res.ok) throw new Error(`ElevenLabs ${res.status}`);
   const { voices = [] } = await res.json();
@@ -350,6 +352,7 @@ let openRouterModels = null; // id → { name, voices }, once loaded (public; no
 /** OpenRouter's speech models that have named voices: { id: { name, voices } }. */
 export async function loadOpenRouterModels({ fetch: get = fetch } = {}) {
   if (openRouterModels) return openRouterModels;
+  await requireRemoteSpeech();
   const res = await get('https://openrouter.ai/api/v1/models?output_modalities=speech');
   if (!res.ok) throw new Error(`OpenRouter ${res.status}`);
   const { data = [] } = await res.json();
@@ -374,6 +377,7 @@ export const LOCAL_LOOKUP_TIMEOUT = 5000;
 export async function loadLocalServerLists(server, { signal, fetch: get = fetch, timeout = LOCAL_LOOKUP_TIMEOUT } = {}) {
   const { url } = serverTransport(server?.baseUrl);
   if (!url) return { voices: [], models: [] };
+  await requireRemoteSpeech();
   const headers = server.apiKey ? { Authorization: `Bearer ${server.apiKey}` } : {};
   const combined = anySignal([AbortSignal.timeout(timeout), signal]);
   const read = async (path, pick) => {

@@ -4,7 +4,13 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
-## 3.1.2 (unreleased)
+## 3.2.0 (unreleased)
+
+- **Offline voices** in Settings → Voices lets you download voice files in advance, check them without a connection, repair damaged files and free up space. Tellry now warns when the browser cannot save a model during playback.
+- **On-device only** keeps speech in this browser, including previews, site voices, backup voices and audio exports. It is off by default and stays on this device. Model downloads, opening online documents and optional settings sync still use the network.
+- Pull requests now exercise playback, highlighting, document reading, OCR, server access and offline voice controls in Chrome.
+
+### Also included from 3.1.2
 
 - On supported chat and email sites, the popup explains when a voice or backup may send messages to a provider. The offline filter now lists only in-browser engines.
 - Custom speech servers on other computers require HTTPS. HTTP still works on this computer through localhost or a loopback address.

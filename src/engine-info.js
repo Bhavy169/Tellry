@@ -9,13 +9,14 @@ import { priceEntryInForce, money, shortDate, rate, characterRateText } from './
 import { isShutDown, SUPERTONIC_LANGUAGES } from './settings.js';
 import { KITTEN2_MODELS, isKitten2, kitten2DownloadBytes, kitten2Languages } from './kitten2.js';
 import { languageName } from './voice-catalog.js';
+import { IN_BROWSER_ENGINES } from './on-device.js';
 
 /** The engines, in the order the cards show them. */
 export const ENGINE_ORDER = ['openai', 'gemini', 'elevenlabs', 'openrouter', 'kokoro', 'piper', 'supertonic', 'kitten', 'localServer', 'system'];
 
 export const CLOUD_ENGINES = new Set(['openai', 'elevenlabs', 'gemini', 'openrouter']);
 /** The voices that run in the browser and keep a model in memory (see model-idle.js). */
-export const IN_BROWSER_ENGINES = new Set(['kokoro', 'supertonic', 'piper', 'kitten']);
+export { IN_BROWSER_ENGINES };
 
 export const ENGINE_NAMES = {
   openai: 'OpenAI',

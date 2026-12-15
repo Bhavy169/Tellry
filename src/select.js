@@ -252,5 +252,5 @@ export function enhanceSelect(select) {
 }
 
 export function enhanceSelects(root) {
-  for (const select of root.querySelectorAll('select')) enhanceSelect(select);
+  for (const select of root.querySelectorAll('select:not([data-native])')) enhanceSelect(select);
 }

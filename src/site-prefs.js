@@ -4,6 +4,7 @@
 // Tellry's normal key lookup, host-permission, and spending checks.
 
 import { normaliseTarget, targetSettings } from './voice-targets.js';
+import { forSpeech, IN_BROWSER_ENGINES } from './on-device.js';
 
 export const MAX_SITE_OVERRIDES = 200;
 
@@ -100,11 +101,12 @@ export function overrideForHost(overrides, host) {
  */
 export function resolveSettingsForHost(settings, host, today = new Date()) {
   if (!settings || typeof settings !== 'object') return settings;
+  settings = forSpeech(settings);
   const override = overrideForHost(settings.siteOverrides, host);
   if (!override) return settings;
 
   let resolved = settings;
-  if (override.voice) {
+  if (override.voice && (!settings.onDeviceOnly || IN_BROWSER_ENGINES.has(override.voice.engine))) {
     const withVoice = targetSettings(settings, override.voice, today);
     if (withVoice) resolved = withVoice;
   }

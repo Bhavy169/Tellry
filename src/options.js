@@ -1,3 +1,5 @@
+import { mountDownloads } from './downloads-ui.js';
+import { deviceVoice, forSpeech } from './on-device.js';
 // The settings page, in a tab: a sidebar of sections (Voices, Reading, API keys, Shortcuts & help,
 // and any a feature adds in settings-sections.js). Voices shows the engines as cards saying what each
 // costs, whether it works offline and what it downloads, then the chosen engine's own settings.
@@ -53,6 +55,7 @@ const settingsReady = new Promise((resolve) => { settingsLoaded = resolve; });
 // What the voice lists are made from: models.json, and the lists a provider or the browser gives.
 const sources = { models: {}, live: {} };
 let webGpu = false;
+let refreshDownloads;
 // The day the page shows prices and models for; it follows the date while the page is open.
 let today = new Date();
 let newDay = null; // watchForNewDay's check and stop
@@ -255,6 +258,14 @@ function fact(dd, text, notes = []) {
 }
 
 function renderCards() {
+  refreshDownloads?.();
+  const restricted = !!settings.onDeviceOnly;
+  $('#on-device-only').checked = restricted;
+  $('#engine-filter').hidden = restricted;
+  $('#device-voice-note').hidden = !restricted;
+  $('#device-voice-note').textContent = deviceVoice(settings) !== settings.engine
+    ? 'Using Kokoro while your saved voice is unavailable in this mode. You can choose another in-browser engine below.'
+    : 'Only in-browser voices are available. Other site voices and backups are skipped.';
   const test = ENGINE_FILTERS.find(([id]) => id === engineFilter)?.[2] ?? (() => true);
   for (const [engine, card] of cards) {
     const facts = engineFacts(engine, { models: sources.models, settings, webGpu, today });
@@ -266,12 +277,12 @@ function renderCards() {
     price.dataset.cost = facts.cost;
     fact(card.querySelector('.f-offline'), facts.offline);
     fact(card.querySelector('.f-download'), facts.download, facts.downloadNotes);
-    card.setAttribute('aria-checked', String(engine === settings.engine));
-    card.hidden = !test(facts);
+    card.setAttribute('aria-checked', String(engine === deviceVoice(settings)));
+    card.hidden = restricted ? !IN_BROWSER_ENGINES.has(engine) : !test(facts);
   }
   // The tab stop: the card with the focus, else the engine in use, else the first card shown.
   const shown = [...cards.values()].filter((card) => !card.hidden);
-  const stop = shown.find((card) => card === document.activeElement) ?? shown.find((card) => card.dataset.engine === settings.engine) ?? shown[0];
+  const stop = shown.find((card) => card === document.activeElement) ?? shown.find((card) => card.dataset.engine === deviceVoice(settings)) ?? shown[0];
   for (const card of cards.values()) card.tabIndex = card === stop ? 0 : -1;
 }
 
@@ -279,7 +290,7 @@ function renderCards() {
 // now or once Chrome grants access. The page then shows the engine as saved, never saving it: a
 // choice made meanwhile elsewhere (or on another card here) is the one shown.
 async function chooseEngine(next) {
-  if (!cards.has(next)) return;
+  if (!cards.has(next) || (settings.onDeviceOnly && !IN_BROWSER_ENGINES.has(next))) return;
   const ticket = ++latestChoice;
   // A card still waiting for Chrome's answer stops looking busy: this choice replaces it, and
   // engine-choice.js won't apply the older one if access is granted later.
@@ -339,7 +350,7 @@ async function showSavedEngine() {
 
 // The settings of the engine in use, under the cards.
 function showEngine() {
-  const engine = settings.engine;
+  const engine = deviceVoice(settings);
   for (const el of $$('.engine')) el.classList.toggle('active', el.dataset.engine === engine);
   $('#engine-settings-title').textContent = ENGINE_NAMES[engine] ?? engine;
   $('#cloud-disclosure').hidden = !CLOUD_ENGINES.has(engine);
@@ -450,6 +461,7 @@ let localLookup = null; // the AbortController of the local server lookup in pro
 
 // The lists that come from a provider or the browser, for the engine in use.
 async function loadLiveLists() {
+  if (settings.onDeviceOnly) return;
   const engine = settings.engine;
   try {
     if (engine === 'elevenlabs' && settings.elevenlabs.apiKey) {
@@ -906,7 +918,7 @@ async function useProfile(id) {
   await loadKeys();
   showLocalServer();
   await persistNow();
-  if (settings.engine !== 'localServer') return;
+  if (settings.onDeviceOnly || settings.engine !== 'localServer') return;
   const { granted, message } = await requestEngineAccess(settings, 'localServer');
   if (!granted) setStatus(message, true);
 }
@@ -1200,7 +1212,7 @@ function followOtherChanges() {
     settings = next;
     if (!drawn || canonical(withoutSecrets(shown)) === canonical(withoutSecrets(next))) return; // nothing new
     renderAll();
-    if (settings.engine !== shown.engine) showEngine();
+    if (settings.engine !== shown.engine || settings.onDeviceOnly !== shown.onDeviceOnly) showEngine();
     if (serverShown(settings) !== serverShown(shown)) {
       loadKeys();
       showLocalServer();
@@ -1223,11 +1235,11 @@ async function openChooser() {
   showSection('voices');
   try {
     await openVoicePicker(dialog, {
-      getSettings: () => settings,
+      getSettings: () => forSpeech(settings),
       getSources: () => ({ ...sources, today }),
       loadLive: () => loadLiveLists(),
       async choose(change) {
-        applyChoice(settings, change, sources);
+        applyChoice(settings, change, sources, deviceVoice(settings));
         renderAll();
         await persistNow();
       },
@@ -1284,6 +1296,7 @@ function bindFields() {
         renderLocalSpecs();
         renderCards(); // the price, or the download, may change with it
       }
+      refreshDownloads?.();
       scheduleSave();
     });
     // Leaving a key field sends what was typed at once.
@@ -1385,6 +1398,20 @@ async function init() {
   sources.models = await loadModels();
   const shownFor = new Date();
   today = shownFor;
+  refreshDownloads = mountDownloads($('#voice-downloads'), () => ({ settings: forSpeech(settings), webGpu }));
+  const device = $('#on-device-only');
+  device.addEventListener('change', async () => {
+    const enabled = device.checked;
+    device.disabled = true;
+    try {
+      await updateSettings((current) => { current.onDeviceOnly = enabled; });
+    } catch {
+      device.checked = !!settings.onDeviceOnly;
+      setStatus('Could not save on-device mode. Try again.', true);
+    } finally {
+      device.disabled = false;
+    }
+  });
   buildCards();
   renderAll();
   drawn = true;

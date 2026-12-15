@@ -48,6 +48,39 @@
           <p class="lead">Choose what reads aloud: what it costs, whether it works offline, and what it downloads. The popup then changes the voice and speed while you read.</p>
         </header>
 
+        <div class="group device-controls">
+          <label class="switch-row"><span>On-device only<span class="sub">Keep speech in this browser. Block cloud, server and system voices, including previews, backups and MP3 exports. Voice models may still download.</span></span><input type="checkbox" role="switch" id="on-device-only"></label>
+          <p id="device-voice-note" class="note" role="status" hidden></p>
+          <div id="voice-downloads">
+            <div id="cache-warning" role="status" hidden>
+              Tellry couldn't save some voice files. Check your downloads before going offline.
+              <button type="button" class="btn small dismiss">Dismiss</button>
+            </div>
+            <details>
+              <summary>Offline voices <span id="download-total"></span></summary>
+              <div class="downloads-body">
+                <p class="note">Save voices here before going offline. Keep this tab open until the download finishes. Clearing browser data can remove saved files.</p>
+                <label for="download-pack">Voice or model</label>
+                <select id="download-pack" data-native></select>
+                <div class="download-facts">
+                  <strong id="download-state" role="status"></strong>
+                  <span id="download-size"></span>
+                </div>
+                <p class="note" id="shared-note" hidden>These files are shared with other ready voices. Remove all to clear them together.</p>
+                <progress hidden max="1" aria-label="Voice files" id="download-progress"></progress>
+                <p class="note" id="download-notice" role="status"></p>
+                <div class="download-buttons">
+                  <button type="button" class="btn primary" id="download-action">Download now</button>
+                  <button type="button" class="btn" id="download-cancel" hidden>Cancel</button>
+                  <button type="button" class="btn" id="download-check">Check files</button>
+                  <button type="button" class="btn" id="download-remove" hidden>Remove</button>
+                  <button type="button" class="btn ghost" id="download-clear" hidden>Remove all</button>
+                </div>
+              </div>
+            </details>
+          </div>
+        </div>
+
         <div class="engine-picker">
           <div class="engine-picker-head">
             <h3 id="engine-heading">Voice engine</h3>
@@ -190,7 +223,7 @@
           <div class="model-idle" id="model-idle" hidden>
             <label class="field"><span>Unload the voice model</span>
               <select id="model-idle-minutes" data-key="modelIdleMinutes" data-type="number" aria-describedby="model-idle-note"></select></label>
-            <p class="note" id="model-idle-note">The voice keeps its model in memory so reading starts quickly. Unloading frees that memory once Tellry has had nothing to read for this long. The next reading loads the model again from this computer, with no new download, which takes a moment. In-browser voices use no API key, so this never locks anything.</p>
+            <p class="note" id="model-idle-note">The voice keeps its model in memory so reading starts quickly. Unloading frees that memory once Tellry has had nothing to read for this long. The next reading reloads the model from this computer if its files are still saved. In-browser voices use no API key, so this never locks anything.</p>
           </div>
         </div>
 

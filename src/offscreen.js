@@ -1,3 +1,4 @@
+import { IN_BROWSER_ENGINES, requireRemoteSpeech } from './on-device.js';
 // Offscreen document: synthesizes and plays audio. Driven by the background service worker.
 import { synthesize, cacheKey, providerWordTimings, clipAlignment, cancelLocalSpeech, hideKey } from './engines.js';
 import { previewText, previewKey, safeSampleUrl } from './previews.js';
@@ -591,6 +592,12 @@ async function playPreview({ settings, sampleUrl, persist, keptOnly = false }) {
   const sample = safeSampleUrl(sampleUrl);
   let kept = false;
   if (sample) {
+    try { await requireRemoteSpeech(); } catch (error) {
+      if (preview !== mine) return cancelled;
+      preview = null;
+      return { error: error.message, code: error.code };
+    }
+    if (preview !== mine) return cancelled;
     previewAudio.src = sample;
   } else {
     const text = previewText(settings); // in the voice's language, for Kitten TTS 2
@@ -791,6 +798,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       })();
       break;
     }
+    case 'on-device-only':
+      interruptPreview();
+      prefetchGeneration++;
+      if (current && !IN_BROWSER_ENGINES.has(current.engine)) stopAudio();
+      if (session.voice && !IN_BROWSER_ENGINES.has(session.voice.split('|')[0])) endSession();
+      break;
     case 'drop-keys':
       prefetchGeneration++;
       // A Gemini voice someone made belongs to the account whose key made its audio

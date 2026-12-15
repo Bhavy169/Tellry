@@ -61,6 +61,31 @@ In **Settings → Fallbacks**, add up to three backup voices in the order you wa
 If a voice fails, reading can continue at the same sentence. By default the player asks before it
 sends that sentence to a paid or unknown-cost backup.
 
+### Keep speech on this device
+
+In **Settings → Voices**, turn on **On-device only** to limit reading, previews, backups and
+MP3 exports to Kokoro, Piper, Supertonic and Kitten. Tellry skips cloud, system and custom
+server voices, including per-site choices. It temporarily uses Kokoro if your main voice is
+unavailable. Switching the mode on leaves your saved choices intact. Switching it off during
+reading pauses playback. Press Play when you're ready to use your saved voice again.
+
+This switch stays on this device and is excluded from backups and sync. It cannot recall requests
+already sent. Opening an online document, downloading a model, checking for updates and optional
+settings sync can still use the network.
+
+### Prepare voices for offline listening
+
+Open **Settings → Voices → Offline voices**. Choose the voice or model you plan to use and
+press **Download now**. Keep the tab open. Cancelling keeps completed files for a retry.
+**Check files** rechecks saved files against their expected sizes and hashes without using
+the network. **Ready offline** means the required files passed that check. Choose the matching
+language and weights for Kitten 2, or the matching CPU or WebGPU version for Kokoro.
+Downloading files does not change your reading voice.
+
+The storage total counts model data, excluding browser overhead. Removing a voice preserves
+files needed by other ready voices. **Remove all** clears the listed voice files together.
+Already loaded models can keep playing until unloaded.
+
 ### What the in-browser voices need
 
 Models work offline once Chrome has cached their files. If Chrome cannot write its cache, a voice
@@ -369,6 +394,7 @@ with `--blends comma` for LocalAI's way.
 ```sh
 npm run watch          # rebuild the extension on changes
 npm test               # test suite (Node's test runner + jsdom)
+npm run test:browser   # after building, with CHROME_FOR_TESTING set or a cached Chrome for Testing
 npm run site:preview   # preview the landing page (site/) at http://localhost:8000
 ```
 

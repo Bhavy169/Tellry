@@ -90,7 +90,7 @@ function main() {
   };
   const isIncognito = () => !!chrome.extension?.inIncognitoContext;
   const pageHost = siteHostOf(location.href);
-  const forThisPage = (raw) => (pageHost && raw ? resolveSettingsForHost(raw, pageHost) : raw);
+  const forThisPage = (raw) => resolveSettingsForHost(raw, pageHost);
   const spokenChunk = (sentences, start, end) => applySpeechRulesToChunk(sentences, start, end, state.settings?.speechRules);
   const spokenChunkMapped = (sentences, start, end) => applySpeechRulesToChunkMapped(sentences, start, end, state.settings?.speechRules);
   function syncSleepTimer() {
@@ -2452,7 +2452,7 @@ function main() {
 
   function updateReadingSettings(s) {
     const previous = state.settings;
-    const voiceChanged = voiceIdentity(previous) !== voiceIdentity(s);
+    const voiceChanged = voiceIdentity(previous) !== voiceIdentity(s) || !!previous?.onDeviceOnly !== !!s.onDeviceOnly;
     const rulesChanged = JSON.stringify(previous?.speechRules) !== JSON.stringify(s.speechRules);
     state.settings = s;
     if (voiceChanged && state.fallback) backToMainVoice();
@@ -2473,13 +2473,17 @@ function main() {
       // Another voice, other backups or preferences: a question about a backup no longer applies.
       const { oldValue = {}, newValue = {} } = changes.settings;
       const differs = (key) => JSON.stringify(oldValue[key]) !== JSON.stringify(newValue[key]);
-      if (state.decision && (prevEngine !== s.engine || differs(s.engine) || differs('fallbacks') || differs('fallbackPrefs') || differs('siteOverrides'))) {
+      if (state.decision && (prevEngine !== s.engine || differs(s.engine) || differs('onDeviceOnly') || differs('fallbacks') || differs('fallbackPrefs') || differs('siteOverrides'))) {
         if (state.decision.answering && state.status === 'loading') setStatus('paused');
         voidDecision();
       }
       applyDisplay(s);
       // Switching voice/engine or speech rules mid-read takes effect from the current sentence.
-      if (changed && (state.status === 'playing' || state.status === 'loading')) play(state.idx);
+      if (changed && (state.status === 'playing' || state.status === 'loading')) {
+        // Restoring a remote preference must not send this page away without a new Play.
+        if (oldValue.onDeviceOnly && !s.onDeviceOnly) pause();
+        else play(state.idx);
+      }
       ui.render();
     });
   });

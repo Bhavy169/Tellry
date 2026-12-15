@@ -279,7 +279,8 @@ test('every setting is decided: on the list, a saved server\'s (only if chosen),
   // A saved server's address, model, voices and blend style go only with "saved servers" (readServers), keyless.
   const SERVERS = ['localServer.baseUrl', 'localServer.model', 'localServer.voice', 'localServer.voices', 'localServer.blend', 'localServerProfiles', 'activeLocalProfile'];
   const undecided = leaves.filter((path) => !Object.hasOwn(PREFERENCES, path) && !SERVERS.includes(path));
-  assert.deepEqual(undecided, [], 'a new setting needs a place in preferences.js (and whether it syncs), or a reason here to stay out');
+  // Restoring another computer's preferences must never turn off local speech protection.
+  assert.deepEqual(undecided, ['onDeviceOnly'], 'every other setting needs a portability decision');
   for (const path of Object.keys(PREFERENCES)) {
     assert.ok(leaves.includes(path), `${path} is a setting`);
     assert.doesNotMatch(path, /apiKey|key$/i, 'never a key');

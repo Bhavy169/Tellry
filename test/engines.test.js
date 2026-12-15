@@ -270,6 +270,7 @@ test('OpenAI Realtime: buys a temporary key, reads the text in one session and k
     assert.deepEqual(socket.protocols, ['realtime', 'openai-insecure-api-key.ek_1']);
 
     socket.receive({ type: 'session.created', session: { id: 'sess_1' } });
+    await tick(); // The transport rechecks the on-device preference before sending.
     const update = socket.sent[0];
     assert.equal(update.type, 'session.update');
     assert.equal(update.session.type, 'realtime');
@@ -281,6 +282,7 @@ test('OpenAI Realtime: buys a temporary key, reads the text in one session and k
     assert.equal(socket.sent.length, 1, 'the text waits for the session to be confirmed');
 
     socket.receive({ type: 'session.updated' });
+    await tick();
     assert.deepEqual(socket.sent[1], { type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Boats left early.' }] } });
     assert.deepEqual(socket.sent[2], { type: 'response.create', response: { output_modalities: ['audio'] } });
 
@@ -302,8 +304,9 @@ test('OpenAI Realtime: buys a temporary key, reads the text in one session and k
 test('OpenAI Realtime: a voice the model lacks gives way to marin', async () => {
   keyFetch();
   let voice;
-  const ws = fakeWebSocket((socket) => {
+  const ws = fakeWebSocket(async (socket) => {
     socket.receive({ type: 'session.created' });
+    await tick();
     voice = socket.sent[0].session.audio.output.voice;
     socket.receive({ type: 'session.updated' });
     socket.receive({ type: 'response.output_audio.delta', delta: b64(0, 0) });
