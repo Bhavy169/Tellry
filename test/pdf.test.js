@@ -78,7 +78,55 @@ test('sentences keep their page, and a paragraph carried over a page break reads
   assert.equal(chunkText(sentences, 1, chunkEnd(sentences, 1)), 'This paragraph runs on to the next page without a break. Then it ends.');
 });
 
+const columns = [
+  ['The stream starts in the hills.', 'At dusk the boats return.'],
+  ['It runs through a narrow valley.', 'The crews tie up at the quay.'],
+  ['It ends at the harbour.', 'The village falls quiet.'],
+];
+const rowsOfText = columns.flatMap(([left, right], i) =>
+  [[48, 700 - i * 15, 12, left], [320, 700 - i * 15, 12, right]]);
+
+test('two prose columns stay separate even with end-of-line markers and split words', () => {
+  const items = columns.flatMap(([left, right], i) => [
+    item(left.slice(0, 3), 48, 700 - i * 15),
+    item(left.slice(3), 66, 700 - i * 15, { eol: true }),
+    item(right, 320, 699 - i * 15),
+  ]);
+  assert.deepEqual(pageBlocks(items), [0, 1].map(side => columns.map(row => row[side]).join(' ')));
+  assert.deepEqual(pageLines(items).map(line => line.text), [...columns.map(row => row[0]), ...columns.map(row => row[1])]);
+});
+
+test('short paragraph endings and column breaks keep their own words', () => {
+  const rows = [...columns, ['Wind-', 'Rain.']];
+  const items = rows.flatMap(([l, r], i) => [item(l, 48, 700 - i * 15), item(r, 320, 700 - i * 15)]);
+  assert.deepEqual(pageBlocks(items), [0, 1].map(side => rows.map(row => row[side]).join(' ')));
+});
+
+test('tables, short pairs and uncertain layouts keep their original row order', () => {
+  const rows = columns.map(([l, r], i) => [item(l, 48, 700 - i * 15), item(r, 320, 700 - i * 15)]);
+  for (const sample of [
+    rows.slice(0, 2),
+    rows.map(([l], i) => [l, item(String(i), 320, 700 - i * 15)]),
+    rows.map(([l, r]) => [l, { ...r, dir: 'rtl' }]),
+    rows.map(([l, r]) => [l, { ...r, transform: [0, 12, -12, 0, ...r.transform.slice(4)] }]),
+    rows.map(([l, r], i) => [l, r, item('extra', 560, 700 - i * 15)]),
+    rows.map(([l, r], i) => [l, i === 1 ? item(r.str, 399, 685) : r]),
+  ]) {
+    assert.deepEqual(pageLines(sample.flat()).map(line => line.text), sample.map(row => row.map(p => p.str).join(' ')));
+  }
+});
+
 // --- With PDF.js, on synthetic PDFs ------------------------------------------------------------
+
+test('PDF.js reads the left column before the right, keeping the heading and footer in place', async () => {
+  const result = await extractPdfText(makePdf([[
+    [48, 720, 14, 'Field observations'], ...rowsOfText, [48, 650, 12, 'End of report.'],
+  ]]));
+  assert.deepEqual(result.pages[0].blocks, [
+    'Field observations', columns.map(row => row[0]).join(' '), columns.map(row => row[1]).join(' '), 'End of report.',
+  ]);
+  assert.ok(result.sentences.every(s => s.page === 1));
+});
 
 const book = () => makePdf([
   [[200, 400, 24, 'A Short Book']],

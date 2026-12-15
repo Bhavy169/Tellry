@@ -76,11 +76,83 @@ const median = (values) => {
   return sorted[Math.floor(sorted.length / 2)];
 };
 
-/**
- * Lines of text from one page's text items: [{ text, y, height }], top to bottom as the PDF lists
- * them. Pieces on one baseline join, with a space where there's a gap between them.
- */
-export function pageLines(items) {
+function horizontalText(item) {
+  const [a, b, c, d] = item.transform ?? [];
+  return (!item.dir || item.dir === 'ltr') && a > 0 && d > 0 && b === 0 && c === 0;
+}
+
+function hasProse(items) {
+  let letters = 0;
+  for (const item of items) {
+    for (const char of item?.str ?? '') {
+      if (/\p{L}/u.test(char) && ++letters >= 12) return true;
+    }
+  }
+  return false;
+}
+
+// Some PDFs paint across both columns one row at a time. Only reorder a run of
+// adjacent, aligned rows with one clear gutter and prose on both sides. Keep
+// the original items for ordinary lines, including PDF.js spaces and EOLs.
+function readingSections(items) {
+  const sections = [];
+  let start = 0;
+  let pairs = [];
+  function flush() {
+    // Keep short paragraph endings with their neighbours. A list of labels
+    // or table cells is not sufficient evidence of newspaper-style columns.
+    if (!pairs.length) return;
+    const proseRows = pairs.filter(row => row.prose).length;
+    if (proseRows >= 3 && proseRows >= pairs.length * 0.75) {
+      if (pairs[0].from > start) sections.push(items.slice(start, pairs[0].from));
+      sections.push(pairs.flatMap(row => row.left), pairs.flatMap(row => row.right));
+      start = pairs.at(-1).to;
+    }
+    pairs = [];
+  }
+
+  for (let i = 0; i < items.length;) {
+    const from = i;
+    const first = items[i++];
+    if (typeof first?.str !== 'string' || !first.str.trim()) continue;
+    const { x, y, height, width } = piece(first);
+    let end = x + width;
+    let split = -1;
+    let rightX;
+    let ambiguous = !horizontalText(first);
+    for (; i < items.length; i++) {
+      const next = items[i];
+      if (typeof next?.str !== 'string' || !next.str.trim()) continue;
+      const p = piece(next);
+      if (Math.abs(p.y - y) > height * 0.35) break;
+      if (!horizontalText(next) || p.x < end - height) ambiguous = true;
+      if (p.x - end >= height * 1.5) {
+        if (split !== -1) ambiguous = true;
+        split = i;
+        rightX = p.x;
+      }
+      end = p.x + p.width;
+    }
+    if (ambiguous || split < 0) {
+      flush();
+      continue;
+    }
+    const left = items.slice(from, split);
+    const right = items.slice(split, i);
+    const firstRow = pairs[0];
+    const gap = pairs.at(-1)?.y - y;
+    if (firstRow && (Math.abs(x - firstRow.x) > height || Math.abs(rightX - firstRow.rightX) > height ||
+      gap < height * 0.6 || gap > height * 2.5)) flush();
+    pairs.push({ from, to: i, x, rightX, y, left, right, prose: hasProse(left) && hasProse(right) });
+  }
+  flush();
+  if (!sections.length) return [items];
+  if (start < items.length) sections.push(items.slice(start));
+  return sections;
+}
+
+// Pieces on one baseline join, with a space where there's a gap between them.
+function sectionLines(items) {
   const lines = [];
   let line = null;
   let last = null;
@@ -102,6 +174,10 @@ export function pageLines(items) {
   return lines.map((l) => ({ ...l, text: l.text.replace(/\s+/g, ' ').trim() }));
 }
 
+export function pageLines(items) {
+  return readingSections(items || []).flatMap(sectionLines);
+}
+
 // A line that is only a page number or "Page 3 of 9": running page furniture, not text to read.
 const PAGE_NUMBER = /^(page\s+)?\d{1,4}(\s+(of|\/)\s+\d{1,4})?$|^[-–—]\s*\d{1,4}\s*[-–—]$/i;
 
@@ -111,7 +187,11 @@ const PAGE_NUMBER = /^(page\s+)?\d{1,4}(\s+(of|\/)\s+\d{1,4})?$|^[-–—]\s*\d{
  * only page numbers are left out.
  */
 export function pageBlocks(items) {
-  const lines = pageLines(items).filter((line) => !PAGE_NUMBER.test(line.text));
+  return readingSections(items || []).flatMap(sectionBlocks);
+}
+
+function sectionBlocks(items) {
+  const lines = sectionLines(items).filter((line) => !PAGE_NUMBER.test(line.text));
   if (!lines.length) return [];
   const gaps = [];
   for (let i = 1; i < lines.length; i++) {
