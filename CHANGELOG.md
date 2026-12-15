@@ -4,7 +4,11 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
-## 3.6.1 (unreleased)
+## 3.7.0 (unreleased)
+
+- **Read two-column PDFs in order.** When a PDF places text across the page row by row, Tellry can now recognise aligned columns of prose and read down the left column before starting the right.
+
+## 3.6.1 (15 December 2026)
 
 - **Protect Library backups with a password.** Protection is on by default. You can still restore older plain JSON backups. Keep your password safe because Tellry cannot recover it.
 - **Recover saved items.** A damaged position no longer blocks the rest of the Library. If the Library or queue cannot be unlocked, you can reset it separately after confirmation. Resetting the Library also deletes offline copies.

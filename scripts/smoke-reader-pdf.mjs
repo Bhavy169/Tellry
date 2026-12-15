@@ -158,6 +158,18 @@ try {
   console.log('PASS: offline OCR recognised the text in the image-only PDF');
   await scan.close();
 
+  // Both columns are painted row by row. Read down the left column first.
+  const columns = await openReader('?pdf');
+  const left = ['The stream starts in the hills.', 'It runs through a narrow valley.', 'It ends at the harbour.'];
+  const right = ['At dusk the boats return.', 'The crews tie up at the quay.', 'The village falls quiet.'];
+  const rows = left.flatMap((text, i) => [[48, 700 - i * 15, 12, text], [320, 700 - i * 15, 12, right[i]]]);
+  await choose(columns, fileOf('columns.pdf', makePdf([rows])));
+  await shownText(columns);
+  assert.deepEqual(await columns.$$eval('#reader-article p', ps => ps.map(el => el.textContent.trim())),
+    [left.join(' '), right.join(' ')]);
+  console.log('PASS: two-column text follows each column in order');
+  await columns.close();
+
   // --- The smoke's own waits -----------------------------------------------------------------------
   // Puppeteer reports a wait whose check throws as an uncaught error of the page itself. A reader tab
   // picked up as it opens can be checked before its elements are there (seen once on Chrome 116 as
