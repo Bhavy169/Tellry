@@ -4,14 +4,15 @@
 
 import { ENGINES } from './settings.js';
 import {
-  MAX_SPEECH_RULES, normalizeSpeechRules, normalizeReplacement, applySpeechRules, newRuleId,
+  MAX_SPEECH_RULES, MAX_RULE_TEXT, normalizeSpeechRules, normalizeReplacement, applySpeechRulesMapped, newRuleId,
 } from './speech-rules.js';
 import {
   MAX_SITE_OVERRIDES, normalizeHost, normalizeSiteOverrides, setSiteOverride, removeSiteOverride,
 } from './site-prefs.js';
 import { voiceTarget, targetSettings } from './voice-targets.js';
 import { describeVoice } from './voice-lists.js';
-import { h, idPrefix, addSectionStyles, say, listeners } from './section-kit.js';
+import { exportDictionary, previewDictionary, MAX_DICTIONARY_BYTES } from './pronunciation-dictionary.js';
+import { downloadFile, plural, h, idPrefix, addSectionStyles, say, listeners } from './section-kit.js';
 
 const DEFAULT_SAMPLE = 'See https://example.com/guide [1] (optional) for API details.';
 
@@ -35,6 +36,10 @@ const LISTENING_CSS = `
 }
 .listening-section .ls-rule-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 1 260px; min-width: 0; }
 .listening-section .ls-rule-fields input[type="text"] { flex: 1 1 120px; min-width: 90px; background: var(--bg); }
+.listening-section .ls-preview { max-height: 14rem; overflow: auto; padding-left: 2rem; margin: 0; }
+.listening-section .ls-preview li { padding: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.listening-section .ls-item .ls-rule-flags { width: 100%; }
+.listening-section .ls-moves { margin-left: auto; display: flex; gap: 5px; }
 .listening-section .ls-arrow { color: var(--muted); font-weight: 600; flex: none; }
 .listening-section .ls-rule-flags { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
 .listening-section .ls-flag { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; font-weight: 500; }
@@ -102,17 +107,35 @@ export function mountListening(panel, page) {
   const skipCitationsBox = x('input', { id: id('skip-citations'), type: 'checkbox', role: 'switch' });
   const skipParensBox = x('input', { id: id('skip-parens'), type: 'checkbox', role: 'switch' });
 
-  const findInput = x('input', { id: id('rule-find'), type: 'text', placeholder: 'e.g. API or Dr.', maxlength: '200' });
-  const replaceInput = x('input', { id: id('rule-replace'), type: 'text', placeholder: 'e.g. A P I (empty to skip)', maxlength: '200' });
+  const findInput = x('input', { id: id('rule-find'), type: 'text', placeholder: 'e.g. API or Dr.' });
+  const replaceInput = x('input', { id: id('rule-replace'), type: 'text', placeholder: 'e.g. A P I (empty to skip)' });
   const matchCaseInput = x('input', { id: id('rule-case'), type: 'checkbox' });
   const wholeWordInput = x('input', { id: id('rule-word'), type: 'checkbox', checked: true });
   const addRuleBtn = x('button', { type: 'submit', class: 'btn primary small' }, 'Add rule');
   const ruleStatus = x('p', { class: 'note ds-status', role: 'status', 'aria-live': 'polite' });
   const rulesList = x('ul', { class: 'ls-list', 'aria-label': 'Pronunciation replacement rules' });
-  const rulesEmpty = x('p', { class: 'ds-empty' }, 'No pronunciation rules yet. Add one above to replace or skip specific words.');
+  const rulesEmpty = x('p', { class: 'ds-empty' });
+  const fieldError = `Enter text to find. Both fields allow up to ${MAX_RULE_TEXT} characters and no control characters.`;
+  const search = x('input', { type: 'text', id: id('rule-search'), placeholder: 'Search original or spoken text', 'aria-label': 'Search dictionary' });
+  const count = x('span', { class: 'note', role: 'status' });
+  const orderHint = x('p', { class: 'note', hidden: true }, 'Clear the search to reorder all entries.');
+  const fileInput = x('input', { type: 'file', accept: '.json,application/json', hidden: true, id: id('rule-file') });
+  const importBtn = x('button', { type: 'button', class: 'btn small' }, 'Import JSON');
+  const exportBtn = x('button', { type: 'button', class: 'btn small' }, 'Export all');
+  const confirmBtn = x('button', { type: 'button', class: 'btn primary small' }, 'Confirm import');
+  const cancelBtn = x('button', { type: 'button', class: 'btn small' }, 'Cancel');
+  const summary = x('p', { class: 'note' });
+  const previewList = x('ol', { class: 'ls-preview', tabindex: '0', 'aria-label': 'Entries to append' });
+  const preview = x('div', { class: 'ds-panel', hidden: true },
+    x('p', { class: 'ds-panel-title' }, 'Review import'), summary, previewList,
+    x('div', { class: 'ds-buttons' }, cancelBtn, confirmBtn),
+  );
+  let pending;
+  let fileRequest = 0;
 
   const addRuleForm = x('form', { class: 'ds-panel' },
-    x('p', { class: 'ds-panel-title' }, 'Add a pronunciation rule'),
+    x('p', { class: 'ds-panel-title' }, 'Pronunciation dictionary'),
+    x('p', { class: 'note' }, 'Rules run from top to bottom. Later rules can change earlier results. Leave “Speak as” empty to skip a match.'),
     x('div', { class: 'ls-form-row' },
       x('label', { class: 'field', for: id('rule-find') }, x('span', {}, 'Find'), findInput),
       x('label', { class: 'field', for: id('rule-replace') }, x('span', {}, 'Speak as'), replaceInput),
@@ -122,7 +145,6 @@ export function mountListening(panel, page) {
       x('label', { class: 'ls-flag' }, matchCaseInput, 'Match case'),
       addRuleBtn,
     ),
-    ruleStatus,
   );
 
   const tryInput = x('textarea', { id: id('try-input'), rows: '2' });
@@ -145,6 +167,10 @@ export function mountListening(panel, page) {
       skipParensBox,
     ),
     addRuleForm,
+    x('div', { class: 'ls-form-row' },
+      x('div', { class: 'field' }, search), count, fileInput, importBtn, exportBtn,
+    ),
+    ruleStatus, preview, orderHint,
     rulesEmpty,
     rulesList,
     x('div', { class: 'ds-sub-group' },
@@ -220,9 +246,36 @@ export function mountListening(panel, page) {
   }
 
   function renderTryIt() {
-    const result = applySpeechRules(tryInput.value, getRules());
+    const { text: result, expansionLimited } = applySpeechRulesMapped(tryInput.value, getRules());
     tryOutput.textContent = result || '(skipped — nothing spoken)';
+    if (expansionLimited) tryOutput.append(' (Skipped a rule that expanded the text too far.)');
     tryOutput.classList.toggle('empty', !result);
+  }
+
+  function closePreview() {
+    fileRequest++;
+    pending = null;
+    preview.hidden = true;
+    previewList.replaceChildren();
+  }
+
+  function filterRules() {
+    const query = search.value.trim().toLowerCase();
+    const rows = rulesList.children;
+    let shown = 0;
+    for (const row of rows) {
+      const fields = row.querySelectorAll('input[type="text"]');
+      row.hidden = !!query && !Array.from(fields).some(field => field.value.toLowerCase().includes(query));
+      if (!row.hidden) shown++;
+    }
+    for (const button of rulesList.querySelectorAll('[data-move]')) {
+      button.disabled = shown !== rows.length || button.dataset.edge === 'true';
+    }
+    count.textContent = query ? `${shown} of ${rows.length}` : `${rows.length} / ${MAX_SPEECH_RULES}`;
+    exportBtn.disabled = !rows.length;
+    rulesEmpty.hidden = shown > 0;
+    rulesEmpty.textContent = rows.length ? 'No matching entries.' : 'No pronunciation rules yet.';
+    orderHint.hidden = !shown || shown === rows.length;
   }
 
   function renderRules() {
@@ -232,15 +285,14 @@ export function mountListening(panel, page) {
     skipParensBox.checked = rules.skipParentheses;
 
     const list = rules.replacements;
-    rulesEmpty.hidden = list.length > 0;
-    rulesList.replaceChildren(...list.map((rule) => {
+    rulesList.replaceChildren(...list.map((rule, index) => {
       const enabledBox = x('input', { type: 'checkbox', 'aria-label': `Enable rule for ${rule.find}` });
       enabledBox.checked = rule.enabled;
 
-      const editFind = x('input', { type: 'text', 'aria-label': 'Find text', maxlength: '200' });
+      const editFind = x('input', { type: 'text', 'aria-label': `Find text for entry ${index + 1}` });
       editFind.value = rule.find;
 
-      const editReplace = x('input', { type: 'text', 'aria-label': 'Speak as', placeholder: '(skip)', maxlength: '200' });
+      const editReplace = x('input', { type: 'text', 'aria-label': `Speak as for entry ${index + 1}`, placeholder: '(skip)' });
       editReplace.value = rule.replace;
 
       const wordBox = x('input', { type: 'checkbox' });
@@ -250,34 +302,29 @@ export function mountListening(panel, page) {
 
       const deleteBtn = x('button', { type: 'button', class: 'btn small danger', 'aria-label': `Delete rule for ${rule.find}` }, 'Delete');
 
-      const updateRule = (patch) => {
+      function updateRule(patch) {
         const current = getRules();
-        const nextList = current.replacements.map((item) => (item.id === rule.id ? { ...item, ...patch } : item));
-        saveRules({ ...current, replacements: nextList });
-      };
-
-      enabledBox.addEventListener('change', () => {
-        updateRule({ enabled: enabledBox.checked });
-        li.classList.toggle('disabled', !enabledBox.checked);
-      });
-      editFind.addEventListener('change', () => {
-        const candidate = normalizeReplacement({ ...rule, find: editFind.value });
-        if (!candidate) {
+        const position = current.replacements.findIndex(item => item.id === rule.id);
+        if (position < 0) return;
+        const next = normalizeReplacement({ ...current.replacements[position], ...patch });
+        if (!next) {
           editFind.value = rule.find;
-          say(ruleStatus, 'Find text cannot be empty.', true);
-          return;
-        }
-        say(ruleStatus, '');
-        updateRule({ find: candidate.find });
-      });
-      editReplace.addEventListener('change', () => {
-        const candidate = normalizeReplacement({ ...rule, replace: editReplace.value });
-        if (!candidate) {
           editReplace.value = rule.replace;
+          say(ruleStatus, fieldError, true);
           return;
         }
-        updateRule({ replace: candidate.replace });
-      });
+        rule = next;
+        current.replacements[position] = next;
+        saveRules(current);
+        enabledBox.setAttribute('aria-label', `Enable rule for ${rule.find}`);
+        deleteBtn.setAttribute('aria-label', `Delete rule for ${rule.find}`);
+        li.classList.toggle('disabled', !rule.enabled);
+        say(ruleStatus, '');
+      }
+
+      enabledBox.addEventListener('change', () => updateRule({ enabled: enabledBox.checked }));
+      editFind.addEventListener('change', () => updateRule({ find: editFind.value }));
+      editReplace.addEventListener('change', () => updateRule({ replace: editReplace.value }));
       wordBox.addEventListener('change', () => updateRule({ wholeWord: wordBox.checked }));
       caseBox.addEventListener('change', () => updateRule({ matchCase: caseBox.checked }));
       deleteBtn.addEventListener('click', () => {
@@ -287,7 +334,29 @@ export function mountListening(panel, page) {
         say(ruleStatus, `Deleted rule for "${rule.find}".`);
       });
 
+      function moveButton(direction, delta) {
+        const button = x('button', {
+          type: 'button', class: 'btn small', 'data-move': direction,
+          'data-edge': String(!list[index + delta]), 'aria-label': `Move entry ${index + 1} ${direction}`,
+        }, direction === 'up' ? '↑' : '↓');
+        button.addEventListener('click', () => {
+          const current = getRules();
+          const items = current.replacements;
+          const to = index + delta;
+          if (items[index]?.id !== rule.id || !items[to]) return;
+          [items[index], items[to]] = [items[to], items[index]];
+          saveRules(current);
+          renderRules();
+          const row = rulesList.children[to];
+          const same = row.querySelector(`[data-move="${direction}"]:enabled`);
+          (same || row.querySelector('[data-move]:enabled'))?.focus();
+          say(ruleStatus, `Moved “${rule.find}” to position ${to + 1} of ${items.length}.`);
+        });
+        return button;
+      }
+
       const li = x('li', { class: `ls-item${rule.enabled ? '' : ' disabled'}` },
+        x('span', { class: 'ls-arrow' }, String(index + 1)),
         enabledBox,
         x('div', { class: 'ls-rule-fields' },
           editFind,
@@ -296,12 +365,16 @@ export function mountListening(panel, page) {
         ),
         x('div', { class: 'ls-rule-flags' },
           x('label', { class: 'ls-flag' }, wordBox, 'Whole word'),
-          x('label', { class: 'ls-flag' }, caseBox, 'Case'),
-          deleteBtn,
+          x('label', { class: 'ls-flag' }, caseBox, 'Match case'),
+          x('div', { class: 'ls-moves' }, moveButton('up', -1), moveButton('down', 1), deleteBtn),
         ),
       );
+      li.addEventListener('focusout', event => {
+        if (search.value && !li.contains(event.relatedTarget)) filterRules();
+      });
       return li;
     }));
+    filterRules();
     renderTryIt();
   }
 
@@ -345,6 +418,72 @@ export function mountListening(panel, page) {
   clean.on(skipCitationsBox, 'change', () => saveRules({ ...getRules(), skipCitations: skipCitationsBox.checked }));
   clean.on(skipParensBox, 'change', () => saveRules({ ...getRules(), skipParentheses: skipParensBox.checked }));
   clean.on(tryInput, 'input', renderTryIt);
+  clean.on(search, 'input', filterRules);
+  clean.on(exportBtn, 'click', () => {
+    const list = getRules().replacements;
+    downloadFile(doc, 'tellry-pronunciation.json', exportDictionary(list), 'application/json');
+    say(ruleStatus, `Exported ${plural(list.length, 'entry', 'entries')}.`);
+  });
+  clean.on(importBtn, 'click', () => fileInput.click());
+  clean.on(fileInput, 'change', async () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    if (!file) return;
+    closePreview();
+    const request = fileRequest;
+    const before = getRules().replacements;
+    say(ruleStatus, 'Reading dictionary…');
+    try {
+      if (file.size > MAX_DICTIONARY_BYTES) throw new Error('Choose a JSON file up to 1 MiB.');
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+      if (request !== fileRequest) return;
+      const entries = previewDictionary(text, before);
+      const terms = new Set(before.map(rule => rule.find.toLowerCase()));
+      let repeated = 0;
+      previewList.replaceChildren(...entries.map(rule => {
+        const key = rule.find.toLowerCase();
+        if (terms.has(key)) repeated++;
+        terms.add(key);
+        const flags = [
+          rule.wholeWord ? 'Whole word' : 'Anywhere',
+          rule.matchCase ? 'Match case' : 'Ignore case',
+          rule.enabled ? 'Enabled' : 'Disabled',
+        ];
+        return x('li', {}, x('bdi', {}, JSON.stringify(rule.find)), ' → ',
+          x('bdi', {}, rule.replace ? JSON.stringify(rule.replace) : '(skip)'),
+          x('span', { class: 'ds-sub' }, flags.join(' · ')));
+      }));
+      summary.textContent = `Append ${entries.length} after your ${before.length} existing entries. No entries will be replaced.`
+        + (repeated ? ` Repeated original text in ${repeated} entries. Check the order carefully.` : '');
+      pending = { before: exportDictionary(before), entries };
+      preview.hidden = false;
+      say(ruleStatus, '');
+      previewList.focus();
+    } catch (error) {
+      if (request === fileRequest) say(ruleStatus, error instanceof TypeError ? 'Choose a UTF-8 JSON file.' : error.message, true);
+    }
+  });
+  clean.on(cancelBtn, 'click', () => {
+    closePreview();
+    importBtn.focus();
+    say(ruleStatus, 'Import cancelled.');
+  });
+  clean.on(confirmBtn, 'click', () => {
+    if (!pending) return;
+    const { before, entries } = pending;
+    const current = getRules();
+    closePreview();
+    importBtn.focus();
+    if (before !== exportDictionary(current.replacements)) {
+      say(ruleStatus, 'The dictionary changed. Choose the file again to review the new order.', true);
+      return;
+    }
+    current.replacements.push(...entries);
+    saveRules(current);
+    search.value = '';
+    renderRules();
+    say(ruleStatus, `Imported ${plural(entries.length, 'entry', 'entries')}.`);
+  });
 
   clean.on(addRuleForm, 'submit', (event) => {
     event.preventDefault();
@@ -362,11 +501,12 @@ export function mountListening(panel, page) {
       enabled: true,
     });
     if (!candidate) {
-      say(ruleStatus, 'Enter text to find (without control characters).', true);
+      say(ruleStatus, fieldError, true);
       findInput.focus();
       return;
     }
     saveRules({ ...current, replacements: [...current.replacements, candidate] });
+    search.value = '';
     findInput.value = '';
     replaceInput.value = '';
     matchCaseInput.checked = false;
@@ -415,5 +555,5 @@ export function mountListening(panel, page) {
   clean.on(panel, 'refresh', renderAll);
 
   renderAll();
-  return { refresh: renderAll, destroy: clean.off };
+  return { refresh: renderAll, destroy() { closePreview(); clean.off(); } };
 }

@@ -18,6 +18,7 @@ import {
 import { PAGE_SHORTCUTS, shortcutKeys } from './shortcuts.js';
 import { enhanceSelects } from './select.js';
 import { setUpOcrLanguage } from './ocr-language.js';
+import { setUpReadingProfiles } from './reading-profiles.js';
 import { testSpeech, hideKey } from './engines.js';
 import { watchForNewDay } from './new-day.js';
 import { parseVoiceList, isBlend, otherBlendStyle, serverVoice } from './local-server.js';
@@ -1430,6 +1431,7 @@ async function init() {
   settings = await getSettingsForOptions();
   copy = settingsCopy(settings);
   followOtherChanges();
+  setUpReadingProfiles($('#reading-profiles'), { persistNow, getSettings, updateSettings });
   settingsLoaded();
   await loadKeys();
   // Keys changed elsewhere (another tab, the popup unlocking them, a lock, a reset): show them,

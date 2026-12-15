@@ -145,6 +145,11 @@ body { background: var(--canvas); }
 .group .switch-row { min-height: 28px; }
 /* A line of settings stays short enough to read across. */
 .group > .field, .group > .switch-row { max-width: 680px; }
+.profile-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.profile-controls > :first-child { flex: 1 1 15rem; min-width: 0; max-width: 22rem; }
+#reading-profiles summary { cursor: pointer; font-weight: 550; }
+#profile-save { margin-top: 10px; }
+#profile-status:empty { display: none; }
 
 /* --- API keys: how they're kept (key-storage.js) --- */
 .key-storage { display: grid; gap: 14px; }

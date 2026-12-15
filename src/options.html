@@ -251,6 +251,25 @@
           <h2>Reading</h2>
           <p class="lead">How Tellry moves through a page. The popup and the player change the speed too.</p>
         </header>
+        <div class="group" id="reading-profiles">
+          <h3>Reading profiles</h3>
+          <p class="note">Apply speed, scrolling, highlights and skip rules together. Your voice and pronunciation dictionary stay the same.</p>
+          <div class="profile-controls">
+            <select id="profile-list" aria-label="Reading profile" aria-describedby="profile-summary"></select>
+            <button type="button" class="btn primary" id="profile-apply">Apply profile</button>
+            <button type="button" class="btn" id="profile-undo" hidden>Undo</button>
+            <button type="button" class="btn ghost" id="profile-delete" hidden>Delete</button>
+          </div>
+          <p class="note" id="profile-summary"></p>
+          <details>
+            <summary>Save current settings as a profile</summary>
+            <form id="profile-save" class="profile-controls">
+              <input id="profile-name" type="text" maxlength="48" required aria-label="New profile name" placeholder="Profile name" autocomplete="off">
+              <button class="btn" type="submit">Save on this device</button>
+            </form>
+          </details>
+          <p class="note" id="profile-status" role="status"></p>
+        </div>
         <div class="group">
           <label class="field">
             <span class="row">Speed <output id="rate-out"></output></span>

@@ -303,8 +303,9 @@ export function setUpPdf(
         layoutDoc.ocr = result;
         document.dispatchEvent(new Event('tellry-replace-text'));
       }
-      const lang = target.native ? '' : ocrLocale(readOcrLanguage());
-      await show({ title: target.title, blocks, truncated, url: target.shownUrl, lang }, { source: target.source });
+      const doc = { title: target.title, blocks, truncated, url: target.shownUrl };
+      if (!target.native) doc.lang = ocrLocale(readOcrLanguage());
+      await show(doc, { source: target.source });
       if (ocrController !== controller) return 'replaced';
       panel.hidden = true;
       ocrController = null;

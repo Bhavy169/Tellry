@@ -3,7 +3,7 @@
 // user regexes, no catastrophic backtracking).
 
 export const MAX_SPEECH_RULES = 200;
-const MAX_RULE_TEXT = 200;
+export const MAX_RULE_TEXT = 200;
 const MAX_ID_LENGTH = 64;
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
@@ -70,7 +70,11 @@ export function normalizeReplacements(list) {
     const rule = normalizeReplacement(raw, out.length);
     if (!rule) continue;
     let id = rule.id;
-    while (seen.has(id)) id = `${rule.id}-${out.length + 1}`;
+    let serial = out.length + 1;
+    while (seen.has(id)) {
+      const suffix = `-${serial++}`;
+      id = rule.id.slice(0, MAX_ID_LENGTH - suffix.length) + suffix;
+    }
     seen.add(id);
     out.push(id === rule.id ? rule : { ...rule, id });
   }
@@ -231,16 +235,20 @@ function stripCitationsMapped(state) {
   return applyMappedEdits(state, edits);
 }
 
-function applyReplacementMapped(state, rule) {
+function applyReplacementMapped(state, rule, limit) {
   const escaped = escapeLiteral(rule.find);
   const prefix = rule.wholeWord && WORD_START.test(rule.find) ? '(?<![\\p{L}\\p{N}_])' : '';
   const suffix = rule.wholeWord && WORD_END.test(rule.find) ? '(?![\\p{L}\\p{N}_])' : '';
   const pattern = new RegExp(`${prefix}${escaped}${suffix}`, rule.matchCase ? 'gu' : 'giu');
-  const edits = collectRegexEdits(state.text, pattern, (m) => ({
-    start: m.index,
-    end: m.index + m[0].length,
-    replace: rule.replace,
-  }));
+  // Sequential literal rules can still multiply output exponentially. Skip an
+  // excessive pass in full before allocating its maps, never clip a match.
+  const edits = [];
+  let size = state.text.length;
+  for (const m of state.text.matchAll(pattern)) {
+    size += rule.replace.length - m[0].length;
+    if (size > limit) return null;
+    edits.push({ start: m.index, end: m.index + m[0].length, replace: rule.replace });
+  }
   return applyMappedEdits(state, edits);
 }
 
@@ -274,7 +282,13 @@ function transform(text, cfg, cuts) {
   if (cfg.skipParentheses) state = applyMappedEdits(state, cuts ?? parenthesisCuts([{ text }]).get(0) ?? []);
   if (cfg.skipUrls) state = stripUrlsMapped(state);
   if (cfg.skipCitations) state = stripCitationsMapped(state);
-  for (const rule of cfg.active) state = applyReplacementMapped(state, rule);
+  const limit = Math.max(65536, text.length * 4);
+  let expansionLimited = false;
+  for (const rule of cfg.active) {
+    const next = applyReplacementMapped(state, rule, limit);
+    if (next) state = next;
+    else expansionLimited = true;
+  }
 
   // Clean up whitespace & gaps before closing punctuation introduced by removals.
   // Only trim space after unambiguous opening delimiters (never closing `"` or `'`).
@@ -289,8 +303,8 @@ function transform(text, cfg, cuts) {
   })));
   state = trimMapped(state);
 
-  if (!state.text) return { text: '', startMap: null, endMap: null };
-  if (hadWords && !HAS_ALNUM.test(state.text)) return { text: '', startMap: null, endMap: null };
+  if (!state.text || (hadWords && !HAS_ALNUM.test(state.text))) state = { text: '', startMap: null, endMap: null };
+  if (expansionLimited) state.expansionLimited = true;
   return state;
 }
 
