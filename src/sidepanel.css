@@ -46,6 +46,14 @@ dialog header, #sp-search { display: flex; align-items: center; justify-content:
 #sp-search input { min-width: 0; }
 #sp-mark-form label { display: grid; gap: 5px; font-weight: 600; }
 #sp-mark-form input, #sp-mark-form textarea { font-weight: 400; }
+#sp-library-controls, #sp-organize-form, #sp-organize-form label { display: grid; gap: 8px; min-width: 0; }
+#sp-library-controls > *, #sp-organize-form input { width: 100%; min-width: 0; }
+#sp-organize-form .sp-tools { justify-content: flex-end; }
+#sp-saved progress { width: 100%; height: 6px; accent-color: var(--green); }
+#sp-saved .sp-recent-item { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+#sp-saved .sp-recent-title { margin: 0; }
+#sp-saved .note { margin: 0; }
+#sp-saved details > summary { font-size: 12px; font-weight: 600; cursor: pointer; padding-block: 4px; }
 .sp-result {
   display: block; width: 100%; text-align: start; padding: 9px 4px; cursor: pointer;
   color: var(--green-text); font-weight: 600; font-size: 13px; white-space: normal;

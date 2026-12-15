@@ -1,4 +1,4 @@
-# Tellry 3.1.2 — Chrome Web Store submission guide
+# Tellry 3.5.0 — Chrome Web Store submission guide
 
 Proposed listing and disclosures for manual review. See the [reviewer notes](REVIEWER_NOTES.md) for a no-account test path.
 
@@ -30,6 +30,8 @@ The default voice runs in your browser. Once the model is cached, it can read of
 You can also use a system voice, connect a cloud provider with your own API key, or choose a speech server. Online voices and servers receive the text they speak, including any messages or recognised text you ask them to read. Cloud providers may charge for speech. You can check estimated spending and set a monthly limit in settings.
 
 Listen later
+
+Save a page in your library and pick up where you left off. When you open a local document in Reader view, you can choose to keep its text on this device.
 
 Add pages to your queue to hear them in order. Tellry asks for site access when needed. With a supported voice, you can also save an article as an MP3. Tellry shows an estimate or tells you when the cost is unknown before you start.
 
@@ -76,7 +78,7 @@ We recommend **No**. The ZIP contains the executable code, including WebAssembly
 
 Review these four recommended categories against the package and [Chrome’s disclosure guidance](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq). Include data handled only on the device.
 
-- **Website content** covers page and document text, selections, images captured for local OCR and recognised text.
+- **Website content** covers page and document text, selections, images captured for local OCR, recognised text and optional offline copies of imported text.
 - **Personal communications** covers chats, emails and other messages a user asks Tellry to read, including via OCR.
 - **Authentication information** covers API keys for the chosen providers and servers.
 - **Web history** covers saved page addresses and titles, queue entries, and host names for player placement and site preferences.
@@ -85,11 +87,13 @@ In-browser speech and OCR run locally. Cloud voices, online system voices and cu
 
 Chrome sync is off by default. It can send preferences to Google, with saved server details and usage counts each optional. Keys require a separate, passphrase-encrypted upload. Reading positions, queue entries, transcripts and documents stay out of sync. Tellry has no analytics and does not sell data or use it for advertising.
 
+Describe Library in the storage justification. Saved titles, URLs, progress, collections, bookmarks and notes stay local. Reader keeps extracted document text in IndexedDB only after confirmation. An optional plain-text library backup excludes offline text. Check the dashboard categories against these features and verify the public policy describes both retention and deletion before uploading.
+
 ## Manual submission checklist
 
 Publishing a GitHub release does not upload or submit anything to the Chrome Web Store.
 
-1. Download the matching ZIP and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/jayjay181818/Tellry/releases). Compare the ZIP’s SHA-256 and run `gh attestation verify tellry-3.1.2.zip --repo jayjay181818/Tellry` for this version. Use the verified ZIP unchanged.
+1. Download the matching ZIP and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/jayjay181818/Tellry/releases). Compare the ZIP’s SHA-256 and run `gh attestation verify tellry-3.5.0.zip --repo jayjay181818/Tellry` for this version. Use the verified ZIP unchanged.
 2. Check that the [public privacy policy](https://jayjay181818.github.io/Tellry/privacy.html) reflects the package. Review the listing, screenshots, permission justifications, disclosures and certifications together.
 3. Upload the verified ZIP as a draft, include the [reviewer notes](REVIEWER_NOTES.md) and submit for review manually.
 

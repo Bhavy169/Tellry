@@ -59,6 +59,7 @@ let lastScrolledIndex = -1;
 let programmaticScroll = false;
 let scrollGuardTimer = 0;
 let listening;
+let privateWindow = false;
 
 function setFeedback(text, isError = false) {
   const el = $('#sp-feedback');
@@ -433,6 +434,7 @@ function renderRecent() {
 }
 
 async function refreshRecent() {
+  if (privateWindow) return;
   try {
     recentItems = await listRecentPositions(12);
   } catch {
@@ -545,7 +547,15 @@ async function addCurrentTabToQueue() {
 // --- Init ---------------------------------------------------------------------------------------
 
 async function init() {
-  listening = listeningPanel({ feedback: setFeedback, open: openRecentItem, follow: () => {
+  privateWindow = chrome.extension?.inIncognitoContext || (await chrome.windows?.getCurrent?.())?.incognito;
+  if (privateWindow) {
+    $('#panel-recent .sp-recent-inner').hidden = true;
+    const notice = document.createElement('p');
+    notice.className = 'sp-empty';
+    notice.textContent = 'Open Library in a regular window to see your saved items and listening history.';
+    $('#panel-recent').append(notice);
+  }
+  listening = listeningPanel({ privateWindow, feedback: setFeedback, follow: () => {
     followEnabled = true;
     pausedByScroll = false;
     selectTab('transcript');

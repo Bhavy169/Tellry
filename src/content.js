@@ -733,6 +733,13 @@ function main() {
     return !current || time(old) > time(current) ? old : current;
   }
 
+  function libraryPlace() {
+    const book = layout();
+    const times = book.times ??= listeningTimes(book.sentences);
+    const total = times[times.length - 1];
+    return { progress: times[state.idx] / total, remaining: Math.ceil((total - times[state.idx]) / (state.rate || 1)) };
+  }
+
   function rememberPosition() {
     // Never persist incognito reading history/positions to chrome.storage.local.
     // On Kindle the page may already have turned under the old page's last sentence; the new
@@ -745,7 +752,7 @@ function main() {
       sentenceCount: state.sentences.length,
     });
     const write = send({ type: 'write-position', key: positionKey(), entry,
-      ...(!state.transcriptPublished && { completed: false }) });
+      ...(!kindle && { completed: false, place: libraryPlace() }) });
     // Retire a matching legacy entry only after the worker saved the canonical one.
     if (oldDocPosition && oldDocPosition === legacyPositionKey()) {
       const key = oldDocPosition;
@@ -1582,11 +1589,16 @@ function main() {
     const index = state.idx;
     if (!book.sentences[index]) return { error: 'Nothing is being read.' };
     const canSave = !state.selectionOnly && !state.ocrMode && !kindle;
+    if (msg.action === 'continue') {
+      if (!canSave || state.decision || msg.key !== positionKey()) return { error: 'Check the player before continuing.' };
+      if (state.status === 'paused') resume();
+      return { ok: true };
+    }
     if (msg.action === 'search') return passages(book.sentences, msg.query, msg.from);
     if (msg.action === 'chapters') return chapterPage(book.chapters ??= chaptersOf(book.sentences), msg.from);
     if (msg.action === 'anchor') {
       if (!canSave) return { error: 'Open the full document to bookmark it.' };
-      return { key: positionKey(), index, sentence: fingerprint(book.sentences[index].text) };
+      return { key: positionKey(), index, sentence: fingerprint(book.sentences[index].text), ...libraryPlace() };
     }
     if (state.decision && ['bookmark', 'jump', 'skip'].includes(msg.action)) {
       return { error: 'Answer the player’s voice question before jumping.' };
@@ -1664,7 +1676,7 @@ function main() {
 
   // `selection`: read just this Range instead of the page. `forPick`: preparing only to let the
   // user hover/click a sentence without disturbing another tab's active reading state/transcript.
-  async function prepare({ selection = null, forPick = false, fromSelection = false, queued = false, chatMode = null, expectedChat } = {}) {
+  async function prepare({ selection = null, forPick = false, fromSelection = false, queued = false, chatMode = null, expectedChat, library } = {}) {
     preparation?.abort();
     if (routed) threadKey = pageKey(location);
     if (state.selectionOnly) discardList();
@@ -1732,7 +1744,15 @@ function main() {
       if (state.sentences.length) {
         let i = selection || forPick || chatMode ? 0 : selectionStart();
         let resumed = false;
-        if (i < 0 && !fromSelection && !isIncognito()) {
+        if (library) {
+          if (library.expectedUrl !== location.href || (ownPage && !document.documentElement.dataset.narroDocKey)) return false;
+          // Items saved before 3.5 can have a Recent position but no library anchor.
+          const anchor = library.anchor || (!library.fromStart && await savedPosition(controller.signal));
+          controller.signal.throwIfAborted();
+          i = anchor ? findPosition(state.sentences, anchor) : 0;
+          if (i < 0) return false;
+          resumed = i > 0;
+        } else if (i < 0 && !fromSelection && !isIncognito()) {
           // Keep the preparation cancellable until the saved place is known.
           window.navigation?.addEventListener('currententrychange', cancelIfMoved, { signal: controller.signal });
           const saved = await savedPosition(controller.signal).catch(() => null);
@@ -2413,6 +2433,23 @@ function main() {
       return true;
     }
     if (msg.type === 'control') {
+      if (msg.action === 'library') {
+        if (isIncognito() || kindle || msg.expectedUrl !== location.href || state.preparing || state.status !== 'idle') {
+          sendResponse({ error: 'This page changed or is already reading.' });
+          return;
+        }
+        const seq = state.seq;
+        prepare({ library: msg }).then(result => {
+          if (!result || seq !== state.seq || msg.expectedUrl !== location.href) {
+            sendResponse({ error: 'Could not find this saved place. Check the page and choose Read to start again.' });
+            return;
+          }
+          ui.show();
+          play(result.index);
+          sendResponse({ ok: true });
+        }).catch(e => sendResponse({ error: e.message }));
+        return true;
+      }
       if (msg.action === 'latest' || msg.action === 'unread') {
         const href = location.href;
         if (!chat || (msg.expectedUrl && msg.expectedUrl !== href)) {

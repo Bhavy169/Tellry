@@ -164,6 +164,15 @@
             <option value="completed">Completed</option>
           </select>
           <p class="note sp-recent-intro" id="sp-library-info">Continue listening where you left off.</p>
+          <div id="sp-library-controls" hidden>
+            <input type="search" id="sp-library-search" aria-label="Search library" placeholder="Search titles, bookmarks and notes" maxlength="160" autocomplete="off">
+            <select id="sp-collection" aria-label="Filter by collection" hidden></select>
+            <div class="sp-tools">
+              <button class="btn small ghost" id="sp-library-export" type="button">Back up library</button>
+              <button class="btn small ghost" id="sp-library-import" type="button">Restore…</button>
+              <input id="sp-library-file" type="file" accept=".json,application/json" hidden>
+            </div>
+          </div>
           <div id="sp-saved" hidden></div>
           <div class="sp-empty" id="sp-recent-empty" hidden>
             <h2 class="sp-empty-title">No recent pages yet</h2>
@@ -184,6 +193,18 @@
     <p class="note" role="status" id="sp-count"></p>
     <div id="sp-matches"></div>
     <button type="button" class="btn small" id="sp-more" hidden>More results</button>
+  </dialog>
+  <dialog id="sp-organize" aria-labelledby="sp-organize-title">
+    <form id="sp-organize-form">
+      <h2 id="sp-organize-title">Move to collection</h2>
+      <label>Collection name<input type="text" name="collection" autocomplete="off" maxlength="60" list="sp-collections"></label>
+      <datalist id="sp-collections"></datalist>
+      <p class="note">Choose an existing collection or type a new name. Leave blank to remove the item from its collection.</p>
+      <div class="sp-tools">
+        <button type="button" class="btn small ghost" id="sp-organize-cancel">Cancel</button>
+        <button type="submit" class="btn small primary">Save</button>
+      </div>
+    </form>
   </dialog>
   <dialog id="sp-editor" aria-labelledby="sp-editor-title">
     <form id="sp-mark-form">

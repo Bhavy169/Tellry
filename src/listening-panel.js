@@ -1,5 +1,7 @@
 import { listeningClock } from './listening.js';
-import { libraryId, libraryItems, editLibrary, LIBRARY_KEY } from './library.js';
+import { libraryId, libraryItems, editLibrary, matchesLibrary, LIBRARY_KEY } from './library.js';
+import { libraryActions, openSaved } from './library-actions.js';
+import { eraseCopy } from './library-copies.js';
 
 const $ = selector => document.querySelector(selector);
 function node(tag, text, css) {
@@ -9,11 +11,13 @@ function node(tag, text, css) {
   return el;
 }
 
-export function listeningPanel({ feedback, open, follow }) {
+export function listeningPanel({ privateWindow, feedback, follow }) {
   const storage = chrome.storage.local;
   const shelf = $('#sp-shelf'), editor = $('#sp-editor'), form = $('#sp-mark-form');
   const browse = $('#sp-browse'), results = $('#sp-matches'), more = $('#sp-more');
   const interval = $('#sp-interval');
+  const organize = !privateWindow && libraryActions(storage, feedback);
+  const filter = $('#sp-collection'), search = $('#sp-library-search');
   let active = null, identity = null, items = [], version = 0, edit = null;
   let timer, tick = 0, request = 0;
   const report = e => feedback(e.message, true);
@@ -55,7 +59,7 @@ export function listeningPanel({ feedback, open, follow }) {
         listeningClock(data.remaining) + ' left · ' + data.percent + '%';
       $('#sp-timing progress').value = data.percent;
       $('#sp-timing').hidden = false;
-      if (data.key && identity?.key !== data.key) {
+      if (!privateWindow && data.key && identity?.key !== data.key) {
         const id = await libraryId(data.key);
         if (generation !== tick) return;
         identity = { key: data.key, id, title: active.title, url: active.url };
@@ -81,7 +85,11 @@ export function listeningPanel({ feedback, open, follow }) {
       saveButton();
       renderLibrary();
     }
-    if (active) active.playing = status === 'playing';
+    if (active) {
+      active.playing = status === 'playing';
+      const play = identity && $('#sp-saved article[data-id="' + identity.id + '"] button.primary');
+      if (play) play.textContent = active.playing ? 'Now playing' : 'Resume';
+    }
     progress();
   }
   document.addEventListener('visibilitychange', progress);
@@ -143,7 +151,7 @@ export function listeningPanel({ feedback, open, follow }) {
   $('#sp-close').onclick = () => browse.close();
 
   function showEditor(doc, anchor, existing) {
-    edit = { ...doc, ...anchor, markId: existing?.id };
+    edit = { ...doc, ...anchor, entry: existing ? null : anchor, markId: existing?.id };
     form.elements.namedItem('name').value = existing?.name || 'Sentence ' + (anchor.index + 1);
     form.elements.namedItem('note').value = existing?.note || '';
     $('#sp-mark-info').textContent = 'Saved only on this device, with the document in your library.';
@@ -170,8 +178,9 @@ export function listeningPanel({ feedback, open, follow }) {
   $('#sp-save').onclick = async () => {
     try {
       const doc = identity;
-      if (doc && (await ask('anchor')).key === doc.key) {
-        await editLibrary(storage, doc.id, 'save', doc);
+      const entry = doc && await ask('anchor');
+      if (doc && entry.key === doc.key) {
+        await editLibrary(storage, doc.id, 'save', { ...doc, entry });
         feedback('Saved in Library → Saved items.');
       }
     } catch (e) { report(e); }
@@ -184,40 +193,72 @@ export function listeningPanel({ feedback, open, follow }) {
     } catch (e) { report(e); }
   };
 
+  let opening = false;
+  async function begin(item, mark) {
+    if (opening) return;
+    opening = true;
+    feedback('');
+    try {
+      if (item.id === identity?.id) {
+        await ask(mark ? 'bookmark' : 'continue', { key: identity.key, index: mark?.index, sentence: mark?.sentence });
+      } else await openSaved(item, mark?.id);
+      follow();
+    } finally { opening = false; }
+  }
+
   function renderLibrary() {
     const view = shelf.value, recent = view === 'recent';
     $('#sp-recent-list').hidden = !recent;
     $('#sp-recent-empty').hidden = !recent || $('#sp-recent-list').childElementCount > 0;
     const list = $('#sp-saved');
     list.hidden = recent;
+    $('#sp-library-controls').hidden = recent;
     $('#sp-library-info').textContent = recent ? 'Continue listening where you left off.' :
-      'Saved on this device. Start reading an item to use its bookmarks.';
+      'Saved on this device. Choose Keep offline in Reader view to save imported text.';
     if (recent) return;
+    const names = [...new Set(items.map(i => i.collection).filter(Boolean))].sort((a,b) => a.localeCompare(b));
+    const previous = filter.value;
+    filter.replaceChildren(new Option('All collections', ''), ...names.map(name => new Option(name, name)));
+    if (names.includes(previous)) filter.value = previous;
+    filter.hidden = !names.length;
+    $('#sp-collections').replaceChildren(...names.map(name => new Option(name, name)));
     list.replaceChildren();
     for (const item of items) {
-      if (view === 'favourites' && !item.favourite || view === 'completed' && !item.completed ||
-          view === 'unfinished' && item.completed) continue;
+      if (!matchesLibrary(item, view, filter.value, search.value)) continue;
       const here = item.id === identity?.id;
       const card = node('article', '', 'sp-recent-item');
+      card.dataset.id = item.id;
       card.append(node('h3', item.title, 'sp-recent-title'));
-      const source = here ? 'Reading now' : item.url ? 'Web page' : 'Reopen the document in Reader view';
-      card.append(node('p', source + (item.completed ? ' · Completed' : ' · Unfinished'), 'note'));
+      const source = item.offline ? 'Offline copy' : item.url ? new URL(item.url).host : here ? 'Reading now' : 'Reopen in Reader view';
+      card.append(node('p', [item.collection, source].filter(Boolean).join(' · '), 'note'));
+      const bar = node('progress');
+      bar.max = 1;
+      bar.setAttribute('aria-label', 'Reading progress');
+      const status = node('p', '', 'note');
+      showPlace(item, bar, status);
+      card.append(bar, status);
       const tools = node('div', '', 'sp-tools');
-      if (!here && item.url) tools.append(button('Open', () => open(item)));
-      tools.append(button(item.favourite ? 'Unfavourite' : 'Favourite', () => editLibrary(storage, item.id, 'favourite')),
-        button(item.completed ? 'Mark unfinished' : 'Mark completed', () => editLibrary(storage, item.id, 'completed', { value: !item.completed })),
+      const canPlay = here || item.offline || item.url;
+      if (canPlay) tools.append(button(here && active?.playing ? 'Now playing' : item.completed ? 'Read again' : 'Resume',
+        () => begin(item), 'btn small primary'));
+      const fave = button(item.favourite ? 'Unfavourite' : 'Favourite', () => editLibrary(storage, item.id, 'favourite'));
+      fave.setAttribute('aria-pressed', String(item.favourite));
+      tools.append(fave, button('Collection', () => organize(item)));
+      const manage = node('details'), actions = node('div', '', 'sp-tools');
+      manage.append(node('summary', 'Manage item'), actions);
+      if (item.offline) actions.append(button('Remove offline copy', () => {
+        if (confirm('Delete saved text from this device? Your bookmarks and notes will stay.'))
+          return editLibrary(storage, item.id, 'discard', { erase: eraseCopy });
+      }));
+      actions.append(button(item.completed ? 'Mark unfinished' : 'Mark completed', () => editLibrary(storage, item.id, 'completed', { value: !item.completed })),
         button('Remove', () => {
-          if (confirm('Remove this library item and all its bookmarks and notes?')) return editLibrary(storage, item.id, 'remove');
+          if (confirm('Remove this library item, its offline copy, bookmarks and notes?')) return editLibrary(storage, item.id, 'remove', { erase: eraseCopy });
         }, 'btn small ghost'));
-      card.append(tools);
+      card.append(tools, manage);
       for (const mark of item.marks) {
         const row = node('div', '', 'sp-mark');
-        const jump = button(mark.name, async () => {
-          if (item.id !== identity?.id) throw new Error('Start reading this item first.');
-          await ask('bookmark', { key: identity.key, index: mark.index, sentence: mark.sentence });
-          follow();
-        }, 'sp-result');
-        jump.disabled = !here;
+        const jump = button(mark.name, () => begin(item, mark), 'sp-result');
+        jump.disabled = !canPlay;
         row.append(jump);
         if (mark.note) row.append(node('p', mark.note));
         const actions = node('div', '', 'sp-tools');
@@ -230,20 +271,42 @@ export function listeningPanel({ feedback, open, follow }) {
       }
       list.append(card);
     }
-    if (!list.childElementCount) list.append(node('p', 'Nothing here yet. Press Save or Bookmark during playback.', 'note'));
+    if (!list.childElementCount) list.append(node('p', items.length ? 'No matching saved items.' : 'Nothing here yet. Press Save or Bookmark during playback.', 'note'));
   }
+  function showPlace(item, bar, status) {
+    bar.value = item.completed ? 1 : item.progress || 0;
+    status.textContent = item.completed ? 'Completed' : item.progress == null ? 'Unfinished' :
+      Math.floor(item.progress * 100) + '% read' + (item.remaining != null ? ' · ≈ ' + listeningClock(item.remaining) + ' left' : '');
+  }
+  filter.onchange = renderLibrary;
+  search.oninput = renderLibrary;
   shelf.onchange = renderLibrary;
   async function refresh() {
     const current = ++version;
     const next = await libraryItems(storage);
     if (version !== current) return;
+    // Progress writes must not replace a focused button or close Manage item.
+    const sameCards = items.length === next.length && items.every((old, i) => {
+      const item = next[i];
+      return ['id', 'title', 'url', 'collection', 'completed', 'offline', 'favourite'].every(key => old[key] === item[key]) &&
+        JSON.stringify(old.marks) === JSON.stringify(item.marks);
+    });
     items = next;
+    if (sameCards) {
+      for (const card of document.querySelectorAll('#sp-saved article')) {
+        const item = items.find(i => i.id === card.dataset.id);
+        if (item) showPlace(item, card.querySelector('progress'), card.querySelector('progress + p'));
+      }
+      return;
+    }
     saveButton();
     renderLibrary();
   }
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && LIBRARY_KEY in changes) refresh().catch(report);
-  });
-  refresh().catch(report);
+  if (!privateWindow) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === 'local' && LIBRARY_KEY in changes) refresh().catch(report);
+    });
+    refresh().catch(report);
+  }
   return { update, jump: index => ask('jump', { index }).catch(report) };
 }

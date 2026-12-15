@@ -196,6 +196,7 @@ try {
     ['River notes · Tellry reader view', 'River notes.pdf', `?pdf-file=${encodeURIComponent('River notes.pdf')}`, false, true, false, false, true],
   );
   assert.deepEqual(state.tags, ['page 1', 'P', 'page 2', 'P']);
+  assert.equal(await picker.$eval('#reader-keep', el => el.hidden || el.disabled), false, 'local PDF can be kept offline');
   assert.equal(state.marks.length, 2);
   assert.ok(state.marks.every((content) => /Page/.test(content)), `page marks drawn: ${state.marks}`);
   assert.match(state.first, /^Rivers of the North/);

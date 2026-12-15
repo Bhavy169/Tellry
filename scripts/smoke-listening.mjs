@@ -80,7 +80,7 @@ try {
   await panel.click('#tab-recent');
   await panel.select('#sp-shelf', 'saved');
   await shown('#sp-saved .sp-mark');
-  await panel.click('#sp-saved .sp-tools button');
+  await panel.click('#sp-saved button[aria-pressed="false"]');
   await panel.select('#sp-shelf', 'favourites');
   await shown('#sp-saved .sp-mark');
   await panel.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
