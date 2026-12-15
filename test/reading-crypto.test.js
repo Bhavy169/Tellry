@@ -86,3 +86,27 @@ test('a failed migration leaves the legacy copy readable and retry keeps routes 
   await assert.rejects(writePosition(storage, entry.url, entry));
   assert.deepEqual(storage.peek('positions'), changed);
 });
+
+test('a full batch verifies with one fresh key read and refuses a missing persisted key', async () => {
+  const keys = memoryValue();
+  let reads = 0;
+  const cipher = readingCipher({ ...keys, get: () => { reads++; return keys.get(); } });
+  const values = Object.fromEntries(Array.from({ length: 201 }, (_, i) => ['record-' + i, i]));
+  const records = await cipher.verifiedBatch(values);
+  assert.equal(reads, 2);
+  const read = await cipher.batchReader();
+  for (const [key, record] of Object.entries(records)) assert.equal(await read(key, record), values[key]);
+  assert.equal(reads, 3);
+  const lost = readingCipher({ get: async () => undefined, set: async () => {} });
+  await assert.rejects(lost.verifiedBatch(values), { code: 'missing-key' });
+});
+
+test('rapid automatic seeks coalesce but cannot cross a clear or a history choice', async () => {
+  const storage = fakeArea({ rememberReading: true });
+  const save = index => writePosition(storage, entry.url, { ...entry, index }, true);
+  await Promise.all([save(1), save(2), save(3)]);
+  assert.equal(storage.writes(), 1);
+  assert.equal((await loadPosition(storage, entry.url)).index, 3);
+  await Promise.all([save(4), clearHistory(storage), save(5), historyChoice(storage, false), save(6)]);
+  assert.equal((await loadPosition(storage, entry.url)).index, 5);
+});

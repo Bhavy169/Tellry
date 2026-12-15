@@ -13,7 +13,7 @@ const executable = process.argv.includes('--install')
   : chromePath();
 for (const name of ['local-playback', 'chat-highlighting', 'google-docs', 'reader-pdf', 'engine-access', 'offline', 'listening', 'library', 'reading-privacy']) {
   console.log(`\nTesting ${name}`);
-  const result = spawnSync(process.execPath, [`scripts/smoke-${name}.mjs`, 'dist'], {
+  const result = spawnSync(process.execPath, [`scripts/smoke-${name}.mjs`, 'dist', ...(name === 'reading-privacy' ? ['--incognito'] : [])], {
     stdio: 'inherit', timeout: 180000, env: { ...process.env, CHROME_FOR_TESTING: executable },
   });
   if (result.error) throw result.error;

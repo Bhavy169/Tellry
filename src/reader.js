@@ -11,7 +11,7 @@ import { setUpPdf } from './reader-pdf.js';
 import { READER_STATE_KEY } from './reader-state.js';
 import { followAccent } from './accent.js';
 import { keepCopy, loadCopy } from './library-copies.js';
-import { LIBRARY_KEY, libraryId, libraryItems, libraryMetadata } from './library.js';
+import { LIBRARY_KEY, libraryId, libraryMetadata } from './library.js';
 
 const $ = (selector) => document.querySelector(selector);
 const article = $('#reader-article');
@@ -174,7 +174,7 @@ async function show(doc, { source = '', heading = true } = {}) {
   if (!doc.url && !chrome.extension?.inIncognitoContext && !tab?.incognito &&
       (openerPage || new URLSearchParams(location.search).has('library'))) {
     const [id, items] = await Promise.all([
-      libraryId('reader:' + contentKey), libraryItems(chrome.storage.local).catch(() => []),
+      libraryId('reader:' + contentKey), libraryMetadata(chrome.storage.local).catch(() => []),
     ]);
     localCopy = { doc, heading, id };
     copyState(items);

@@ -114,10 +114,10 @@ export function startServer(pages = {}, { speechAnswer = null, speechDelay = 0 }
  * To open Chrome again on the same profile, as after a restart: pass `userDataDir`, and the same
  * `extension` (a copy made with copyExtension, which keeps its id; the caller deletes it).
  */
-export async function launchWithExtension(dist, { hosts = ['http://127.0.0.1/*'], args = [], userDataDir, extension: kept } = {}) {
+export async function launchWithExtension(dist, { hosts = ['http://127.0.0.1/*'], args = [], userDataDir, extension: kept, allowInstall = false } = {}) {
   const extension = kept ?? copyExtension(dist, hosts);
   const browser = await puppeteer.launch({
-    executablePath: chromePath(), headless: 'new', pipe: true, ...(userDataDir ? { userDataDir } : {}),
+    executablePath: chromePath(), ...(allowInstall && { enableExtensions: true }), headless: 'new', pipe: true, ...(userDataDir ? { userDataDir } : {}),
     ignoreDefaultArgs: ['--disable-extensions'],
     // Every host name resolves to nothing but 127.0.0.1, so no request can reach a real service.
     args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--autoplay-policy=no-user-gesture-required', '--mute-audio',

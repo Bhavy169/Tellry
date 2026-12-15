@@ -929,7 +929,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   // The reading queue's controls, from Tellry's own pages only.
   if (msg.type === 'queue' && sender.url?.startsWith(chrome.runtime.getURL(''))) {
-    queueMessage(msg, sender).then(sendResponse, (e) => sendResponse({ error: e.message }));
+    queueMessage(msg, sender).then(sendResponse, (e) => sendResponse(e.code === 'queue-unreadable'
+      ? { code: e.code, error: e.message, recoveryId: e.recoveryId }
+      : { error: e.message }));
     return true;
   }
   // Exporting as MP3: a quote first, then the export of exactly what was quoted.
@@ -1223,7 +1225,7 @@ async function haltPreview(interrupted = false) {
 // --- Entry points: popup, keyboard shortcuts, context menu --------------------------------------
 
 async function readSavedItem({ tabId, id, markId }) {
-  const item = (await libraryItems(chrome.storage.local)).find(entry => entry.id === id);
+  const item = (await libraryItems(chrome.storage.local, { id, tolerateDamage: !!markId })).find(entry => entry.id === id);
   const expectedUrl = item?.offline ? chrome.runtime.getURL('reader.html?library=' + id) : libraryLink(item?.url);
   const tab = await chrome.tabs.get(tabId);
   if (!expectedUrl || !tab.active || tab.incognito || tab.pendingUrl || tab.url !== expectedUrl) {
@@ -1550,7 +1552,8 @@ const queue = createReadingQueue({
       await chrome.storage.session.set({ queueSession: true });
       return true;
     },
-    broadcast: (view) => chrome.runtime.sendMessage({ type: 'queue-changed', queue: view }).catch(() => {}),
+    // Broadcasts reach private extension pages too. Only a checked get returns the list.
+    broadcast: () => chrome.runtime.sendMessage({ type: 'queue-changed' }).catch(() => {}),
   },
 });
 
@@ -1609,10 +1612,11 @@ async function addToQueue({ url, title, tabId, pdf }) {
 }
 
 async function queueMessage(msg, sender) {
+  // The queue is only for identifiable, regular extension documents.
+  if ((!sender.tab && !sender.documentId) || await privateSource(sender) !== false) return { code: 'private-queue' };
   switch (msg.action) {
     case 'get': return queue.get();
     case 'add':
-      if (await privateSource(sender)) return { code: 'private-queue' };
       if (Array.isArray(msg.items)) {
         const results = [];
         for (const item of msg.items.slice(0, 50)) results.push(await addToQueue(item ?? {}));
@@ -1622,7 +1626,12 @@ async function queueMessage(msg, sender) {
     case 'remove': return queue.remove(msg.id);
     case 'move': return queue.move(msg.id, msg.to);
     case 'retry': return queue.retry(msg.id);
-    case 'clear': return queue.clear(msg.which === 'all' ? 'all' : 'finished');
+    case 'clear':
+      if ('recoveryId' in msg || 'confirmed' in msg) {
+        if (msg.which !== 'all' || msg.confirmed !== true || !msg.recoveryId) return { code: 'confirmation-required' };
+        return queue.clearUnreadable(msg.recoveryId);
+      }
+      return queue.clear(msg.which === 'all' ? 'all' : 'finished');
     case 'play': return queue.play();
     case 'pause': return queue.pause();
     case 'stop': return queue.stop();
@@ -1663,9 +1672,9 @@ queue.recover().catch(queueFailed);
 async function migrateReadingData() {
   const storage = chrome.storage.local;
   if ((await storage.get('readingDataVersion')).readingDataVersion === 1) return;
-  await migratePositions(storage);
-  await migrateLibrary(storage);
-  await migrateCopies();
+  const results = await Promise.allSettled([migratePositions(storage), migrateLibrary(storage), migrateCopies()]);
+  const failure = results.find(result => result.status === 'rejected');
+  if (failure) throw failure.reason;
   await storage.set({ readingDataVersion: 1 });
 }
 migrateReadingData().catch(() => console.warn('Reading data upgrade incomplete. Tellry will retry on the next start.'));

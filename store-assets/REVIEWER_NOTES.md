@@ -1,4 +1,4 @@
-# Tellry 3.6.0 reviewer notes
+# Tellry 3.6.1 reviewer notes
 
 Tellry reads text aloud. No account, API key or paid service is needed for the main test.
 
@@ -7,7 +7,7 @@ Tellry reads text aloud. No account, API key or paid service is needed for the m
 3. Right-click the article, choose **Read screen region (OCR)** and drag over visible text. Tellry captures the visible tab, crops the region and recognises text locally. The selected voice reads the result. The screenshot stays on the device.
 4. Choose **Add page to reading queue** from the context menu. Tellry requests site access as needed to read queued pages in the background. Opening a linked PDF in Reader view may also request access to its site.
 
-5. In Reader view paste a short sample. Choose **Keep offline** and review the confirmation before saving. In the side panel choose **Library → Saved items**, then resume the sample. Under **Manage item**, remove the offline copy and then the item. This uses local extension storage and requires no site access. Library backup is a separate, optional JSON download that excludes the saved document text.
+5. In Reader view paste a short sample. Choose **Keep offline** and review the confirmation before saving. In the side panel choose **Library → Saved items**, then resume the sample. Under **Manage item**, remove the offline copy and then the item. This uses local extension storage and requires no site access. To test **Back up library**, save an item, choose a temporary password of at least 12 characters and download the file. Remove the test item and choose **Restore**. Enter the password and confirm the import. The backup excludes saved document text and API keys.
 
 6. Choose **Remember** in the popup. Start an article and stop halfway through. Check **Library → Continue listening**, then clear history in **Settings → Reading**. Saved Library items should remain. Choosing **Keep off** prevents automatic saves.
 7. In **Settings → Voices**, turn on **On-device only**. Use a downloaded voice to read the following sample offline in Reader view. “At dawn the tide turned. The little boats slipped past the pier into open water.”

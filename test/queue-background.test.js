@@ -19,6 +19,7 @@ function queueDatabase() {
     },
   };
   return {
+    values,
     open() {
       const request = { result: db };
       queueMicrotask(() => request.onsuccess());
@@ -27,8 +28,9 @@ function queueDatabase() {
   };
 }
 
-const { chrome, location, send, senders } = fakeChrome();
-const queue = (action, fields) => send({ type: 'queue', action, ...fields }, senders.options);
+const { chrome, location, send, senders, runtimeMessages } = fakeChrome();
+const regularOptions = { ...senders.options, tab: { id: 1, incognito: false } };
+const queue = (action, fields) => send({ type: 'queue', action, ...fields }, regularOptions);
 const article = 'https://news.example/article';
 const inbox = 'https://news.example/inbox';
 const starts = [];
@@ -82,6 +84,78 @@ test('queue checks the sender and each resolved tab before inspecting or storing
   assert.equal(results[1].ok, true);
   assert.deepEqual(probe.mock.calls.map(({ arguments: [call] }) => call.target.tabId), [9]);
   assert.deepEqual((await queue('get')).items.map(({ title, url }) => [title, url]), [[regular.title, article]]);
+});
+
+test('all queue actions reject private or vanished documents and broadcasts carry no queue data', async (t) => {
+  runtimeMessages.length = 0;
+  const { id } = await queue('add', { url: article });
+  await queue('play');
+  const before = await queue('get');
+  assert.equal(before.active, true);
+  const changes = runtimeMessages.filter((message) => message.type === 'queue-changed');
+  assert.ok(changes.length);
+  for (const change of changes) assert.deepEqual(change, { type: 'queue-changed' });
+  t.mock.method(chrome.runtime, 'getContexts', async ({ documentIds: [documentId] }) =>
+    documentId === 'closed' ? [] : [{ documentId, incognito: true }]);
+  for (const source of [
+    { url: chrome.runtime.getURL('popup.html') },
+    { ...senders.options, tab: { incognito: true } },
+    { url: chrome.runtime.getURL('popup.html'), documentId: 'private' },
+    { url: chrome.runtime.getURL('sidepanel.html'), documentId: 'closed' },
+  ]) {
+    for (const action of ['get', 'origins', 'check', 'add', 'remove', 'move', 'retry', 'clear', 'play', 'pause', 'stop', 'skip']) {
+      const msg = { type: 'queue', action, id, url: inbox, which: 'all', to: 0, incognito: false };
+      assert.deepEqual(await send(msg, source), { code: 'private-queue' }, action);
+    }
+  }
+  assert.deepEqual(await queue('get'), before);
+  assert.equal(starts.length, 1);
+  assert.deepEqual(controls, []);
+});
+
+test('a replacement saved after the error survives confirmation of the old copy', async () => {
+  const records = indexedDB.values;
+  await queue('add', { url: article });
+  const good = records.get('reading-queue');
+  records.set('reading-queue', { ...good, iv: '' });
+  const { recoveryId } = await queue('get');
+  assert.ok(recoveryId);
+  records.set('reading-queue', good);
+  assert.equal((await queue('clear', { which: 'all', confirmed: true, recoveryId })).code, 'queue-changed');
+  assert.equal((await queue('get')).items[0].url, article);
+});
+
+test('unreadable recovery requires a matching confirmed Clear all and never controls a player', async () => {
+  const records = indexedDB.values;
+  const key = 'reading-queue';
+  for (const missing of [false, true]) {
+    await queue('add', { url: article });
+    if (missing) records.delete('reading-device-key-v1');
+    else records.set(key, { ...records.get(key), ciphertext: 'broken' });
+    const broken = records.get(key);
+    const failure = await queue('get');
+    assert.equal(failure.code, 'queue-unreadable');
+    assert.ok(failure.recoveryId);
+    const reset = { which: 'all', confirmed: true, recoveryId: failure.recoveryId };
+    assert.equal((await queue('clear', { which: 'all' })).code, 'queue-unreadable');
+    assert.equal((await queue('clear', { ...reset, confirmed: false })).code, 'confirmation-required');
+    assert.equal((await queue('clear', { ...reset, which: 'finished' })).code, 'confirmation-required');
+    assert.equal((await queue('clear', { ...reset, recoveryId: 'stale' })).code, 'queue-changed');
+    assert.equal((await send({ type: 'queue', action: 'clear', ...reset },
+      { ...senders.options, tab: { incognito: true } })).code, 'private-queue');
+    assert.equal(records.get(key), broken);
+    runtimeMessages.length = 0;
+    assert.deepEqual(await queue('clear', reset), { ok: true });
+    assert.equal(records.get(key), undefined);
+    assert.equal(records.has('reading-device-key-v1'), !missing);
+    assert.deepEqual(runtimeMessages, [{ type: 'queue-changed' }]);
+    assert.deepEqual(await queue('get'), { active: false, current: null, items: [] });
+    assert.equal((await queue('add', { url: inbox })).ok, true);
+    assert.equal((await queue('clear', reset)).code, 'queue-changed');
+    assert.equal((await queue('get')).items[0].url, inbox);
+    await queue('clear', { which: 'all' });
+  }
+  assert.deepEqual(controls, []);
 });
 
 test('a pasted address belongs to the sending panel document even with another window open', async (t) => {

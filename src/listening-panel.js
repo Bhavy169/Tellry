@@ -1,7 +1,7 @@
 import { listeningClock } from './listening.js';
-import { libraryId, libraryItems, editLibrary, matchesLibrary, LIBRARY_KEY, progressId, openProgress, applyProgress } from './library.js';
+import { libraryId, libraryItems, resetUnreadableLibrary, editLibrary, matchesLibrary, LIBRARY_KEY, progressId, openProgress, applyProgress } from './library.js';
 import { libraryActions, openSaved } from './library-actions.js';
-import { eraseCopy } from './library-copies.js';
+import { clearCopies, eraseCopy } from './library-copies.js';
 
 const $ = selector => document.querySelector(selector);
 function node(tag, text, css) {
@@ -250,7 +250,7 @@ export function listeningPanel({ privateWindow, feedback, follow }) {
     card.append(bar, status);
     const tools = node('div', '', 'sp-tools');
     const canPlay = here || item.offline || item.url;
-    if (canPlay) tools.append(button(here && active?.playing ? 'Now playing' : item.completed ? 'Read again' : 'Resume',
+    if (canPlay && !item.progressUnavailable) tools.append(button(here && active?.playing ? 'Now playing' : item.completed ? 'Read again' : 'Resume',
       () => begin(item), 'btn small primary'));
     const fave = button(item.favourite ? 'Unfavourite' : 'Favourite', () => editLibrary(storage, item.id, 'favourite'));
     fave.setAttribute('aria-pressed', String(item.favourite));
@@ -266,6 +266,7 @@ export function listeningPanel({ privateWindow, feedback, follow }) {
       button('Remove', () => {
         if (confirm('Remove this library item, its offline copy, bookmarks and notes?')) return editLibrary(storage, item.id, 'remove', { erase: eraseCopy });
       }, 'btn small ghost'));
+    if (item.progressUnavailable) actions.querySelector('.sp-completion').disabled = true;
     card.append(tools, manage);
     for (const mark of item.marks) {
       const row = node('div', '', 'sp-mark');
@@ -285,14 +286,35 @@ export function listeningPanel({ privateWindow, feedback, follow }) {
   }
   function showPlace(item, bar, status) {
     bar.value = item.completed ? 1 : item.progress || 0;
-    status.textContent = item.completed ? 'Completed' : item.progress == null ? 'Unfinished' :
+    status.textContent = item.progressUnavailable ? 'Position unavailable. Back up your notes before removing and saving this item again.' :
+      item.completed ? 'Completed' : item.progress == null ? 'Unfinished' :
       Math.floor(item.progress * 100) + '% read' + (item.remaining != null ? ' · ≈ ' + listeningClock(item.remaining) + ' left' : '');
   }
   filter.onchange = renderLibrary;
   search.oninput = renderLibrary;
   shelf.onchange = renderLibrary;
   async function refresh() {
-    items = await libraryItems(storage);
+    const reset = $('#sp-library-reset');
+    reset.hidden = true;
+    reset.onclick = null;
+    try {
+      items = await libraryItems(storage, { tolerateDamage: true });
+    } catch (error) {
+      items = [];
+      renderLibrary();
+      const snapshot = error.unreadableLibrary;
+      if (snapshot) {
+        reset.hidden = false;
+        reset.onclick = async () => {
+          if (!confirm('Permanently delete the unreadable library, including all saved positions in it, notes, bookmarks and offline copies? You can then restore a backup file. Recent history and the queue stay separate.')) return;
+          try {
+            await resetUnreadableLibrary(storage, snapshot, clearCopies);
+            feedback('Library reset. Choose Restore to open a backup file.');
+          } catch (e) { report(e); }
+        };
+      }
+      throw error;
+    }
     saveButton();
     renderLibrary();
   }
@@ -300,8 +322,9 @@ export function listeningPanel({ privateWindow, feedback, follow }) {
   async function refreshPlace(id, stored) {
     const item = items.find(i => i.id === id);
     if (!item) return;
-    const place = await openProgress(id, stored);
-    if (!place) return;
+    if (item.progressUnavailable) return refresh();
+    const place = await openProgress(id, stored).catch(() => null);
+    if (!place) return refresh();
     const completed = item.completed;
     applyProgress(item, place);
     if (shelf.value === 'recent') return;
@@ -333,7 +356,7 @@ export function listeningPanel({ privateWindow, feedback, follow }) {
       }
       for (const [key, change] of Object.entries(changes)) {
         const id = progressId(key);
-        if (id && change.newValue !== undefined)
+        if (id)
           updates = updates.then(() => refreshPlace(id, change.newValue)).catch(report);
       }
     });

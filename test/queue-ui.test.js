@@ -16,8 +16,8 @@ const VIEW = { active: true, current: { id: 'a', phase: 'reading' }, items: ITEM
 // popup.html or the settings page's queue panel (options.html), with the extension faked: what's
 // sent to the service worker is recorded, answered by `answer`, and the queue's changes delivered as
 // Chrome would.
-async function page({ popup = false, view = VIEW, paused = false, canAdd = true, answer = () => ({ ok: true }) } = {}) {
-  const file = popup ? 'popup.html' : 'options.html';
+async function page({ popup = false, panel = false, privateWindow = false, view = VIEW, paused = false, canAdd = true, answer = () => ({ ok: true }) } = {}) {
+  const file = popup ? 'popup.html' : panel ? 'sidepanel.html' : 'options.html';
   const html = readFileSync(`src/${file}`, 'utf8');
   const dom = new JSDOM(html, { url: `chrome-extension://narro/${file}`, pretendToBeVisual: true });
   const { window } = dom;
@@ -44,21 +44,99 @@ async function page({ popup = false, view = VIEW, paused = false, canAdd = true,
   };
   const said = [];
   const opened = [];
-  const root = window.document.querySelector(popup ? '#queue' : '#section-queue');
+  const root = window.document.querySelector(popup ? '#queue' : panel ? '#panel-queue' : '#section-queue');
+  const views = [];
   // Before it's set up: every control in place, and the ones that do something disabled.
   const before = [...root.querySelectorAll('button')].filter((b) => !b.closest('.queue-list') && b.id !== 'queue-allow')
     .map((b) => [b.id || b.textContent.trim(), b.disabled]);
-  await setUpQueue(root, { mode: popup ? 'popup' : 'page', canAdd, send, setStatus: (text, error) => said.push([text, error]), openSettings: (section) => opened.push(section) });
+  await setUpQueue(root, {
+    mode: popup ? 'popup' : 'page', privateWindow, canAdd, send, onView: (next) => views.push(next),
+    setStatus: (text, error) => said.push([text, error]), openSettings: (section) => opened.push(section),
+  });
   const $ = (selector) => root.querySelector(selector);
   const rows = () => [...root.querySelectorAll('.queue-list .queue-item')].map((li) => ({
     title: li.querySelector('.queue-title').textContent,
     status: li.querySelector('.queue-status').textContent,
     buttons: [...li.querySelectorAll('button')].map((b) => `${b.getAttribute('aria-label')}${b.disabled ? ' (disabled)' : ''}`),
   }));
-  const changed = (next) => { for (const fn of listeners) fn({ type: 'queue-changed', queue: structuredClone(next) }); };
+  const changed = async (next) => {
+    view = next;
+    for (const fn of listeners) fn({ type: 'queue-changed' });
+    await settle();
+  };
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-  return { window, $, sent, said, asked, created, opened, before, rows, changed, settle, storageListeners };
+  return { window, $, sent, said, asked, created, opened, before, rows, changed, settle, storageListeners, views };
 }
+
+test('private queue views never read, subscribe, request access or send controls', async () => {
+  for (const popup of [true, false]) {
+    const p = await page({ popup, privateWindow: true });
+    await p.changed(VIEW);
+    assert.equal(p.storageListeners.length, 0);
+    assert.deepEqual(p.rows(), []);
+    assert.match(p.$(popup ? '#queue-count' : '.queue-message').textContent, /Incognito/);
+    for (const button of p.$('.queue-list').closest(popup ? '#queue' : '#section-queue').querySelectorAll('button')) {
+      assert.equal(button.disabled, true);
+      button.click();
+    }
+    assert.deepEqual(p.sent, []);
+    assert.deepEqual(p.asked, []);
+    p.window.close();
+  }
+});
+
+test('the panel badge shares the guarded view and drops stale items after a denial', async () => {
+  const hidden = await page({ panel: true, privateWindow: true });
+  await hidden.changed(VIEW);
+  assert.deepEqual(hidden.sent, []);
+  assert.ok(hidden.$('#sp-queue-add-tab').disabled);
+  assert.deepEqual(hidden.views.map((view) => view.items.length), [0]);
+  const panel = await page({ panel: true });
+  assert.deepEqual(panel.views, [VIEW]);
+  await panel.changed({ code: 'private-queue' });
+  assert.deepEqual(panel.rows(), []);
+  assert.ok(panel.$('#sp-queue-add-tab').disabled);
+  const count = panel.sent.length;
+  await panel.changed(VIEW);
+  assert.equal(panel.sent.length, count);
+  assert.deepEqual(panel.views.at(-1).items, []);
+});
+
+test('only an unreadable queue offers a confirmed discard, then normal controls return', async () => {
+  const failed = { code: 'queue-unreadable', error: 'Cannot read the saved queue.', recoveryId: 'copy' };
+  const p = await page();
+  await p.changed(failed);
+  assert.deepEqual(p.rows(), []);
+  assert.equal(p.$('.queue-empty').hidden, true);
+  assert.equal(p.$('.queue-message').textContent, failed.error);
+  assert.equal(p.$('#queue-access').hidden, true);
+  for (const id of ['queue-url', 'queue-play', 'queue-clear-finished']) assert.ok(p.$('#' + id).disabled);
+  const clear = p.$('#queue-clear-all');
+  assert.equal(clear.disabled, false);
+  p.window.confirm = () => false;
+  clear.click();
+  assert.equal(p.sent.at(-1).action, 'get');
+  p.window.confirm = (warning) => /permanently delete/i.test(warning);
+  clear.click();
+  assert.deepEqual(p.sent.at(-1), { action: 'clear', which: 'all', confirmed: true, recoveryId: 'copy' });
+  await p.changed({ active: false, current: null, items: [] });
+  assert.equal(p.$('.queue-empty').hidden, false);
+  assert.equal(p.$('.queue-message').textContent, '');
+  assert.equal(p.$('#queue-url').disabled, false);
+  await p.changed(VIEW);
+  p.window.confirm = () => assert.fail('normal queue semantics');
+  clear.click();
+  assert.deepEqual(p.sent.at(-1), { action: 'clear', which: 'all' });
+  await p.changed({ error: 'Storage offline' });
+  assert.equal(clear.disabled, true);
+  assert.equal(p.$('.queue-message').textContent, 'Storage offline');
+  const popup = await page({ popup: true, view: failed });
+  assert.equal(popup.$('#queue-count').textContent, 'Queue unreadable');
+  assert.ok(popup.$('.queue-empty').textContent.includes(failed.error));
+  assert.match(popup.$('.queue-empty').textContent, /settings/);
+  popup.$('#queue-manage').click();
+  assert.deepEqual(popup.opened, ['queue']);
+});
 
 test('how each page in the queue stands, in words', () => {
   assert.equal(itemStatus(ITEMS[0], VIEW), 'Reading');
@@ -114,7 +192,7 @@ test('opening has its own Pause and Resume controls, independent of another play
     assert.equal(p.rows()[0].status, 'Opening…');
     button.click();
     assert.deepEqual(p.sent.at(-1), { action: 'pause' });
-    p.changed({ ...VIEW, active: false, current: { ...current, paused: true } });
+    await p.changed({ ...VIEW, active: false, current: { ...current, paused: true } });
     for (const listener of p.storageListeners) listener({ readerState: { newValue: undefined } }, 'session');
     assert.equal(label(), popup ? 'Resume the queue' : 'Resume');
     assert.equal(p.rows()[0].status, 'Paused');
@@ -134,12 +212,12 @@ test('moving and removing with the keyboard keeps your place in the list', async
   await p.settle();
   assert.deepEqual(p.sent.at(-1), { action: 'move', id: 'b', to: 2 });
   const order = (ids) => ({ ...VIEW, items: ids.map((id) => ITEMS.find((item) => item.id === id)) });
-  p.changed(order(['a', 'c', 'b', 'd', 'e']));
+  await p.changed(order(['a', 'c', 'b', 'd', 'e']));
   assert.equal(p.window.document.activeElement, button('b', 'down'), 'still on the moved page, to move it again');
-  p.changed(order(['a', 'c', 'd', 'e', 'b']));
+  await p.changed(order(['a', 'c', 'd', 'e', 'b']));
   assert.equal(p.window.document.activeElement, button('b', 'up'), 'at the end it can only go up');
   button('b', 'remove').focus();
-  p.changed(order(['a', 'c', 'd', 'e']));
+  await p.changed(order(['a', 'c', 'd', 'e']));
   assert.equal(p.window.document.activeElement, button('e', 'remove'), 'removed: on the page now in its place');
   button('a', 'up').click(); // disabled: nothing happens
   await p.settle();
@@ -189,7 +267,7 @@ test("the popup's row adds the page in the tab, and plays or skips the queue", a
   p.$('#queue-toggle').click();
   await p.settle();
   assert.deepEqual(p.sent.at(-1), { action: 'play' });
-  p.changed({ active: true, current: { id: 'b', phase: 'reading' }, items: ITEMS.slice(1) });
+  await p.changed({ active: true, current: { id: 'b', phase: 'reading' }, items: ITEMS.slice(1) });
   assert.equal(p.$('#queue-toggle').getAttribute('aria-label'), 'Pause the queue');
   assert.equal(p.$('#queue-count').textContent, 'Reading · none after this · 1 needs access');
   p.$('#queue-toggle').click();

@@ -1,4 +1,4 @@
-# Tellry 3.6.0 — Chrome Web Store submission guide
+# Tellry 3.6.1 — Chrome Web Store submission guide
 
 Proposed listing and disclosures for manual review. See the [reviewer notes](REVIEWER_NOTES.md) for a no-account test path.
 
@@ -92,13 +92,13 @@ In-browser speech and OCR run locally. Cloud voices, online system voices and cu
 
 Chrome sync is off by default. It can send preferences to Google, with saved server details and usage counts each optional. Keys require a separate, passphrase-encrypted upload. Reading positions, queue entries, transcripts and documents stay out of sync. Tellry has no analytics and does not sell data or use it for advertising.
 
-Compare the dashboard’s current **User activity** definition with listening counts and optional usage sync. Document the decision before submission. Saved titles, URLs, progress, collections, bookmarks and notes stay local. Reader keeps extracted document text in IndexedDB only after confirmation. An optional plain-text library backup excludes offline text. Check the dashboard categories against these features and verify the public policy describes both retention and deletion before uploading.
+Compare the dashboard’s current **User activity** definition with listening counts and optional usage sync. Document the decision before submission. Saved titles, URLs, progress, collections, bookmarks and notes stay local. Reader keeps extracted document text in IndexedDB only after confirmation. Optional Library backups use a separate password by default. Plain JSON requires confirmation. Both exclude offline text and API keys. Check the dashboard categories against these features and verify the public policy describes both retention and deletion before uploading.
 
 ## Manual submission checklist
 
 Publishing a GitHub release does not upload or submit anything to the Chrome Web Store.
 
-1. Download the matching ZIP and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/jayjay181818/Tellry/releases). Compare the ZIP’s SHA-256 and run `gh attestation verify tellry-3.5.0.zip --repo jayjay181818/Tellry` for this version. Use the verified ZIP unchanged.
+1. Download the matching ZIP and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/jayjay181818/Tellry/releases). Compare the ZIP’s SHA-256 and run `gh attestation verify tellry-3.6.1.zip --repo jayjay181818/Tellry` for this version. Use the verified ZIP unchanged.
 2. Check that the [public privacy policy](https://jayjay181818.github.io/Tellry/privacy.html) reflects the package. Review the listing, screenshots, permission justifications, disclosures and certifications together.
 3. Upload the verified ZIP as a draft, include the [reviewer notes](REVIEWER_NOTES.md) and submit for review manually.
 

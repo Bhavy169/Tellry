@@ -4,13 +4,13 @@
 // Play, Skip and Stop, a page added by its address, the access pages wait for, and clearing.
 //
 // The queue lives in the service worker (background.js, reading-queue.js): every change comes back
-// as a 'queue-changed' message, and both views are drawn from that. Each control is in the page from
+// as a 'queue-changed' notice. Only regular views request the updated list. Each control is in the page from
 // the start, disabled until it's set up, so nothing moves as the page opens.
 import { icon } from './ui.js';
 
 /** What to say when a page couldn't be added (`code` from the service worker). */
 export const ADD_PROBLEMS = {
-  'private-queue': "You can't add pages to the reading queue in Incognito.",
+  'private-queue': 'The reading queue is unavailable in Incognito.',
   duplicate: 'That page is already waiting in the queue.',
   'invalid-url': 'Tellry can queue web pages only: addresses starting https:// or http://.',
   'queue-full': 'The queue is full. Clear finished pages to make room.',
@@ -118,17 +118,30 @@ const ACTION_ICONS = {
  * Resolves once the queue is drawn.
  */
 export async function setUpQueue(root, {
-  mode = 'page', canAdd = true, privateWindow = false, setStatus = () => {}, openSettings = () => {},
+  mode = 'page', canAdd = true, privateWindow = false, setStatus = () => {}, openSettings = () => {}, onView = () => {},
   send = (message) => chrome.runtime.sendMessage({ type: 'queue', ...message }), readerStateKey = 'readerState',
 } = {}) {
   const popup = mode === 'popup';
   const $ = (selector) => root.querySelector(selector);
   const doc = root.ownerDocument;
-  let view = { active: false, current: null, items: [] };
+  let view;
+  let recoveryId;
+  let generation = 0;
   let paused = false;
   let origins = []; // site access the waiting pages need, kept for the Allow button's click
 
-  const ask = (message) => send(message).catch((error) => ({ error: error.message }));
+  const ask = async (message) => {
+    const request = generation;
+    const result = await send(message).catch((error) => ({ error: error.message }));
+    // An add can also be refused because its target tab is private.
+    if (message.action !== 'add' && result?.code === 'private-queue') {
+      privateWindow = true;
+      unavailable(ADD_PROBLEMS['private-queue']);
+    } else if (request === generation && result?.code === 'queue-unreadable') {
+      unavailable(result.error, result.recoveryId);
+    }
+    return result;
+  };
 
   // A message: the popup's status line, or the line beside the list.
   const say = (text, isError = false) => {
@@ -140,6 +153,65 @@ export async function setUpQueue(root, {
 
   // --- The list (both) --------------------------------------------------------------------------
   const list = $('.queue-list');
+  const empty = $('.queue-empty');
+  const emptyText = empty.textContent;
+  const addControls = popup ? [$('#queue-add')]
+    : [$('#queue-url'), $('#queue-add-form button[type="submit"]'), $('#sp-queue-add-tab')].filter(Boolean);
+
+  function unavailable(message, id) {
+    generation++;
+    view = null;
+    recoveryId = id;
+    origins = [];
+    list.replaceChildren();
+    for (const control of root.querySelectorAll('button, input')) control.disabled = true;
+    if (popup) {
+      $('#queue-count').textContent = privateWindow ? 'Incognito' : id ? 'Queue unreadable' : 'Queue unavailable';
+      empty.textContent = id ? message + ' Open the reading queue in settings to clear the unreadable copy.' : message;
+      empty.hidden = false;
+      $('#queue-manage').disabled = !id;
+      $('#queue-add').title = message;
+    } else {
+      empty.hidden = true;
+      $('#queue-access').hidden = true;
+      $('#queue-access-text').textContent = '';
+      $('#queue-clear-all').disabled = !id;
+      say(message, true);
+    }
+    onView({ active: false, current: null, items: [] });
+  }
+
+  // Don't even subscribe to changes or read the player's state in private views.
+  privateWindow ||= !!chrome.extension?.inIncognitoContext;
+  if (privateWindow) {
+    unavailable(ADD_PROBLEMS['private-queue']);
+    return;
+  }
+
+  async function refresh() {
+    if (privateWindow) return;
+    const request = ++generation;
+    const got = await ask({ action: 'get' });
+    if (request !== generation) return;
+    if (!Array.isArray(got?.items)) {
+      return unavailable(got?.error || 'The reading queue is unavailable. Try again later.');
+    }
+    if (view === null && !popup) say('');
+    recoveryId = undefined;
+    view = got;
+    empty.textContent = emptyText;
+    for (const control of addControls) control.disabled = popup && !canAdd;
+    if (popup) {
+      $('#queue-manage').disabled = false;
+      $('#queue-add').title = canAdd ? '' : "Chrome doesn't let extensions read this page.";
+    } else {
+      $('#queue-allow').disabled = false;
+      drawAccess();
+    }
+    draw();
+    onView(view);
+  }
+
   function itemRow(item, index) {
     const li = doc.createElement('li');
     li.className = 'queue-item';
@@ -227,17 +299,19 @@ export async function setUpQueue(root, {
     $('#queue-stop').disabled = !view.active;
     $('#queue-clear-finished').disabled = !view.items.some((item) => ['done', 'skipped', 'failed'].includes(item.status) && item.id !== view.current?.id);
     $('#queue-clear-all').disabled = !view.items.length;
-    drawAccess();
   }
 
   async function drawAccess() {
+    const request = generation;
     const asked = await ask({ action: 'origins' });
+    if (request !== generation || !view) return;
     origins = Array.isArray(asked?.origins) ? asked.origins : [];
     $('#queue-access').hidden = !origins.length;
     if (origins.length) $('#queue-access-text').textContent = `Pages waiting on ${sitesText(origins)} need your permission for Tellry to read them.`;
   }
 
   const draw = () => {
+    if (!view) return;
     drawList();
     if (popup) drawRow();
     else drawControls();
@@ -267,8 +341,6 @@ export async function setUpQueue(root, {
     $('#queue-skip').addEventListener('click', () => control('skip'));
     $('#queue-manage').addEventListener('click', () => openSettings('queue'));
     const add = $('#queue-add');
-    add.disabled = privateWindow || !canAdd;
-    if (add.disabled) add.title = privateWindow ? ADD_PROBLEMS['private-queue'] : "Chrome doesn't let extensions read this page.";
     add.addEventListener('click', async () => {
       if (add.disabled) return;
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
@@ -282,11 +354,22 @@ export async function setUpQueue(root, {
     $('#queue-play').addEventListener('click', toggle);
     $('#queue-skip-page').addEventListener('click', () => control('skip'));
     $('#queue-stop').addEventListener('click', () => control('stop'));
-    $('#queue-clear-finished').addEventListener('click', () => ask({ action: 'clear', which: 'finished' }));
-    $('#queue-clear-all').addEventListener('click', () => ask({ action: 'clear', which: 'all' }));
+    const clear = async (which) => {
+      const message = { action: 'clear', which };
+      if (recoveryId) {
+        if (which !== 'all' || !doc.defaultView.confirm('Permanently delete the unreadable reading queue? This cannot be undone.')) return;
+        Object.assign(message, { confirmed: true, recoveryId });
+      } else if (!view) return;
+      const request = generation;
+      const result = await ask(message);
+      if (message.recoveryId && request === generation && (result?.ok || result?.code === 'queue-changed')) return refresh();
+      if (result?.error) say(result.error, true);
+    };
+    $('#queue-clear-finished').addEventListener('click', () => clear('finished'));
+    $('#queue-clear-all').addEventListener('click', () => clear('all'));
     $('#queue-add-form').addEventListener('submit', async (event) => {
       event.preventDefault();
-      if (privateWindow) return say(ADD_PROBLEMS['private-queue'], true);
+      if (!view) return;
       const input = $('#queue-url');
       const result = await ask({ action: 'add', url: input.value.trim() });
       if (result?.ok) {
@@ -294,12 +377,6 @@ export async function setUpQueue(root, {
         say('Added.');
       } else say(addProblem(result), true);
     });
-    $('#queue-add-form button[type="submit"]').disabled = privateWindow;
-    $('#queue-url').disabled = privateWindow;
-    if (privateWindow) {
-      $('.queue-empty').textContent = 'Nothing in the queue yet.';
-      say(ADD_PROBLEMS['private-queue']);
-    }
     // Asked for on the click itself, before anything is awaited: Chrome allows it only then.
     $('#queue-allow').addEventListener('click', () => {
       if (!origins.length) return;
@@ -311,9 +388,7 @@ export async function setUpQueue(root, {
   }
 
   chrome.runtime.onMessage.addListener((message) => {
-    if (message?.type !== 'queue-changed' || !message.queue) return;
-    view = message.queue;
-    draw();
+    if (message?.type === 'queue-changed') refresh();
   });
   // The player can also pause on the page, independently of the queue's Pause button.
   const readPaused = (state) => state?.status === 'paused';
@@ -323,7 +398,5 @@ export async function setUpQueue(root, {
     draw();
   });
   paused = readPaused((await chrome.storage.session.get(readerStateKey).catch(() => ({})))[readerStateKey]);
-  const got = await ask({ action: 'get' });
-  if (got && Array.isArray(got.items)) view = got;
-  draw();
+  await refresh();
 }

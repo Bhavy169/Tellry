@@ -10,7 +10,7 @@ import { localDocId } from '../src/reader-doc.js';
 
 const extension = copyExtension(process.argv[2] || 'dist');
 const userDataDir = mkdtempSync(join(tmpdir(), 'tl-privacy-'));
-const launch = () => launchWithExtension(extension, { extension, userDataDir });
+const launch = () => launchWithExtension(extension, { extension, userDataDir, allowInstall: true });
 const server = await startServer({ '/private-check': { body: '<title>PrivateCanary</title><main>' +
   '<p>This synthetic document stays inside the test browser.</p>'.repeat(35) + '</main>' } });
 let run;
@@ -64,7 +64,7 @@ try {
   console.log('Synthetic legacy profile prepared');
   await run.close();
   run = await launch();
-  const settings = await openSettings(run.browser, run.id, null, { query: '#reading' });
+  let settings = await openSettings(run.browser, run.id, null, { query: '#reading' });
   await until(async () => (await inspect(settings, id)).local.readingDataVersion === 1, 'migration');
   const migrated = await inspect(settings, id);
   for (const item of [migrated.local.positions, migrated.local.listeningLibrary, migrated.copy, migrated.queue]) {
@@ -97,15 +97,36 @@ try {
   if (process.argv.includes('--incognito')) {
     const manager = await run.browser.newPage();
     await manager.goto('chrome://extensions/?id=' + run.id);
-    const toggle = await manager.waitForSelector('pierce/#allow-incognito');
-    await toggle.click();
-    await until(async () => settings.evaluate(() => chrome.extension.isAllowedIncognitoAccess()).catch(() => false), 'Incognito enabled');
-    const context = await run.browser.createBrowserContext();
-    const tab = await context.newPage();
+    const toggle = await manager.waitForSelector('pierce/#allow-incognito', { visible: true });
+    await toggle.evaluate(el => (el.shadowRoot?.querySelector('cr-toggle') || el).click());
+    await until(() => manager.$eval('pierce/#allow-incognito', el => el.checked || el.shadowRoot?.querySelector('cr-toggle')?.checked).catch(() => false), 'Incognito switch on');
+    // Changing Incognito access reloads the extension and invalidates old pages.
+    await run.close();
+    run = await launch();
+    settings = await openSettings(run.browser, run.id);
+    assert.equal(await settings.evaluate(() => chrome.extension.isAllowedIncognitoAccess()), true);
     const address = server.origin + '/private-check';
-    await tab.goto(address);
-    const tabId = await settings.evaluate(async url => (await chrome.tabs.query({ url })).find(t => t.incognito)?.id, address);
+    const win = await settings.evaluate(url => chrome.windows.create({ incognito: true, url }), address);
+    const tabId = win.tabs[0].id;
+    assert.equal(win.tabs[0].incognito, true);
+    await until(() => settings.evaluate(async id => (await chrome.tabs.get(id)).status === 'complete', tabId), 'private page');
     assert.ok(tabId);
+    const cdp = await run.browser.target().createCDPSession();
+    const { targetInfos } = await cdp.send('Target.getTargets', { filter: [{ type: 'tab' }] });
+    const targetId = targetInfos.find(info => info.url === address)?.targetId;
+    assert.ok(targetId);
+    await cdp.send('Extensions.triggerAction', { id: run.id, targetId });
+    const target = await run.browser.waitForTarget(t => t.url().endsWith('/popup.html'), { timeout: 10000 });
+    const popup = (await target.page()) ?? await target.asPage();
+    await popup.waitForFunction(() => document.querySelector('#queue-count')?.textContent === 'Incognito', { timeout: 5000 });
+    assert.equal(await popup.$eval('#queue-toggle', b => b.disabled), true);
+    assert.doesNotMatch(await popup.content(), /QueueCanary/);
+    for (const action of ['get', 'play', 'clear']) {
+      const blocked = await popup.evaluate(action => chrome.runtime.sendMessage({ type: 'queue', action, which: 'all' }), action);
+      assert.equal(blocked?.code, 'private-queue', action);
+    }
+    console.log('PASS: Incognito toolbar popup cannot see, play or clear the regular queue.');
+    await settings.bringToFront();
     const send = m => settings.evaluate(m => chrome.runtime.sendMessage(m), { ...m, tabId });
     assert.equal((await send({type: 'queue', action: 'add'})).code, 'private-queue');
     assert.equal((await send({type: 'export-quote'})).code, 'private-export');
@@ -114,11 +135,44 @@ try {
     await settings.waitForFunction(async () => (await chrome.storage.session.get('readerState')).readerState?.title === 'Private page');
     const raw = await settings.evaluate(() => chrome.storage.session.get(null));
     assert.doesNotMatch(JSON.stringify(raw), /PrivateCanary|private-check/);
-    await context.close();
+    await settings.evaluate(id => chrome.windows.remove(id), win.id);
     assert.equal((await inspect(settings, id)).local.positions, undefined);
     assert.doesNotMatch(JSON.stringify(await send({ type: 'queue', action: 'get' })), /PrivateCanary|private-check/);
     console.log('PASS: private window plays with a masked title. No saved history, queue addition or audio export.');
   }
+  // Lose only this throwaway profile's reading key. Both resets should
+  // require confirmation and neither may clear the other collection.
+  await settings.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open('narro-state');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction('kv', 'readwrite');
+      tx.objectStore('kv').delete('reading-device-key-v1');
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onabort = () => reject(tx.error);
+    };
+  }));
+  const recovery = await view('sidepanel.html');
+  await recovery.click('#tab-recent');
+  await recovery.select('#sp-shelf', 'saved');
+  await recovery.waitForSelector('#sp-library-reset', { visible: true });
+  recovery.once('dialog', d => d.dismiss());
+  await recovery.click('#sp-library-reset');
+  assert.deepEqual((await inspect(settings, id)).copy, migrated.copy);
+  recovery.once('dialog', d => d.accept());
+  await recovery.click('#sp-library-reset');
+  await until(async () => !(await inspect(settings, id)).local.listeningLibrary, 'Library reset');
+  const remaining = await inspect(settings, id);
+  assert.equal(remaining.copy, undefined);
+  assert.deepEqual(remaining.queue, migrated.queue);
+  await recovery.click('#tab-queue');
+  await recovery.waitForSelector('#queue-clear-all:enabled', { visible: true });
+  recovery.once('dialog', d => d.accept());
+  await recovery.click('#queue-clear-all');
+  await until(async () => !(await inspect(settings, id)).queue, 'Queue reset');
+  assert.equal((await inspect(settings, id)).local.settings.engine, 'localServer');
+  console.log('PASS: a lost reading key offers separate confirmed resets and preserves settings.');
 } finally {
   await run?.close();
   await server.close();

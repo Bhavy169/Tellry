@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkedCopy } from '../src/library-copies.js';
-import { editLibrary, libraryId, matchesLibrary, progressWriter, LIBRARY_KEY, libraryItems, migrateLibrary, progressId } from '../src/library.js';
+import { editLibrary, libraryId, matchesLibrary, progressWriter, LIBRARY_KEY, libraryMetadata, resetUnreadableLibrary, libraryItems, migrateLibrary, progressId } from '../src/library.js';
 import { makeLibraryBackup, parseLibraryBackup } from '../src/library-backup.js';
 import { fakeArea } from './helpers/fake-storage.js';
 import { isSealed, readingCipher } from '../src/reading-crypto.js';
@@ -11,8 +11,8 @@ import { withLock } from '../src/locks.js';
 function fixture() {
   const storage = fakeArea();
   const get = storage.get;
-  storage.reads = 0;
-  storage.get = keys => { storage.reads++; return get(keys); };
+  storage.reads = storage.metadataReads = 0;
+  storage.get = keys => { storage.reads++; if (keys === LIBRARY_KEY) storage.metadataReads++; return get(keys); };
   const progress = progressWriter(storage, storage.onChanged);
   return { storage, progress, first: async () => (await libraryItems(storage))[0] };
 }
@@ -39,7 +39,7 @@ test('failed writes and erases leave a recoverable item, and removing only the c
   const fail = async () => { throw new Error('Storage full'); };
   await assert.rejects(editLibrary(storage, id, 'keep', { write: fail }), /Storage full/);
   assert.equal((await first()).offline, undefined);
-  await editLibrary(storage, id, 'keep', { write: async () => assert.equal((await first()).offline, true) });
+  await editLibrary(storage, id, 'keep', { write: async () => assert.equal((await libraryMetadata(storage))[0].offline, true) });
   await assert.rejects(editLibrary(storage, id, 'remove', { erase: fail }), /Storage full/);
   assert.equal((await first()).offline, true);
   await editLibrary(storage, id, 'discard', { erase: async key => assert.equal(key, id) });
@@ -70,7 +70,8 @@ test('a long session does not reread metadata for unsaved pages or accumulate an
   const count = 2880;
   const entry = i => ({ index: i, sentence: i.toString(36), progress: i / count, remaining: (count - i) * 10 });
   for (let i = 0; i < count; i++) await progress(key, false, entry(i));
-  assert.equal(storage.reads, 1);
+  assert.equal(storage.metadataReads, 1);
+  assert.equal(storage.reads, count); // Only the small position key after the first lookup.
   assert.equal((await first()), undefined);
   await editLibrary(storage, id, 'save', { title: 'Walk' });
   for (let i = 0; i < count; i++) await progress(key, false, entry(i));
@@ -111,7 +112,7 @@ test('migration is read-only until requested, retries after interruption, and pr
   Object.assign(legacy[0], { anchor: { index: 2, sentence: 'anchor2' }, progress: 0.02, remaining: 98, offline: true });
   legacy[0].marks.push({ id: crypto.randomUUID(), name: 'Turn', note: 'Private note', index: 1, sentence: 'xyz' });
   const storage = fakeArea({ [LIBRARY_KEY]: legacy });
-  assert.deepEqual(await withLock(LIBRARY_KEY, () => libraryItems(storage)), legacy);
+  assert.deepEqual(await withLock(LIBRARY_KEY, () => libraryMetadata(storage)), legacy);
   assert.equal(storage.writes(), 0);
   const interrupted = { ...storage, set: async () => { throw new Error('Interrupted'); } };
   await assert.rejects(migrateLibrary(interrupted), /Interrupted/);
@@ -183,4 +184,68 @@ test('separate writers, metadata edits, deletion with late events and re-saving 
   assert.deepEqual(await libraryItems(storage), []);
   await editLibrary(storage, id, 'save');
   assert.equal((await first()).anchor, undefined);
+});
+
+test('a save can precede delivery of the metadata change to another writer', async () => {
+  const { storage, first } = fixture();
+  const delayed = progressWriter(storage, { addListener() {} });
+  const key = 'reader:delayed';
+  assert.equal(await delayed(key, false, place(2)), false);
+  await editLibrary(storage, await libraryId(key), 'save');
+  assert.equal(await delayed(key, false, place(3)), true);
+  assert.equal((await first()).anchor.index, 3);
+  assert.equal(await delayed(key, true), true);
+});
+
+test('unreadable progress stays isolated, can be backed up without a position and removed', async () => {
+  const { storage } = fixture();
+  const bad = await libraryId('reader:bad'), good = await libraryId('reader:good');
+  for (const id of [bad, good]) await editLibrary(storage, id, 'save', { title: id, entry: place(4) });
+  const key = LIBRARY_KEY + ':' + bad;
+  await storage.set({ [key]: { ...storage.peek(key), iv: '' } });
+  const damaged = storage.peek(key);
+  await assert.rejects(libraryItems(storage));
+  assert.equal((await libraryItems(storage, { id: good }))[0].anchor.index, 4);
+  const view = await libraryItems(storage, { tolerateDamage: true });
+  assert.equal(view.find(item => item.id === bad).progressUnavailable, true);
+  const backup = parseLibraryBackup(makeLibraryBackup(view));
+  assert.equal(backup.length, 2);
+  assert.equal(backup.find(item => item.id === bad).anchor, undefined);
+  assert.equal(backup.find(item => item.id === good).anchor.index, 4);
+  await editLibrary(storage, good, 'favourite');
+  assert.deepEqual(storage.peek(key), damaged);
+  await storage.remove(key);
+  assert.equal((await libraryItems(storage, { tolerateDamage: true })).length, 2);
+  await editLibrary(storage, bad, 'remove');
+  assert.equal((await libraryItems(storage))[0].id, good);
+});
+
+test('a library read and a simultaneous removal see coherent snapshots', async () => {
+  const { storage } = fixture();
+  const id = await libraryId('reader:race');
+  await editLibrary(storage, id, 'save', { entry: place(1) });
+  const [snapshot] = await Promise.all([libraryItems(storage), editLibrary(storage, id, 'remove')]);
+  assert.equal(snapshot[0].anchor.index, 1);
+  assert.deepEqual(await libraryItems(storage), []);
+});
+
+test('reset is limited to the confirmed unreadable library, including its progress and offline copies', async () => {
+  const { storage } = fixture();
+  const id = await libraryId('reader:lost');
+  await editLibrary(storage, id, 'save', { entry: place(1) });
+  const healthy = storage.peek(LIBRARY_KEY);
+  const broken = { ...healthy, iv: '' };
+  await storage.set({ [LIBRARY_KEY]: broken, positions: 'keep' });
+  const failure = await libraryItems(storage).catch(e => e);
+  let cleared = 0;
+  const reset = () => resetUnreadableLibrary(storage, failure.unreadableLibrary, async () => cleared++);
+  await storage.set({ [LIBRARY_KEY]: { ...broken, ciphertext: 'changed' } });
+  await assert.rejects(reset());
+  await storage.set({ [LIBRARY_KEY]: healthy });
+  await assert.rejects(reset());
+  assert.equal(cleared, 0);
+  await storage.set({ [LIBRARY_KEY]: broken });
+  await reset();
+  assert.equal(cleared, 1);
+  assert.deepEqual(await storage.get(), { positions: 'keep' });
 });
