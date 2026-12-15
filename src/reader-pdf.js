@@ -12,6 +12,7 @@
 // when Chrome allows Tellry file URLs ("Allow access to file URLs" on its details page). Otherwise a
 // PDF on this computer is chosen with the picker, which needs neither.
 import { limitPdfBlocks, pdfBlocks } from './doc-formats.js';
+import { arrangePdf, PDF_DEFAULTS, PDF_ORIGINAL } from './pdf-reading.js';
 import { serverTransport } from './server-transport.js';
 import { formatProblem, isPdfFileHint, readLocalFile, readPastedText } from './reader-files.js';
 
@@ -118,6 +119,52 @@ export function setUpPdf(
   let readMode = ['toggle', 'pick'].includes(read) ? read : '';
   let ocrTarget = null; // For mixed PDFs also keep the native blocks and pages to recognise.
   let ocrController = null;
+  let layoutDoc;
+  const layoutButton = $('#pdf-settings');
+  const dialog = $('#pdf-layout');
+  const form = $('#pdf-layout-form');
+  if (layoutButton) {
+    const warning = form.querySelector('[role=alert]');
+    layoutButton.onclick = () => {
+      warning.hidden = true;
+      for (const [key, value] of Object.entries(layoutDoc.choices)) {
+        form.elements[key][key === 'order' ? 'value' : 'checked'] = value;
+      }
+      dialog.showModal();
+    };
+    $('#pdf-dismiss').onclick = () => dialog.close();
+    $('#pdf-restore').onclick = () => applyLayout(PDF_ORIGINAL);
+    form.onsubmit = event => {
+      event.preventDefault();
+      const values = new FormData(form);
+      applyLayout({ order: values.get('order'), margins: values.has('margins'), notes: values.has('notes'),
+        citations: values.has('citations'), references: values.has('references') });
+    };
+    async function applyLayout(choices) {
+      if (requestId || ocrController || form.inert) return;
+      form.inert = true;
+      try {
+        const { layouts, title, url, source, ocr } = layoutDoc;
+        const result = arrangePdf(layouts, choices);
+        const native = pdfBlocks(result);
+        const updated = ocr ? insertOcr({ native, emptyPageNumbers: result.emptyPageNumbers }, ocr) : native;
+        if (!updated.blocks.length) throw new Error('No text remains. Try skipping fewer items.');
+        loading(true);
+        document.dispatchEvent(new Event('tellry-replace-text'));
+        await show({ title, url, ...updated }, { source });
+        if (ocrTarget?.native) ocrTarget.native = native;
+        layoutDoc.choices = choices;
+        dialog.close();
+        layoutButton.focus();
+      } catch (error) {
+        warning.textContent = error.message;
+        warning.hidden = false;
+      } finally {
+        loading(false);
+        form.inert = false;
+      }
+    }
+  }
 
   panel.hidden = false;
   const idle = (message) => {
@@ -131,6 +178,8 @@ export function setUpPdf(
   const problem = (result) => idle(pdfProblem(result));
   function busy(text, kind = 'pdf') {
     cancel();
+    layoutDoc = null;
+    if (layoutButton) layoutButton.hidden = true;
     requestId = crypto.randomUUID();
     requestKind = kind;
     activeAbort = new AbortController();
@@ -164,13 +213,14 @@ export function setUpPdf(
     ocrTarget = chosenFile
       ? { kind: 'file', file: chosenFile, title, shownUrl, source }
       : { kind: 'url', url: address, title, shownUrl, source };
-    const result = await send({ type: 'pdf-read', url: address, requestId: id }).catch((error) => ({ error: error.message }));
+    const result = await send({ type: 'pdf-read', url: address, requestId: id, readerLayout: true }).catch((error) => ({ error: error.message }));
     if (requestId !== id) return 'replaced';
     if (!result || result.error) {
       problem(result ?? {});
       if (result?.code === 'no-text' && ocrBox && ocrTarget) ocrBox.hidden = false;
       return result?.code ?? 'failed';
     }
+    if (result.layouts) Object.assign(result, arrangePdf(result.layouts));
     const native = pdfBlocks(result);
     const { blocks, truncated } = native;
     if (!blocks.length) {
@@ -181,6 +231,10 @@ export function setUpPdf(
     // The text first, then done loading: reading waiting for it starts on the text.
     await show({ title, blocks, truncated, url: shownUrl }, { source });
     if (requestId !== id) return 'replaced';
+    if (layoutButton && result.layouts) {
+      layoutDoc = { title, url: shownUrl, source, layouts: result.layouts, choices: PDF_DEFAULTS };
+      layoutButton.hidden = false;
+    }
     panel.hidden = true;
     if (ocrBox) ocrBox.hidden = true;
     const emptyPageNumbers = result.emptyPageNumbers ?? result.pages?.filter((p) => !p.blocks.length).map((p) => p.page);
@@ -244,6 +298,10 @@ export function setUpPdf(
       });
       if (ocrController !== controller) return 'replaced';
       const { blocks, truncated } = target.native ? insertOcr(target, result) : result;
+      if (target.native && layoutDoc) {
+        layoutDoc.ocr = result;
+        document.dispatchEvent(new Event('tellry-replace-text'));
+      }
       await show({ title: target.title, blocks, truncated, url: target.shownUrl }, { source: target.source });
       if (ocrController !== controller) return 'replaced';
       panel.hidden = true;

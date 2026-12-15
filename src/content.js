@@ -1504,6 +1504,11 @@ function main() {
   // hold reading up like this.
   const ownPage = location.protocol === 'chrome-extension:' && location.host === chrome.runtime.id;
   const isReaderPage = ownPage && location.pathname.endsWith('/reader.html');
+  if (isReaderPage) document.addEventListener('tellry-replace-text', () => {
+    cancelPick();
+    if (state.preparing || state.status !== 'idle') stop();
+    discardList();
+  });
   const isReaderPdf = isReaderPage && /[?&]pdf(-file)?(=|&|$)/.test(location.search);
 
   // Mixed PDF OCR replaces the article, including native paragraphs. Rebinding

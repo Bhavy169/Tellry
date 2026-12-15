@@ -18,6 +18,7 @@
     <span class="reader-actions">
       <button type="button" class="secondary" id="reader-original" hidden>Original page</button>
       <button type="button" class="secondary" id="reader-ocr" hidden>Run offline OCR</button>
+      <button type="button" class="secondary" id="pdf-settings" aria-haspopup="dialog" hidden>PDF layout</button>
       <button type="button" class="secondary" id="reader-another" hidden>Open another</button>
       <button type="button" class="secondary" id="reader-keep" hidden>Keep offline</button>
       <details class="reader-options" id="reader-options">
@@ -65,6 +66,29 @@
       <button type="button" class="primary" id="reader-read" disabled>Read aloud</button>
     </span>
   </nav>
+  <dialog id="pdf-layout" aria-labelledby="layout-title" lang="en" dir="ltr">
+    <form id="pdf-layout-form">
+      <h2 id="layout-title">PDF layout</h2>
+      <label for="pdf-order">Reading order</label>
+      <select id="pdf-order" name="order">
+        <option value="auto">Detect columns automatically</option>
+        <option value="source">Original PDF order</option>
+        <option value="columns">Two columns, left then right</option>
+      </select>
+      <fieldset>
+        <legend>Skip in this document</legend>
+        <label><input type="checkbox" name="margins" checked> Repeated headers, footers and page numbers</label>
+        <label><input type="checkbox" name="citations"> Bracketed citations such as [12]</label>
+        <label><input type="checkbox" name="notes"> Footnotes in small print</label>
+        <label><input type="checkbox" name="references"> References and bibliography</label>
+      </fieldset>
+      <p>Changes stop playback and update the extracted text. Scanned pages keep their recognised text.</p>
+      <p role="alert" hidden></p>
+      <div><button type="button" class="secondary" id="pdf-restore">Restore original</button>
+        <button type="button" class="secondary" id="pdf-dismiss">Cancel</button>
+        <button class="primary" type="submit">Apply</button></div>
+    </form>
+  </dialog>
   <!-- Opening a file, a web PDF, or pasted text (reader-pdf.js, reader-files.js). -->
   <aside class="reader-pdf" id="reader-pdf" aria-labelledby="pdf-open-title" lang="en" dir="ltr" hidden>
     <h2 id="pdf-open-title">Open a file or paste text</h2>

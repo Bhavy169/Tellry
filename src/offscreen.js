@@ -749,7 +749,7 @@ const fromServiceWorker = (sender) => sender.id === chrome.runtime.id && !sender
 
 // PDFs (pdf-extract.js): PDF.js loads only when a PDF is read. Each request can be cancelled by its id.
 const pdfRequests = new Map(); // requestId -> AbortController
-async function readPdf({ requestId, url, pages, by, lang }) {
+async function readPdf({ requestId, url, pages, by, lang, readerLayout }) {
   const controller = new AbortController();
   if (requestId) {
     pdfRequests.get(requestId)?.abort();
@@ -757,7 +757,7 @@ async function readPdf({ requestId, url, pages, by, lang }) {
   }
   try {
     const pdf = await import(chrome.runtime.getURL('pdf-extract.js'));
-    return await pdf.readPdf(url, { pages, by, lang, signal: controller.signal, base: chrome.runtime.getURL('pdf/') });
+    return await pdf.readPdf(url, { pages, by, lang, readerLayout, signal: controller.signal, base: chrome.runtime.getURL('pdf/') });
   } finally {
     if (pdfRequests.get(requestId) === controller) pdfRequests.delete(requestId);
   }
