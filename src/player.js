@@ -367,6 +367,7 @@ const TEMPLATE = `
     <div class="menu-head" aria-hidden="true"><span class="sleep-menu-title">Sleep timer</span><span class="menu-note sleep-menu-note"></span></div>
     ${SLEEP_PRESETS.map((m) => `<button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-sleep-minutes="${m}"><span class="tick">${ICONS.tick}</span>${m} min</button>`).join('')}
     <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-sleep-mode="paragraph"><span class="tick">${ICONS.tick}</span>End of paragraph</button>
+    <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-sleep-mode="chapter"><span class="tick">${ICONS.tick}</span>End of chapter</button>
     <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-sleep-mode="page"><span class="tick">${ICONS.tick}</span>End of page</button>
     <div class="menu-sep sleep-active-only" hidden></div>
     <button type="button" role="menuitem" tabindex="-1" class="sleep-active-only" data-sleep-action="extend" hidden><span class="tick"></span>+5 min</button>

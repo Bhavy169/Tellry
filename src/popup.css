@@ -97,6 +97,7 @@ body { background: var(--bg); }
 .sleep-icon svg { width: 14px; height: 14px; }
 .sleep-controls { display: flex; align-items: center; gap: 4px; flex: none; }
 .sleep-controls .chip { min-height: 23px; padding: 0 7px; font-size: 11.5px; border-color: var(--border); }
+#sleep-presets .chip { padding-inline: 5px; }
 .sleep-controls .chip:hover { border-color: var(--border-strong); }
 
 .popup #reading-hint { font-size: 11.5px; line-height: 1.3; }

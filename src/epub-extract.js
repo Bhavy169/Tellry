@@ -247,6 +247,7 @@ export async function extractEpub(input, {
   }
 
   const blocks = [];
+  let chapterNumber = 0;
   let chars = 0;
   let truncated = false;
 
@@ -280,6 +281,8 @@ export async function extractEpub(input, {
       continue;
     }
 
+    // Number only readable spine entries, without adding spoken text.
+    extracted.blocks[0].chapter = ++chapterNumber;
     for (const block of extracted.blocks) blocks.push(block);
     chars += extracted.chars;
     if (extracted.truncated) {

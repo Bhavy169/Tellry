@@ -4,7 +4,13 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
-## 3.3.0 (unreleased)
+## 3.4.0 (unreleased)
+
+- **Find your place in a long read.** The side panel follows playback beyond the first 2,000 sentences. Search the loaded text or jump to a heading, EPUB chapter or PDF page. The sleep timer can pause at the next chapter break.
+- **Listen at your pace.** See estimated elapsed time, time left and percentage read. Jump back or forward by about 10, 15 or 30 seconds.
+- **Library** keeps your saved items and named bookmarks with optional notes on this device. Filter by favourite, unfinished or completed. Continue listening is still available inside Library.
+
+### Also included from 3.3.0
 
 - **Read latest reply** in ChatGPT, Claude and Gemini, or the latest message in Discord. Assign the shortcut in Chrome. On Discord, read from a visible New divider.
 - **Chat settings** let you skip your messages, code blocks, citations and reasoning, or give each side its own English Kokoro voice. On supported AI sites you can opt into reading new replies automatically in the visible tab. Automatic reading and voice pairs use only in-browser voices.

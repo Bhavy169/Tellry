@@ -19,7 +19,9 @@ import { pageKey, loadPosition, positionEntry, findPosition, fingerprint } from 
 import { usesFragmentRoute } from './page-identity.js';
 import { PAGE_SHORTCUTS } from './shortcuts.js';
 import { charOffsets, paragraphIndexAt, paragraphStart, paragraphsOf, readingPosition } from './paragraphs.js';
-import { buildTranscriptSentences, detectSource } from './transcript-store.js';
+import { transcriptWindow, detectSource } from './transcript-store.js';
+import { chaptersOf } from './chapters.js';
+import { chapterPage, listeningTimes, passages, playbackTime, timeJump } from './listening.js';
 import {
   applySpeechRulesToChunk,
   applySpeechRulesToChunkMapped,
@@ -742,7 +744,8 @@ function main() {
       sentenceIndex: state.idx,
       sentenceCount: state.sentences.length,
     });
-    const write = send({ type: 'write-position', key: positionKey(), entry });
+    const write = send({ type: 'write-position', key: positionKey(), entry,
+      ...(!state.transcriptPublished && { completed: false }) });
     // Retire a matching legacy entry only after the worker saved the canonical one.
     if (oldDocPosition && oldDocPosition === legacyPositionKey()) {
       const key = oldDocPosition;
@@ -755,7 +758,7 @@ function main() {
 
   function forgetPosition() {
     if (isIncognito() || positionUnavailable()) return;
-    send({ type: 'write-position', key: positionKey(), entry: null });
+    send({ type: 'write-position', key: positionKey(), entry: null, completed: true });
     const legacy = legacyDocKey(docsRead);
     if (legacy) send({ type: 'write-position', key: legacy, entry: null });
   }
@@ -830,7 +833,7 @@ function main() {
     });
   }
 
-  async function play(i, { first = true, direction = 1, expectedFreeEngine } = {}) {
+  async function play(i, { first = true, direction = 1, expectedFreeEngine, fraction = 0 } = {}) {
     if (!connected()) return disconnected();
     if (state.preparing) return;
     if (expireThread() || expireSelection()) return;
@@ -932,9 +935,13 @@ function main() {
       }
       state.chunk = { start, end, map: chunkMap };
     }
-    const startAt = start < i
+    let startAt = start < i
       ? (chunkMap.parts.length ? spokenSentenceEndFraction(chunkMap, i - 1) : sentenceEndFraction(state.sentences, start, end, i - 1))
       : 0;
+    if (fraction > 0) {
+      const until = chunkMap.parts.length ? spokenSentenceEndFraction(chunkMap, i) : sentenceEndFraction(state.sentences, start, end, i);
+      startAt += fraction * Math.max(0, until - startAt);
+    }
     // Never prefetch across a speaker boundary, or through the default provider for local chat.
     const prefetch = localChat ? [] : chunksFrom(state.sentences, end + 1, PREFETCH_CHUNKS, state.quick);
     const main = state.toMain;
@@ -1441,7 +1448,7 @@ function main() {
   // that reach the second-to-last sentence qualify; a one-sentence page turns on that one.
   function turnEarly() {
     if (!kindle || upcoming || state.preparing || !state.settings?.autoTurnPages || !state.settings.earlyPageTurn) return;
-    if (state.sleepTimer?.mode === 'page') return;
+    if (['chapter', 'page'].includes(state.sleepTimer?.mode)) return;
     if (state.chunk && state.chunk.end >= Math.max(0, state.sentences.length - 2)) startNextKindlePage();
   }
 
@@ -1545,17 +1552,67 @@ function main() {
 
   function reportTranscript({ truncated = false } = {}) {
     if (isIncognito() || !state.sentences.length) return;
-    const sentences = buildTranscriptSentences(state.sentences, layout().paragraphs);
-    if (!sentences.length) return;
+    const book = layout();
+    const slice = transcriptWindow(state.sentences, book.paragraphs, state.idx);
+    if (!slice.sentences.length) return;
+    if (!book.readingId || !state.transcriptPublished) {
+      book.readingId = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
+    }
+    book.start = slice.startIndex;
+    book.end = book.start + slice.sentences.length;
     state.transcriptPublished = true;
     send({
       type: 'reader-transcript',
       url: location.href,
       title: transcriptTitle(),
       source: transcriptSource(),
-      sentences,
-      truncated: !!truncated,
+      ...slice,
+      readingId: book.readingId,
+      truncated: slice.truncated || !!truncated,
     });
+  }
+
+  // Keep searches and chapter lists in the reading tab. A panel left open across
+  // navigation or a replacement reading cannot apply its old results to the new one.
+  function listeningAction(msg) {
+    const book = layout();
+    if (isIncognito() || !state.transcriptPublished || !msg.readingId || msg.readingId !== book.readingId ||
+        state.status === 'idle' || state.preparing || state.stale || state.picking || positionUnavailable() ||
+        expireThread() || expireSelection()) return { error: 'The reading changed. Try again.' };
+    const index = state.idx;
+    if (!book.sentences[index]) return { error: 'Nothing is being read.' };
+    const canSave = !state.selectionOnly && !state.ocrMode && !kindle;
+    if (msg.action === 'search') return passages(book.sentences, msg.query, msg.from);
+    if (msg.action === 'chapters') return chapterPage(book.chapters ??= chaptersOf(book.sentences), msg.from);
+    if (msg.action === 'anchor') {
+      if (!canSave) return { error: 'Open the full document to bookmark it.' };
+      return { key: positionKey(), index, sentence: fingerprint(book.sentences[index].text) };
+    }
+    if (state.decision && ['bookmark', 'jump', 'skip'].includes(msg.action)) {
+      return { error: 'Answer the player’s voice question before jumping.' };
+    }
+    if (msg.action === 'bookmark') {
+      if (!canSave || msg.key !== positionKey() || !Number.isInteger(msg.index) || msg.index < 0) {
+        return { error: 'Start reading the bookmarked document first.' };
+      }
+      const atIndex = book.sentences[msg.index];
+      const found = atIndex && fingerprint(atIndex.text) === msg.sentence ? msg.index : findPosition(book.sentences, msg);
+      return found < 0 ? { error: 'The bookmarked sentence could not be found.' } : seekSentence(found);
+    }
+    if (msg.action === 'jump') return seekSentence(msg.index);
+    const times = book.times ??= listeningTimes(book.sentences);
+    const current = playbackTime(times, index, state.chunk, clockNow());
+    const rate = state.rate || 1;
+    if (msg.action === 'skip') {
+      const target = timeJump(times, current, msg.seconds, rate, singleSentence());
+      if (!target) return { error: 'Choose a 10, 15 or 30 second jump.' };
+      play(target.index, { fraction: target.fraction });
+      return { ok: true };
+    }
+    if (msg.action !== 'progress') return { error: 'Unknown listening action.' };
+    const total = times[times.length - 1];
+    return { elapsed: current / rate, remaining: (total - current) / rate, percent: Math.floor(current / total * 100),
+      key: canSave ? positionKey() : null };
   }
   function textReady(signal) {
     const root = document.documentElement;
@@ -2252,6 +2309,12 @@ function main() {
     if (key === reported) return;
     reported = key;
     send(report);
+    if (position && state.transcriptPublished && !isIncognito()) {
+      const book = layout();
+      if (!book.readingId || state.idx < book.start || state.idx >= book.end) {
+        reportTranscript({ truncated: state.transcriptTruncated });
+      }
+    }
   }
 
   // --- Messages ---------------------------------------------------------------------------------
@@ -2304,6 +2367,10 @@ function main() {
     if (msg.target) return;
     // There it also hears what content scripts in other tabs send: never from a web page.
     if (sender?.tab && !sender.url?.startsWith(chrome.runtime.getURL(''))) return;
+    if (msg.type === 'listening' && sender?.url === chrome.runtime.getURL('sidepanel.html')) {
+      sendResponse(listeningAction(msg));
+      return;
+    }
     if (msg.type === 'ping') {
       // The reading queue checks the tab still shows its page. Whether text is selected is for the
       // popup's "Read selection" where it can't look itself (Tellry's reader page), and whether this
@@ -2417,6 +2484,7 @@ function main() {
         if (state.status === 'playing') turnEarly();
         break;
       case 'progress':
+        if (state.chunk) state.chunk.duration = msg.duration;
         ui.clipTime(msg.time);
         setClock(msg.time);
         followWords(msg.time);
@@ -2450,13 +2518,19 @@ function main() {
           break;
         }
         const next = state.chunk.end + 1;
-        // Sleep timer: end of paragraph pauses right at the paragraph boundary, preserving position.
-        if (state.sleepTimer?.mode === 'paragraph' && (next >= state.sentences.length || startsNewBlock(state.sentences, next))) {
+        const chapter = state.sleepTimer?.mode === 'chapter';
+        const book = chapter && layout();
+        if (chapter && !book.chapterStarts) {
+          book.chapters ??= chaptersOf(state.sentences);
+          book.chapterStarts = new Set(book.chapters.map(item => item.index));
+        }
+        if ((chapter || state.sleepTimer?.mode === 'paragraph') &&
+            (next >= state.sentences.length || (chapter ? book.chapterStarts.has(next) : startsNewBlock(state.sentences, next)))) {
           state.sleepTimer = null;
           send({ type: 'sleep-timer-clear' });
           setStatus('paused');
           send({ type: 'pause' });
-          ui.setInfo('Paused at end of paragraph');
+          ui.setInfo(chapter ? 'Paused at end of chapter' : 'Paused at end of paragraph');
           break;
         }
         // Sleep timer: end of page stops cleanly without advancing the reading queue or Kindle page.

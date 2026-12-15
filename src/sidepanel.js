@@ -16,6 +16,7 @@ import { POSITIONS_KEY, listRecentPositions, removePosition } from './positions.
 import { usesFragmentRoute } from './page-identity.js';
 import { setUpQueue, ADD_PROBLEMS } from './queue-ui.js';
 import { followAccent } from './accent.js';
+import { listeningPanel } from './listening-panel.js';
 import { icon, clampRate, rateText } from './ui.js';
 import {
   SIDEPANEL_TABS,
@@ -57,6 +58,7 @@ let pausedByScroll = false;
 let lastScrolledIndex = -1;
 let programmaticScroll = false;
 let scrollGuardTimer = 0;
+let listening;
 
 function setFeedback(text, isError = false) {
   const el = $('#sp-feedback');
@@ -159,7 +161,7 @@ function renderHeaderAndNow() {
 
 function transcriptSignature(item) {
   if (!item) return '';
-  return `${item.tabId}:${item.updatedAt}:${item.sentences.length}:${item.truncated}`;
+  return [item.tabId, item.readingId, item.startIndex, item.updatedAt, item.sentences.length, item.truncated].join(':');
 }
 
 function updateFollowControls() {
@@ -192,7 +194,8 @@ function scrollToSentence(index, { force = false } = {}) {
 
 function applyActiveSentenceHighlight() {
   const pos = readerPosition(readerState);
-  const nextIndex = pos && pos.sentenceIndex < sentenceNodes.length ? pos.sentenceIndex : -1;
+  const relative = pos ? pos.sentenceIndex - (transcript?.startIndex ?? 0) : -1;
+  const nextIndex = relative >= 0 && relative < sentenceNodes.length ? relative : -1;
   if (activeSentenceIndex >= 0 && sentenceNodes[activeSentenceIndex] && activeSentenceIndex !== nextIndex) {
     const prev = sentenceNodes[activeSentenceIndex];
     prev.classList.remove('is-active');
@@ -220,6 +223,7 @@ function renderTranscript() {
   const scrollEl = $('#sp-transcript-scroll');
   const truncatedEl = $('#sp-truncated-note');
   const contentEl = $('#sp-transcript-content');
+  listening.update(activeTranscript, readerState?.status);
 
   if (!activeTranscript) {
     renderedTranscriptKey = '';
@@ -243,7 +247,11 @@ function renderTranscript() {
 
   if (activeTranscript.truncated) {
     truncatedEl.hidden = false;
-    truncatedEl.textContent = `Showing the first ${activeTranscript.sentences.length.toLocaleString()} sentences of this long document.`;
+    const start = activeTranscript.startIndex || 0;
+    const end = start + activeTranscript.sentences.length;
+    truncatedEl.textContent = activeTranscript.totalSentences > activeTranscript.sentences.length
+      ? 'Sentences ' + (start + 1).toLocaleString() + '–' + end.toLocaleString() + ' of ' + activeTranscript.totalSentences.toLocaleString()
+      : 'Some text was shortened for this transcript.';
   } else {
     truncatedEl.hidden = true;
     truncatedEl.textContent = '';
@@ -270,7 +278,7 @@ function renderTranscript() {
         span.className = 'sp-sentence';
         span.setAttribute('role', 'button');
         span.tabIndex = 0;
-        span.dataset.sentence = String(sentence.index);
+        span.dataset.sentence = String(sentence.index + (activeTranscript.startIndex ?? 0));
         span.dataset.paragraph = String(sentence.paragraphIndex);
         // Strict XSS safety: always assign via textContent, never innerHTML.
         span.textContent = sentence.text;
@@ -291,7 +299,8 @@ function handleSentenceActivate(target) {
   const sentenceIndex = Number(el.dataset.sentence);
   if (!Number.isInteger(sentenceIndex) || sentenceIndex < 0) return;
   pausedByScroll = false;
-  sendControl({ action: 'seek-sentence', sentenceIndex });
+  if (transcript?.readingId) listening.jump(sentenceIndex);
+  else sendControl({ action: 'seek-sentence', sentenceIndex });
 }
 
 function handleManualScrollAway() {
@@ -414,6 +423,7 @@ function renderRecent() {
   }
 
   list.replaceChildren(fragment);
+  if ($('#sp-shelf').value !== 'recent') empty.hidden = true;
 
   if (keepKey) {
     const rows = [...list.children];
@@ -535,6 +545,13 @@ async function addCurrentTabToQueue() {
 // --- Init ---------------------------------------------------------------------------------------
 
 async function init() {
+  listening = listeningPanel({ feedback: setFeedback, open: openRecentItem, follow: () => {
+    followEnabled = true;
+    pausedByScroll = false;
+    selectTab('transcript');
+    updateFollowControls();
+    scrollToSentence(activeSentenceIndex, { force: true });
+  } });
   $('#sp-settings').innerHTML = icon('gear');
   $('#sp-jump-tab').innerHTML = `${icon('external')} <span>Jump to tab</span>`;
   $('#sp-prev').innerHTML = icon('prev');

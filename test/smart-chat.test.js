@@ -75,3 +75,27 @@ test('auto never reads the existing answer, a switched thread, or an answer in a
   await wait();
   assert.deepEqual(seen, ['New.\nLast part.']);
 });
+
+test('a regenerated answer replaces the pending draft, and stopping cancels an interrupted regeneration', async t => {
+  const { doc, site } = page(t, question + answer);
+  const seen = [];
+  const wait = () => new Promise(resolve => setTimeout(resolve, 250));
+  const stop = followReplies(doc, site, chatPreferences('chatgpt.com'), item => seen.push(item.text), 15);
+  t.after(stop);
+  const reply = doc.querySelector('.markdown');
+  reply.setAttribute('data-is-streaming', 'true');
+  reply.textContent = 'Unfinished reply';
+  await wait();
+  assert.deepEqual(seen, []);
+  reply.textContent = 'Replacement.';
+  reply.removeAttribute('data-is-streaming');
+  await wait();
+  assert.deepEqual(seen, ['Replacement.\nLast part.']);
+  reply.classList.add('streaming');
+  reply.textContent = 'Interrupted';
+  await wait();
+  stop();
+  reply.classList.remove('streaming');
+  await wait();
+  assert.deepEqual(seen, ['Replacement.\nLast part.']);
+});

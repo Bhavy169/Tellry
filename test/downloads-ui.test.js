@@ -33,6 +33,8 @@ test('the downloads page offers a ready alternative, shows remaining bytes and s
   ] }) };
   mountDownloads(root, () => ({ settings, webGpu: false }), async (p) => { chosen.push(p.id); return true; }, manager);
   $('details').open = true;
+  assert.equal($('#download-pack').options.length, 0);
+  assert.doesNotThrow(() => $('#download-pack').onchange());
   await new Promise((resolve) => $('details').addEventListener('toggle', resolve, { once: true }));
   await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
   assert.equal($('#offline-offer').hidden, false);

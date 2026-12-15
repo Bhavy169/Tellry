@@ -81,6 +81,7 @@ export function readerDocOf(value) {
     chars += text.length;
     const kept = { kind: KINDS.has(block.kind) ? block.kind : 'p', text };
     if (Number.isInteger(block.page) && block.page > 0) kept.page = block.page; // a PDF's page
+    if (Number.isSafeInteger(block.chapter) && block.chapter > 0) kept.chapter = block.chapter;
     blocks.push(kept);
   }
   if (!blocks.length) return null;
@@ -145,9 +146,14 @@ export function renderDoc(doc, article, { heading = true } = {}) {
   article.replaceChildren();
   const opening = doc.blocks.slice(0, 3).filter((b) => /^h[1-6]$/.test(b.kind));
   const titled = opening.some((b) => b.kind === 'h1' || (doc.title && lower(doc.title).includes(lower(b.text))));
-  if (heading && doc.title && !titled) article.append(element('h1', doc.title));
+  if (heading && doc.title && !titled) {
+    const title = element('h1', doc.title);
+    title.dataset.tellryTitle = '';
+    article.append(title);
+  }
   let list = null;
   let page = 0;
+  let chapter = 0;
   for (const block of doc.blocks) {
     if (block.page && block.page !== page) {
       page = block.page;
@@ -159,13 +165,19 @@ export function renderDoc(doc, article, { heading = true } = {}) {
       article.append(mark);
       list = null;
     }
+    // Mark readable elements too. Empty page separators have no sentence ranges,
+    // and the first block of a chapter may be skipped by the sentence extractor.
+    if (block.chapter) chapter = block.chapter;
+    const el = element(block.kind === 'quote' ? 'p' : block.kind, block.text);
+    if (page) el.dataset.tellryPage = String(page);
+    if (chapter) el.dataset.tellryChapter = String(chapter);
     if (block.kind === 'li') {
       list ??= article.appendChild(d.createElement('ul'));
-      list.append(element('li', block.text));
+      list.append(el);
       continue;
     }
     list = null;
-    if (block.kind === 'quote') article.appendChild(d.createElement('blockquote')).append(element('p', block.text));
-    else article.append(element(block.kind, block.text));
+    if (block.kind === 'quote') article.appendChild(d.createElement('blockquote')).append(el);
+    else article.append(el);
   }
 }

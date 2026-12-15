@@ -210,6 +210,7 @@ test('content.js emits live transcript and jumps directly via seek-sentence whil
   window.chrome = {
     runtime: {
       id: 'narro',
+      getURL: path => 'chrome-extension://narro/' + path,
       onMessage: { addListener: (fn) => listeners.add(fn), removeListener: (fn) => listeners.delete(fn) },
       sendMessage: async (msg) => { messages.push(msg); return { ok: true, resumed: true }; },
     },
@@ -239,6 +240,15 @@ test('content.js emits live transcript and jumps directly via seek-sentence whil
     const firstSpeak = messages.find((m) => m.type === 'speak');
     for (const fn of listeners) fn({ type: 'tts-event', event: 'started', seq: firstSpeak.seq }, {}, () => {});
     await ask({ type: 'control', action: 'toggle' }); // pause
+    const listen = data => new Promise(resolve => {
+      for (const fn of listeners) fn({ type: 'listening', readingId: report.readingId, ...data },
+        { url: window.chrome.runtime.getURL('sidepanel.html') }, resolve);
+    });
+    const page = await listen({ action: 'search', query: 'gulls' });
+    assert.equal(page.items[0].index, 1);
+    const stale = await listen({ action: 'jump', index: 2, readingId: 'expired' });
+    assert.match(stale.error, /changed/i);
+    assert.equal(messages.filter(m => m.type === 'speak').length, 1);
     const reply = await ask({ type: 'control', action: 'seek-sentence', sentenceIndex: 2 });
     assert.equal(reply.ok, true);
     await until(() => messages.filter((m) => m.type === 'speak').at(-1)?.text === 'Rain came by noon.', 'jumped sentence');

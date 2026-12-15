@@ -9,6 +9,7 @@ import { extractDocx } from './docx-extract.js';
 import { extractMarkdown } from './markdown-extract.js';
 import { cleanLang, extractHtmlBlocks, pickHtmlRoot } from './html-blocks.js';
 import { MAX_READER_BLOCKS, MAX_READER_CHARS } from './reader-doc.js';
+import { isCompleteSentence } from './text.js';
 
 const LETTER = /[\p{L}\p{N}]/u;
 const UTF8_DECODER = new TextDecoder('utf-8');
@@ -270,7 +271,7 @@ export function extractHtmlDocument(html, {
   return { title: docTitle, lang, blocks, truncated };
 }
 
-// A native paragraph stays on the page where it starts, even if it runs onto the next page.
+// Keep a sentence spanning pages together, then expose the new page at its first sentence.
 function* pdfParagraphs(sentences) {
   let index;
   let page;
@@ -278,7 +279,8 @@ function* pdfParagraphs(sentences) {
   for (const sentence of sentences) {
     const text = String(sentence?.text ?? '').replace(/\s+/g, ' ').trim();
     if (!text) continue;
-    if (parts.length && index !== sentence.blockIndex) {
+    const newPage = page?.page && sentence.page > page.page && isCompleteSentence(parts.at(-1));
+    if (parts.length && (index !== sentence.blockIndex || newPage)) {
       yield { kind: 'p', text: parts.join(' '), ...page };
       parts = [];
     }

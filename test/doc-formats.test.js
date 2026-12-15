@@ -166,12 +166,12 @@ test('EPUB: extracts metadata, spine reading order, headings/lists/quotes, skips
   assert.equal(doc.lang, 'en-GB');
   assert.equal(doc.truncated, false);
   assert.deepEqual(doc.blocks, [
-    { kind: 'h1', text: 'Chapter One' },
+    { kind: 'h1', text: 'Chapter One', chapter: 1 },
     { kind: 'p', text: 'The river bends twice before the old mill.' },
     { kind: 'quote', text: 'Water remembers its path.' },
     { kind: 'li', text: 'First stone' },
     { kind: 'li', text: 'Second stone' },
-    { kind: 'h2', text: 'Chapter Two' },
+    { kind: 'h2', text: 'Chapter Two', chapter: 2 },
     { kind: 'p', text: 'In spring the snow melts.' },
   ]);
 });
@@ -206,16 +206,16 @@ for (const { version, properties, guide, index } of [
     const prose = '<h1 id="one"><a href="#one">Chapter One</a></h1><p>Read <a href="second.xhtml">on</a> with me.</p>';
     const doc = await extractEpub(opening(prose), { DOMParser, maxBlocks: 3 });
     assert.deepEqual(doc.blocks, [
-      { kind: 'h1', text: 'Chapter One' },
+      { kind: 'h1', text: 'Chapter One', chapter: 1 },
       { kind: 'p', text: 'Read on with me.' },
-      { kind: 'p', text: 'Second chapter.' },
+      { kind: 'p', text: 'Second chapter.', chapter: 2 },
     ]);
     assert.equal(doc.truncated, false);
   });
 
   test(`EPUB ${version}: ${kind} index alone takes no reading budget`, async () => {
     const doc = await extractEpub(opening(''), { DOMParser, maxBlocks: 1, maxChars: 'Second chapter.'.length });
-    assert.deepEqual(doc.blocks, [{ kind: 'p', text: 'Second chapter.' }]);
+    assert.deepEqual(doc.blocks, [{ kind: 'p', text: 'Second chapter.', chapter: 1 }]);
     assert.equal(doc.truncated, false);
   });
 }
@@ -234,7 +234,7 @@ test('EPUB 2.0: a plain guide div can contain both index links and the only chap
     }],
   });
   const expected = [
-    { kind: 'h1', text: 'Chapter One' },
+    { kind: 'h1', text: 'Chapter One', chapter: 1 },
     { kind: 'p', text: 'Read on with me.' },
     { kind: 'p', text: 'Back to the river.' },
   ];
@@ -260,10 +260,10 @@ test('EPUB 2.0: a guide div after front matter strips its labeled index and keep
   });
   const doc = await extractEpub(epub, { DOMParser, maxBlocks: 4 });
   assert.deepEqual(doc.blocks, [
-    { kind: 'p', text: 'Dedication.' },
+    { kind: 'p', text: 'Dedication.', chapter: 1 },
     { kind: 'h2', text: 'The crossing' },
     { kind: 'p', text: 'The river rose.' },
-    { kind: 'p', text: 'Second chapter.' },
+    { kind: 'p', text: 'Second chapter.', chapter: 2 },
   ]);
   assert.equal(doc.truncated, false);
 });
@@ -283,7 +283,7 @@ for (const [description, body] of [
     });
     const doc = await extractEpub(epub, { DOMParser });
     assert.deepEqual(doc.blocks, [
-      { kind: 'h1', text: 'The crossing' },
+      { kind: 'h1', text: 'The crossing', chapter: 1 },
       { kind: 'p', text: 'The river rose.' },
     ]);
   });
@@ -302,7 +302,7 @@ test('EPUB: a guide anchor around both a navigation section and a chapter keeps 
   });
   const doc = await extractEpub(epub, { DOMParser });
   assert.deepEqual(doc.blocks, [
-    { kind: 'h1', text: 'Opening' },
+    { kind: 'h1', text: 'Opening', chapter: 1 },
     { kind: 'p', text: 'The whole sentence is a link.' },
   ]);
 });
@@ -364,7 +364,7 @@ test('EPUB: rejects path traversal in spine href and enforces truncation limits'
     ],
   });
   const cut = await extractEpub(multiChapter, { DOMParser, maxChars: 10 });
-  assert.deepEqual(cut.blocks, [{ kind: 'p', text: '1234567890' }]);
+  assert.deepEqual(cut.blocks, [{ kind: 'p', text: '1234567890', chapter: 1 }]);
   assert.equal(cut.truncated, true, 'truncation right at a chapter boundary is flagged');
 
   const ac = new AbortController();
@@ -829,6 +829,13 @@ test('Reader view: opens local EPUB, DOCX, Markdown, HTML via picker/drop and pa
   );
 });
 
+test('Popup: chapter preset sets a chapter sleep timer', async () => {
+  const page = await openPage('popup.html', { tab: { id: 7, url: 'https://example.com/story' } });
+  page.$('#sleep-presets [data-sleep-mode="chapter"]').click();
+  assert.ok(page.record.messages.some((m) => m.type === 'sleep-timer-set' && m.mode === 'chapter'));
+  page.window.close();
+});
+
 test('Popup: Open file or text opens reader.html?open beside the active tab while Open a PDF stays intact', async () => {
   const page = await openPage('popup.html', { tab: { id: 7, index: 3, url: 'https://example.com/story', windowId: 1, title: 'Story' } });
   assert.equal(page.$('#open-pdf').textContent.trim(), 'Open a PDF…');
@@ -894,7 +901,7 @@ test('HTML & EPUB: preserves scientific/math superscripts while skipping genuine
     }],
   });
   const epubDoc = await extractEpub(epub, { DOMParser });
-  assert.deepEqual(epubDoc.blocks, [{ kind: 'p', text: 'Energy is mc2.' }]);
+  assert.deepEqual(epubDoc.blocks, [{ kind: 'p', text: 'Energy is mc2.', chapter: 1 }]);
 });
 
 test('Markdown: unmatched link/paren delimiters parse in linear time without UI freeze', () => {

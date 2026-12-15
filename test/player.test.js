@@ -881,6 +881,24 @@ test('speechRules transform TTS text without touching visible DOM and skip empty
   }
 });
 
+test('sleep timer: chapter menu item sends the mode and reflects the active timer', async () => {
+  const context = fixture();
+  try {
+    await reading(context);
+    const root = context.root();
+    context.click(root.querySelector('.sleep'));
+    const chapter = root.querySelector('#sleep-menu [data-sleep-mode="chapter"]');
+    context.click(chapter);
+    assert.ok(context.messages.some((m) => m.type === 'sleep-timer-set' && m.mode === 'chapter'));
+    context.message({ type: 'sleep-timer-changed', timer: { mode: 'chapter' } });
+    assert.equal(chapter.getAttribute('aria-checked'), 'true');
+    assert.equal(root.querySelector('.sleep-pill').textContent, 'End chapter');
+  } finally {
+    context.message({ type: 'control', action: 'stop' });
+    context.dom.window.close();
+  }
+});
+
 test('sleep timer: end-of-paragraph pauses at block boundary and end-of-page stops without advancing queue', async () => {
   const context = fixture();
   try {

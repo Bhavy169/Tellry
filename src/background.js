@@ -12,6 +12,7 @@ import { READER_TRANSCRIPT_KEY, normalizeTranscript } from './transcript-store.j
 import { errorCode, freeVoiceFor } from './diagnostics.js';
 import { createPlacementStore, siteKey } from './player-placement.js';
 import { writePosition } from './positions.js';
+import { libraryProgress } from './library.js';
 import { geminiLibrary, geminiPersonalVoices, isCatalogVoice, GEMINI_LIBRARY_KEY, GEMINI_PERSONAL_KEY } from './gemini-voices.js';
 import { PREVIEW_TEXT, previewTier, previewDecision, previewPrefs, safeSampleUrl } from './previews.js';
 import { targetSettings, canReadWith, voiceTarget, voiceIdentity } from './voice-targets.js';
@@ -371,6 +372,9 @@ function reportTranscript(tab, msg) {
     title: typeof msg.title === 'string' && msg.title ? msg.title : (tab.title ?? ''),
     source: msg.source,
     sentences: msg.sentences,
+    totalSentences: msg.totalSentences,
+    startIndex: msg.startIndex,
+    readingId: msg.readingId,
     truncated: msg.truncated === true,
   });
   if (!transcript) return Promise.resolve({ ok: false, error: 'Invalid transcript.' });
@@ -795,8 +799,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.target === 'offscreen' || msg.target === 'pages' || msg.target === 'export') return; // not for us
   if (msg.type === 'write-position') {
     if (!sender.tab || sender.tab.incognito || sender.frameId > 0 || typeof msg.key !== 'string' || !msg.key) return;
-    writePosition(chrome.storage.local, msg.key, msg.entry)
-      .then((changed) => sendResponse({ changed }), () => sendResponse({ changed: false }));
+    const progress = typeof msg.completed === 'boolean'
+      ? libraryProgress(chrome.storage.local, msg.key, msg.completed).catch(() => {}) : null;
+    Promise.all([writePosition(chrome.storage.local, msg.key, msg.entry), progress])
+      .then(([changed]) => sendResponse({ changed }), () => sendResponse({ changed: false }));
     return true;
   }
   if (msg.target === 'background' && msg.type === 'usage-record') {
