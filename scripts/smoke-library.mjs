@@ -124,8 +124,14 @@ try {
   await panel.waitForSelector('#sp-status-pill[data-status="playing"]');
   await panel.click('#sp-toggle');
   await panel.waitForSelector('#sp-status-pill[data-status="paused"]');
-  await until(async () => (await items())[0].anchor?.index ===
-    await panel.$eval('.sp-sentence.is-active', el => Number(el.dataset.sentence)), 'saved progress');
+  // Playback can advance between selecting the result and pressing Pause.
+  // Verify the sentence actually paused on, independently of the saved record.
+  const paused = await panel.$eval('.sp-sentence.is-active', el => ({
+    index: Number(el.dataset.sentence), text: el.textContent.trim(),
+  }));
+  assert.ok(paused.index >= 51);
+  assert.equal(paused.text, lines[paused.index - 1]);
+  await until(async () => (await items())[0].anchor?.index === paused.index, 'saved progress');
   console.log('PASS: saved progress before restart');
   await run.close();
   run = await launchWithExtension(extension, { extension, userDataDir });
@@ -142,8 +148,8 @@ try {
   server.speech.length = 0;
   await panel.click('#sp-saved button.primary');
   await until(() => server.speech.length, 'speech after browser restart');
-  assert.match(server.speech[0], /Passage 51/);
-  console.log('PASS: resumed passage 51');
+  assert.ok(server.speech[0].startsWith(paused.text), 'resume must start with the paused sentence');
+  console.log('PASS: resumed the paused sentence after restart');
   await panel.bringToFront();
   await panel.waitForSelector('#sp-stop', { visible: true });
   await panel.click('#sp-stop');
