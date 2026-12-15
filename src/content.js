@@ -584,8 +584,11 @@ function main() {
   // --- Reading list -----------------------------------------------------------------------------
 
   const pageLang = () => document.documentElement.lang || navigator.language || 'en';
-  // The language words are found in for word timings: Kindle and offline OCR read English.
-  const readingLang = () => (kindle || state.ocrMode ? 'en' : pageLang());
+  const readingLang = () => (kindle || state.ocrMode ? state.ocrLang || 'en' : pageLang());
+  const kindleOptions = () => ({
+    skipIncompleteLast: state.settings.skipIncompleteLast,
+    onLanguage: lang => { state.ocrLang = lang; },
+  });
 
   // The page's own text (reading-scope.js: a chat's messages, or the article), as the reading list.
   // On a chat, only the end of its last message is checked for a sentence still being written.
@@ -1434,10 +1437,10 @@ function main() {
       ui.setInfo('Turning page…');
       const turned = await kindle.turnPage(signal, { onWaiting: () => ui.setInfo('Turning the page when the Kindle tab is visible again…') });
       if (!turned) return { end: true };
-      const sentences = await kindle.read({ lang: 'en', skipIncompleteLast: state.settings.skipIncompleteLast }, signal,
+      const sentences = await kindle.read(kindleOptions(), signal,
         kindleStatus, (hidden) => ui.captureHidden(hidden));
       signal.throwIfAborted();
-      if (!sentences.length) return { error: 'No readable English text found. Try a larger font and a text page rather than the cover.', code: 'no-text' };
+      if (!sentences.length) return { error: 'No readable text found. Check the OCR language in Settings or try a larger font.', code: 'no-text' };
       // Have the voice ready for the new page by the time the current sentence ends.
       // Until the first speak with main=true, the worker still routes prefetch to the backup.
       if (!state.toMain && !returnsAt('page')) {
@@ -1728,7 +1731,7 @@ function main() {
         state.sourceInfo = '';
         kindle.clear();
         ui.show();
-        state.sentences = await kindle.read({ lang: 'en', skipIncompleteLast: state.settings.skipIncompleteLast }, controller.signal,
+        state.sentences = await kindle.read(kindleOptions(), controller.signal,
           kindleStatus, (hidden) => ui.captureHidden(hidden));
       } else if (docs) {
         state.sentences = [];
@@ -1786,7 +1789,7 @@ function main() {
       }
       // The reading queue moves on (before "idle", which would pause it).
       if (!selection && !chatMode) send({ type: 'reader-finished', outcome: 'no-text' });
-      fail(kindle ? 'No readable English text found. Try a larger font and a text page rather than the cover.'
+      fail(kindle ? 'No readable text found. Check the OCR language in Settings or try a larger font.'
         : selection ? 'No readable text in the selection.' : docs ? 'This document has no text to read.' : 'No readable text found on this page.', { code: 'no-text' });
       return false;
     } catch (error) {
@@ -1882,7 +1885,8 @@ function main() {
         fail(result.error, { code: result.code === 'disconnected' ? 'disconnected' : 'ocr' });
         return false;
       }
-      const { blocks, sentences } = ocrResultToSentences(result, { lang: 'en' });
+      state.ocrLang = result.lang || 'en';
+      const { blocks, sentences } = ocrResultToSentences(result, { lang: state.ocrLang });
       if (!sentences.length) {
         fail(
           kind === 'image'
@@ -1986,6 +1990,7 @@ function main() {
     if (!state.ocrBlocks.length) return;
     send({
       type: 'open-ocr-reader',
+      lang: state.ocrLang,
       title: document.title || 'Recognised text',
       blocks: state.ocrBlocks.map((text) => ({ kind: 'p', text })),
     });

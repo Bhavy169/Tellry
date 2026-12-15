@@ -17,6 +17,7 @@ import {
 } from './settings.js';
 import { PAGE_SHORTCUTS, shortcutKeys } from './shortcuts.js';
 import { enhanceSelects } from './select.js';
+import { setUpOcrLanguage } from './ocr-language.js';
 import { testSpeech, hideKey } from './engines.js';
 import { watchForNewDay } from './new-day.js';
 import { parseVoiceList, isBlend, otherBlendStyle, serverVoice } from './local-server.js';
@@ -1424,6 +1425,7 @@ async function init() {
   setUpUpdateNotice();
 
   // Styled dropdowns over the native selects; they follow the options and values set below.
+  setUpOcrLanguage($('#ocr-language'), $('#ocr-language-status'));
   enhanceSelects(document);
   settings = await getSettingsForOptions();
   copy = settingsCopy(settings);

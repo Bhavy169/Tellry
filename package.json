@@ -37,7 +37,10 @@
   "dependencies": {
     "@breezystack/lamejs": "^1.2.7",
     "@echogarden/espeak-ng-emscripten": "0.3.5",
-    "@tesseract.js-data/eng": "^1.0.0",
+    "@tesseract.js-data/deu": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/fra": "1.0.0",
+    "@tesseract.js-data/spa": "1.0.0",
     "kokoro-js": "^1.2.1",
     "pdfjs-dist": "^6.5.438",
     "tesseract.js": "^7.0.0"

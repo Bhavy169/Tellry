@@ -181,6 +181,11 @@ button, summary { font: inherit; }
    lined up with it: what went wrong opening one, next to where it was chosen. */
 .reader-status { max-width: var(--reader-measure); margin: 16px auto 0; padding: 0 16px; color: var(--muted); }
 .reader-status:empty { display: none; }
+#reader-language {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px;
+  max-width: var(--reader-measure); margin: 16px auto 0; padding: 0 16px;
+}
+#reader-language span { flex: 1 1 24ch; }
 .reader-pdf:not([hidden]) + .reader-status { width: min(560px, 100% - 32px); max-width: none; padding: 0 4px; color: var(--fg); }
 
 /* The text itself, on the tint chosen (the page's own colours without one). */

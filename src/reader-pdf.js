@@ -13,6 +13,7 @@
 // PDF on this computer is chosen with the picker, which needs neither.
 import { limitPdfBlocks, pdfBlocks } from './doc-formats.js';
 import { arrangePdf, PDF_DEFAULTS, PDF_ORIGINAL } from './pdf-reading.js';
+import { ocrLocale, readOcrLanguage } from './ocr-language.js';
 import { serverTransport } from './server-transport.js';
 import { formatProblem, isPdfFileHint, readLocalFile, readPastedText } from './reader-files.js';
 
@@ -302,7 +303,8 @@ export function setUpPdf(
         layoutDoc.ocr = result;
         document.dispatchEvent(new Event('tellry-replace-text'));
       }
-      await show({ title: target.title, blocks, truncated, url: target.shownUrl }, { source: target.source });
+      const lang = target.native ? '' : ocrLocale(readOcrLanguage());
+      await show({ title: target.title, blocks, truncated, url: target.shownUrl, lang }, { source: target.source });
       if (ocrController !== controller) return 'replaced';
       panel.hidden = true;
       ocrController = null;

@@ -1286,7 +1286,7 @@ async function startImageOcr(tabId, srcUrl) {
   return chrome.tabs.sendMessage(tabId, { type: 'control', action: 'ocr-image', srcUrl: typeof srcUrl === 'string' ? srcUrl : '' });
 }
 
-async function openOcrReader(tab, senderUrl, { title = '', blocks = [] } = {}) {
+async function openOcrReader(tab, senderUrl, { title = '', blocks = [], lang = 'en' } = {}) {
   if (tab?.incognito) return PRIVATE_READER;
   const uniqueUrl = `https://ocr.tellry.local/${crypto.randomUUID()}`;
   const id = await readerDocId(uniqueUrl);
@@ -1294,7 +1294,7 @@ async function openOcrReader(tab, senderUrl, { title = '', blocks = [] } = {}) {
     id,
     url: senderUrl || tab?.url || '',
     title: typeof title === 'string' && title.trim() ? title : (tab?.title || 'Recognised text'),
-    lang: 'en',
+    lang,
     blocks,
   });
   if (!doc) return { code: 'no-text' };

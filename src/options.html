@@ -263,6 +263,14 @@
           <label class="switch-row">Scroll to follow the reading <input type="checkbox" role="switch" data-key="autoScroll"></label>
         </div>
         <div class="group">
+          <h3>Offline text recognition (OCR)</h3>
+          <label class="field"><span>Text language</span>
+            <select id="ocr-language" aria-describedby="ocr-language-note"></select>
+          </label>
+          <p class="note" id="ocr-language-note">Choose the language on the page for scanned PDFs, images, screen regions and Kindle. This won’t change your voice. Images stay on this device. All four languages come with Tellry (7.1 MB total).</p>
+          <p class="note" id="ocr-language-status" role="status"></p>
+        </div>
+        <div class="group">
           <h3>Kindle</h3>
           <label class="switch-row">Turn Kindle pages automatically <input type="checkbox" role="switch" data-key="autoTurnPages"></label>
           <label class="switch-row"><span>Turn early, while the page's last sentence is read<span class="sub">Hides the moment Tellry takes to read the next page.</span></span><input type="checkbox" role="switch" data-key="earlyPageTurn"></label>
