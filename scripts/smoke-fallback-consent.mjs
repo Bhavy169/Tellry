@@ -91,7 +91,7 @@ try {
   browser = await puppeteer.launch({
     executablePath, headless: true, pipe: true, enableExtensions: true,
     args: [
-      '--autoplay-policy=no-user-gesture-required', '--mute-audio', '--ignore-certificate-errors',
+      '--autoplay-policy=no-user-gesture-required', '--mute-audio', '--ignore-certificate-errors', '--no-proxy-server',
       `--host-resolver-rules=MAP api.elevenlabs.io 127.0.0.1:${eleven.address().port}, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost`,
     ],
   });
@@ -104,7 +104,8 @@ try {
   const garageTarget = { engine: 'localServer', profile: 'garage', options: { model: 'kokoro', voice: 'af_heart' } };
   const setSettings = (patch) => settingsPage.evaluate(async (patch) => {
     const { settings } = await chrome.storage.local.get('settings');
-    await chrome.storage.local.set({ settings: { ...settings, ...patch } });
+    // The final case deliberately resumes where the previous reading stopped.
+    await chrome.storage.local.set({ rememberReading: true, settings: { ...settings, ...patch } });
   }, patch);
   await setSettings({
     engine: 'localServer', localServer: servers[0], localServerProfiles: servers, activeLocalProfile: 'main',
@@ -180,7 +181,8 @@ try {
   await until('the main voice to fail', () => speech(main).find((r) => r.input?.includes('heron')));
   const asked = await question('Desk is out of credit. Read on with ElevenLabs?');
   console.log('  question:', JSON.stringify(asked));
-  assert.equal(asked.body, 'ElevenLabs costs money: the text would go to ElevenLabs, at $0.04 per 1,000 characters. Nothing is sent to it unless you choose it.');
+  assert.match(asked.body, /send message or document text, including upcoming passages, to ElevenLabs\./);
+  assert.match(asked.body, /costs \$0\.04 per 1,000 characters.*unless you choose it/);
   assert.deepEqual(asked.buttons, ['fallback-use', 'fallback-skip', 'fallback-settings']);
   const waiting = await session();
   assert.ok(waiting?.pending?.id, 'a question is open');
@@ -212,7 +214,8 @@ try {
   await press('fallback-skip');
   const toServer = await question('Desk is out of credit. Read on with Garage?');
   console.log('  question:', JSON.stringify(toServer));
-  assert.equal(toServer.body, `Garage may cost money: the text would go to 127.0.0.1:${new URL(garage.url).port}, and Tellry doesn't know what it charges. If it runs free, mark it Free in Settings. Nothing is sent to it unless you choose it.`);
+  assert.ok(toServer.body.includes(`to 127.0.0.1:${new URL(garage.url).port}.`));
+  assert.match(toServer.body, /message or document text.*may charge.*unless you choose it/);
   await sleep(1500);
   assert.equal(speech(garage).length, 0, 'the server got nothing before it was chosen');
   assert.deepEqual(paidSince(mark), [], 'ElevenLabs, declined, got nothing');

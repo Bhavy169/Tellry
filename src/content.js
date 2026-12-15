@@ -15,7 +15,7 @@ import { ocrResultToSentences } from './ocr-text.js';
 import { docKey, docTitle, googleDocAt, legacyDocKey, readGoogleDoc, sameDoc } from './google-docs.js';
 import { createDocsHighlighter } from './google-docs-highlight.js';
 import { chunkBounds, chunkEnd, chunkLimits, chunkText, sentenceAtFraction, sentenceEndFraction, startsNewBlock } from './chunks.js';
-import { pageKey, loadPosition, positionEntry, findPosition, fingerprint } from './positions.js';
+import { pageKey, positionEntry, findPosition, fingerprint } from './positions.js';
 import { usesFragmentRoute } from './page-identity.js';
 import { PAGE_SHORTCUTS } from './shortcuts.js';
 import { charOffsets, paragraphIndexAt, paragraphStart, paragraphsOf, readingPosition } from './paragraphs.js';
@@ -77,7 +77,8 @@ function main() {
     error: null, // { category, status } of the problem the player shows, for its report
     disconnected: false, // Tellry was updated or reloaded: this player can only close
     fallback: null, // { engine, options, notice, sticky }: a backup voice reading on (background.js)
-    decision: null, // { ask, card, paused, answering }: consent for a backup that may cost money
+    decision: null, // { ask, card, paused, answering }: sharing or spending consent for a backup
+    fallbackScope: null, // per reading, including private pages with no published transcript
     toMain: false, // the next clip goes back to the main voice (fallback.js fallbackPrefs goBack)
     words: null, // the clip's word timings (word-timing.js): { source, words }
     word: null, // the word a system voice last said it started: { start, end } in the clip's text
@@ -662,6 +663,12 @@ function main() {
   const connected = () => !!chrome.runtime?.id;
   function send(msg) {
     if (!connected()) return Promise.resolve({ error: 'Tellry was updated or reloaded.', code: 'disconnected' });
+    if (['speak', 'cached', 'prefetch', 'resume', 'fallback-decision', 'fallback-stay'].includes(msg.type)) {
+      // A new reading can overtake Stop in the worker. Never carry a backup approval
+      // across that boundary, even on the same page or in a reused queue tab.
+      state.fallbackScope ??= crypto.getRandomValues(new Uint32Array(4)).join('-');
+      msg.fallbackScope = state.fallbackScope;
+    }
     return chrome.runtime.sendMessage(msg).catch((e) => ({ error: e.message, code: connected() ? undefined : 'disconnected' }));
   }
 
@@ -719,8 +726,9 @@ function main() {
     const key = positionKey();
     const legacy = legacyPositionKey();
     oldDocPosition = null;
-    if (!legacy) return loadPosition(chrome.storage.local, key);
-    const [current, old] = await Promise.all([key, legacy].map((k) => loadPosition(chrome.storage.local, k)));
+    const read = key => send({ type: 'read-position', key });
+    if (!legacy) return read(key);
+    const [current, old] = await Promise.all([key, legacy].map(read));
     signal.throwIfAborted();
     if (legacy.startsWith('reader:')) {
       if (current || !old || old.sentenceCount !== state.sentences.length ||
@@ -1031,7 +1039,7 @@ function main() {
     if (returnsAt(boundary)) backToMainVoice();
   }
 
-  // A question about a backup that may cost money ('fallback-ask'): the reading waits, paused, for
+  // A question about sharing text or spending ('fallback-ask'): the reading waits, paused, for
   // the reader's answer. Nothing has gone to that voice; background.js sends nothing until 'use'.
   function askAboutBackup(msg) {
     if (typeof msg.ask !== 'string') return;
@@ -1678,6 +1686,7 @@ function main() {
   // user hover/click a sentence without disturbing another tab's active reading state/transcript.
   async function prepare({ selection = null, forPick = false, fromSelection = false, queued = false, chatMode = null, expectedChat, library } = {}) {
     preparation?.abort();
+    state.fallbackScope = null;
     if (routed) threadKey = pageKey(location);
     if (state.selectionOnly) discardList();
     clearError();
@@ -2028,6 +2037,7 @@ function main() {
     state.transcriptPublished = false;
     endAbsence();
     state.fallback = null; // the next reading starts with the main voice (unless one is kept)
+    state.fallbackScope = null;
     state.chatSettings = null;
     voidDecision();
     ui.clearNotice(); // a note about a backup was about this reading
@@ -2633,7 +2643,7 @@ function main() {
       // Another voice, other backups or preferences: a question about a backup no longer applies.
       const { oldValue = {}, newValue = {} } = changes.settings;
       const differs = (key) => JSON.stringify(oldValue[key]) !== JSON.stringify(newValue[key]);
-      if (state.decision && (prevEngine !== s.engine || differs(s.engine) || differs('onDeviceOnly') || differs('fallbacks') || differs('fallbackPrefs') || differs('siteOverrides'))) {
+      if (state.decision && (prevEngine !== s.engine || differs(s.engine) || differs('onDeviceOnly') || differs('fallbacks') || differs('fallbackPrefs') || differs('siteOverrides') || differs('localServerProfiles') || differs('activeLocalProfile'))) {
         if (state.decision.answering && state.status === 'loading') setStatus('paused');
         voidDecision();
       }

@@ -74,6 +74,7 @@ export function memoryDeviceKeys() {
  * and add (add of an existing key fails with ConstraintError), and events in Chrome's order.
  */
 export function fakeIndexedDB() {
+  const opened = new Set();
   const stores = new Map();
   const later = (fn) => setTimeout(fn, 0);
   const db = {
@@ -90,6 +91,12 @@ export function fakeIndexedDB() {
           });
           return request;
         },
+        put(value, id) {
+          data.set(id, structuredClone(value));
+          return { result: id };
+        },
+        delete(id) { data.delete(id); return {}; },
+        getAllKeys() { return { result: [...data.keys()] }; },
         add(value, id) {
           if (!data.has(id)) data.set(id, value);
           else later(() => {
@@ -104,10 +111,11 @@ export function fakeIndexedDB() {
     close() {},
   };
   return {
-    open() {
+    open(name) {
       const request = { result: db };
       later(() => {
-        if (!stores.size) request.onupgradeneeded?.();
+        if (!opened.has(name)) request.onupgradeneeded?.();
+        opened.add(name);
         request.onsuccess?.();
       });
       return request;

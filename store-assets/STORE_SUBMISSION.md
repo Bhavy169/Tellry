@@ -1,4 +1,4 @@
-# Tellry 3.5.0 — Chrome Web Store submission guide
+# Tellry 3.6.0 — Chrome Web Store submission guide
 
 Proposed listing and disclosures for manual review. See the [reviewer notes](REVIEWER_NOTES.md) for a no-account test path.
 
@@ -13,7 +13,7 @@ Read the current webpage aloud with natural AI or on-device voices, with sentenc
 **Detailed description** (plain text for the listing)
 
 ```text
-Tellry reads aloud while you follow the highlighted sentence on the page. Click the toolbar icon and choose Read this page, or select a passage to hear just that part. Tellry remembers where you stopped so you can pick up later.
+Tellry reads text aloud and highlights the current sentence on supported pages. Click the toolbar icon and choose Read this page, or select a passage to hear just that part. You can choose to remember where you stopped. Tellry saves recent titles, addresses and positions on this device. Turn this off or clear history in Reading settings.
 
 Follow along at your own pace
 
@@ -29,11 +29,15 @@ The default voice runs in your browser. Once the model is cached, it can read of
 
 You can also use a system voice, connect a cloud provider with your own API key, or choose a speech server. Online voices and servers receive the text they speak, including any messages or recognised text you ask them to read. Cloud providers may charge for speech. You can check estimated spending and set a monthly limit in settings.
 
+On supported chat sites you can turn on automatic reading of new replies with on-device voices. Tellry asks before sharing a reading with a system voice, cloud service or speech server as a backup, even if it is free.
+
 Listen later
 
 Save a page in your library and pick up where you left off. When you open a local document in Reader view, you can choose to keep its text on this device.
 
 Add pages to your queue to hear them in order. Tellry asks for site access when needed. With a supported voice, you can also save an article as an MP3. Tellry shows an estimate or tells you when the cost is unknown before you start.
+
+Optional Chrome sync can share preferences between your devices. Saved servers and usage counts are separate choices. Library items stay on this device.
 
 Tellry is free and open source. It is an independent fork of Narro by swrdfish.
 
@@ -43,10 +47,10 @@ Source code and licences: https://github.com/jayjay181818/Tellry/releases
 
 ## Assets to upload
 
-- `tellry-promo-440x280.png` — required small promo tile (440×280).
+- `tellry-promo-440x280.png` — optional small promo tile (440×280).
 - `tellry-reading-1280x800.png` — product screenshot 1 (1280×800): reading with sentence highlighting and the floating player.
 - `tellry-voices-1280x800.png` — product screenshot 2 (1280×800): toolbar popup and voice choices.
-- `tellry-sidepanel-1280x800.png` — product screenshot 3 (1280×800): Side Panel listening hub with live clickable transcript, queue, and Continue Listening.
+- `tellry-sidepanel-1280x800.png` — product screenshot 3 (1280×800): Library with saved items and collections.
 - `tellry-reader-1280x800.png` — product screenshot 4 (1280×800): Reader view with Atkinson Hyperlegible, OpenDyslexic, paper tints, and local document support.
 - `tellry-listening-1280x800.png` — product screenshot 5 (1280×800): Settings → Listening with pronunciation and skip rules and live spoken-text preview.
 - `tellry-marquee-1400x560.png` — marquee promo tile (1400×560).
@@ -60,7 +64,7 @@ Tellry reads web pages, selections and documents aloud. Highlighting, the transc
 
 **Permission justifications**
 
-- `storage` saves settings, keys, usage counts, queue entries and up to 200 reading positions locally. Reading state, the live transcript and sleep timer use session storage. Optional Chrome sync handles preferences and separately chosen data as described below.
+- `storage` saves settings, usage counts, protected keys, Library metadata including collections, notes and bookmarks, and up to 200 optional reading positions. The encrypted queue and opt-in offline documents use extension IndexedDB. Reading state, the live transcript and sleep timer use session storage. Optional Chrome sync handles preferences and separately chosen data as described below.
 - `alarms` wakes the worker for sleep timers, sync retries, optional usage sync, idle key locking and MP3 quote expiry.
 - `activeTab` grants temporary access to the chosen tab. For Kindle, image and screen-region OCR, Tellry captures the visible tab and processes the relevant area locally. In Google Docs it requests the open document’s plain text and uses local canvas data for highlighting.
 - `scripting` injects the reader, OCR selector and highlighting into the selected tab or a queued page.
@@ -68,7 +72,7 @@ Tellry reads web pages, selections and documents aloud. Highlighting, the transc
 - `tts` offers Chrome system voices, including voices that run online.
 - `contextMenus` provides reading, OCR, Reader view, queue and side panel actions.
 - `sidePanel` shows playback controls, the live transcript, queue and saved positions beside the page.
-- Optional host access lets Tellry contact a selected speech provider or custom server. The `http://*/*` and `https://*/*` patterns also cover sites users choose for background queue playback and web PDFs. Tellry requests access per site as needed. Custom speech servers require HTTPS except for localhost or loopback addresses. Model downloads from Hugging Face need no host grant.
+- Optional host access lets Tellry contact a selected speech provider or custom server. The `http://*/*` and `https://*/*` patterns also cover sites users choose for automatic chat replies, background queue playback, reopening saved articles and fetching PDFs directly over HTTPS. Tellry requests access per site as needed. Custom speech servers require HTTPS except for localhost or loopback addresses. Model downloads from Hugging Face need no host grant.
 
 **Remote code**
 
@@ -76,18 +80,19 @@ We recommend **No**. The ZIP contains the executable code, including WebAssembly
 
 **Data disclosure**
 
-Review these four recommended categories against the package and [Chrome’s disclosure guidance](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq). Include data handled only on the device.
+Review these five recommended categories against the package and [Chrome’s disclosure guidance](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq). Include data handled only on the device.
 
 - **Website content** covers page and document text, selections, images captured for local OCR, recognised text and optional offline copies of imported text.
 - **Personal communications** covers chats, emails and other messages a user asks Tellry to read, including via OCR.
 - **Authentication information** covers API keys for the chosen providers and servers.
+- **Personally identifiable information** covers the optional Discord name and device identifier or label for optional usage sharing.
 - **Web history** covers saved page addresses and titles, queue entries, and host names for player placement and site preferences.
 
 In-browser speech and OCR run locally. Cloud voices, online system voices and custom servers receive speech text, including when used as backups. OpenRouter also forwards text to the model provider. OCR images stay local. Voice previews use sample material and may contact a provider.
 
 Chrome sync is off by default. It can send preferences to Google, with saved server details and usage counts each optional. Keys require a separate, passphrase-encrypted upload. Reading positions, queue entries, transcripts and documents stay out of sync. Tellry has no analytics and does not sell data or use it for advertising.
 
-Describe Library in the storage justification. Saved titles, URLs, progress, collections, bookmarks and notes stay local. Reader keeps extracted document text in IndexedDB only after confirmation. An optional plain-text library backup excludes offline text. Check the dashboard categories against these features and verify the public policy describes both retention and deletion before uploading.
+Compare the dashboard’s current **User activity** definition with listening counts and optional usage sync. Document the decision before submission. Saved titles, URLs, progress, collections, bookmarks and notes stay local. Reader keeps extracted document text in IndexedDB only after confirmation. An optional plain-text library backup excludes offline text. Check the dashboard categories against these features and verify the public policy describes both retention and deletion before uploading.
 
 ## Manual submission checklist
 

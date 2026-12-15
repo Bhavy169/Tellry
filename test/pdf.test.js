@@ -125,6 +125,53 @@ test('PDF errors say what is wrong', async () => {
   await assert.rejects(fetchPdf('javascript:alert(1)'), (error) => error.code === 'invalid');
 });
 
+test('remote HTTP, lookalikes, embedded credentials and network files never reach fetch', async (t) => {
+  const request = t.mock.method(globalThis, 'fetch', async () => new Response(book()));
+  for (const url of ['http://example.test', 'http://localhost.example.test', 'http://127.0.0.1.example.test',
+    'http://localhost@example.test', 'https://user:pass@example.test', 'file://server/share/a.pdf']) {
+    await assert.rejects(fetchPdf(url), { code: 'insecure' });
+  }
+  assert.equal(request.mock.callCount(), 0);
+});
+
+test('only direct HTTPS uses site credentials, including for signed-in PDFs', async (t) => {
+  const modes = [];
+  t.mock.method(globalThis, 'fetch', async (_, { credentials, redirect }) => {
+    modes.push([credentials, redirect]);
+    return new Response(book());
+  });
+  for (const url of ['https://example.test', 'http://localhost', 'http://127.0.0.2', 'http://[::1]',
+    'file:///C:/a.pdf', 'blob:chrome-extension://narro/1']) {
+    assert.deepEqual(await fetchPdf(url), book());
+  }
+  assert.deepEqual(modes, ['include', 'omit', 'omit', 'omit', 'same-origin', 'same-origin'].map(mode => [mode, 'manual']));
+});
+
+test('opaque redirects and cancellation stop an authenticated download without retry', async (t) => {
+  const controller = new AbortController();
+  const request = t.mock.method(globalThis, 'fetch', async () => ({ type: 'opaqueredirect', status: 0 }));
+  await assert.rejects(fetchPdf('https://example.test/a.pdf'), { code: 'redirect' });
+  request.mock.mockImplementation(() => {
+    controller.abort();
+    throw new TypeError('aborted');
+  });
+  await assert.rejects(fetchPdf('https://example.test/a.pdf', { signal: controller.signal }), { code: 'cancelled' });
+  assert.equal(request.mock.callCount(), 2);
+});
+
+test('a real redirect is stopped before contacting its target', async (t) => {
+  const paths = [];
+  const server = http.createServer((req, res) => {
+    paths.push(req.url);
+    if (req.url === '/start') res.writeHead(307, { Location: '/target' });
+    res.end();
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  await assert.rejects(fetchPdf(`http://127.0.0.1:${server.address().port}/start`), { code: 'redirect' });
+  assert.deepEqual(paths, ['/start']);
+});
+
 test('a PDF is fetched from an address and refused when too large', async () => {
   globalThis.fetch = async () => new Response(book(), { status: 200, headers: { 'content-type': 'application/pdf' } });
   const bytes = await fetchPdf('https://example.test/book.pdf');
@@ -138,6 +185,7 @@ test('a PDF is fetched from an address and refused when too large', async () => 
 test('a PDF from a site that refuses requests with cookies is fetched again without them', async () => {
   const modes = [];
   globalThis.fetch = async (_url, init) => {
+    assert.equal(init.redirect, 'manual');
     modes.push(init.credentials);
     if (init.credentials === 'include') throw new TypeError('Failed to fetch');
     return new Response(book(), { status: 200 });

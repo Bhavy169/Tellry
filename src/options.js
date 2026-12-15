@@ -1,3 +1,4 @@
+import { HISTORY_KEY, historyChoice, clearHistory } from './positions.js';
 import { applyPack, hasWebGpu } from './model-downloads.js';
 import { mountDownloads } from './downloads-ui.js';
 import { deviceVoice, forSpeech } from './on-device.js';
@@ -1370,7 +1371,47 @@ function setUpUpdateNotice() {
   });
 }
 
+async function setUpHistory() {
+  const toggle = $('#remember-reading');
+  const clear = $('#clear-history');
+  const status = $('#history-status');
+  const storage = chrome.storage.local;
+  if (chrome.extension?.inIncognitoContext) {
+    clear.disabled = true;
+    status.textContent = 'Manage history in a regular window.';
+    return;
+  }
+  let changed = false;
+  chrome.storage.onChanged.addListener((delta, area) => {
+    if (area === 'local' && delta[HISTORY_KEY]) {
+      changed = true;
+      toggle.checked = delta[HISTORY_KEY].newValue === true;
+    }
+  });
+  const initial = await storage.get(HISTORY_KEY);
+  if (!changed) toggle.checked = initial[HISTORY_KEY] === true;
+  toggle.disabled = false;
+  toggle.onchange = async () => {
+    toggle.disabled = true;
+    try {
+      await historyChoice(storage, toggle.checked);
+      status.textContent = toggle.checked ? 'Listening history is on.' : 'History is paused. You can still clear earlier entries.';
+    } catch {
+      toggle.checked = !toggle.checked;
+      status.textContent = 'Could not save your history preference.';
+    } finally { toggle.disabled = false; }
+  };
+  clear.onclick = async () => {
+    if (!confirm('Clear all recent titles, links and reading positions? Saved Library items, bookmarks and the queue will stay.')) return;
+    try {
+      await clearHistory(storage);
+      status.textContent = 'Listening history cleared.';
+    } catch { status.textContent = 'Could not clear listening history.'; }
+  };
+}
+
 async function init() {
+  setUpHistory().catch(() => { $('#history-status').textContent = 'Listening history is unavailable.'; });
   buildTabs();
   showSection(sectionFromHash(location.hash, sections), { updateHash: false });
   // Only a link to a section changes it: the skip link (#content) and others leave it as it is.

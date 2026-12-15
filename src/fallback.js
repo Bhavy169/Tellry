@@ -12,8 +12,8 @@
 //   that won't play. With no backup left, keys locked still ends with the offer to unlock.
 // - A backup that can't be used now is skipped: no key, keys locked, or no host access granted
 //   (nothing is asked for while reading). One equal to a voice already tried is skipped too.
-// - A backup that costs money (a cloud voice) or may (a server: its cost is unknown) is asked about
-//   first, unless the reader turned that off (settings.fallbackPrefs.askPaid, on by default): the
+// - A backup outside the browser always needs permission for this reading, even if it's free.
+//   settings.fallbackPrefs.askPaid controls only the separate spending check. For either question the
 //   reading waits at the failed clip, and the player says which voice, who receives the text and
 //   about what it costs. Until the reader agrees, nothing reaches that voice: no text, no key, no
 //   prefetch or cache lookup. Declining skips it for the next. A stop, another tab, a changed main
@@ -28,6 +28,7 @@ import { classifyError } from './diagnostics.js';
 import { normaliseTarget, targetSettings, voiceIdentity } from './voice-targets.js';
 import { hostName, profileLabel, serverCost } from './local-profiles.js';
 import { priceEntryInForce } from './cost.js';
+import { IN_BROWSER_ENGINES } from './on-device.js';
 
 export const MAX_FALLBACKS = 3;
 
@@ -196,7 +197,7 @@ export function fallbackCard({ from, to, main, reason, goBack, mainCost }) {
 }
 
 /**
- * The player's question before a backup that may cost money reads ('fallback-ask'): { title, body,
+ * The player's question before an external or potentially paid backup reads ('fallback-ask'): { title, body,
  * actions } for player.js showNotice. Names who receives the text and, when Tellry knows it, about
  * what it costs; a server's cost is never guessed.
  */
@@ -204,14 +205,12 @@ export function fallbackQuestion({ from, to, reason, tier, receiver, price }) {
   const why = WHY[reason]?.(from);
   const title = why ? `${capital(why)}. Read on with ${to}?` : `Read on with ${to}?`;
   const who = receiver || to;
-  const cost = tier === 'unknown'
-    ? `${to} may cost money: the text would go to ${who}, and Tellry doesn't know what it charges. If it runs free, mark it Free in Settings.`
-    : price
-      ? `${to} costs money: the text would go to ${who}, at ${price}.`
-      : `${to} costs money: the text would go to ${who}. Tellry doesn't know its price.`;
+  const cost = tier === 'free' ? '' : tier === 'unknown'
+    ? ' This server may charge for speech. Tellry doesn’t know its price.'
+    : price ? ` This costs ${price}.` : ' This costs money. Tellry doesn’t know its price.';
   return {
     title,
-    body: `${cost} Nothing is sent to it unless you choose it.`,
+    body: `For this reading, Tellry will send message or document text, including upcoming passages, to ${who}. The text may leave your device.${cost} Nothing is sent to this backup unless you choose it.`,
     actions: [
       { action: 'fallback-use', label: `Use ${to}` },
       { action: 'fallback-skip', label: 'Skip it' },
@@ -281,17 +280,20 @@ export function fallbackPrefs(settings) {
   };
 }
 
-const FREE = new Set(['kokoro', 'supertonic', 'piper', 'kitten', 'system']);
-const CLOUD = { openai: 'OpenAI', gemini: 'Google', elevenlabs: 'ElevenLabs', openrouter: 'OpenRouter' };
+const CLOUD = { openai: 'OpenAI', gemini: 'Google', elevenlabs: 'ElevenLabs', openrouter: 'OpenRouter and the model provider' };
+
+// Even a loopback server can forward text. System voices are selected by name, not
+// pinned to a local implementation, and Chrome's default can change between clips.
+export const requiresSharingConsent = (voice) => !IN_BROWSER_ENGINES.has(voice?.engine);
 
 /**
- * What reading with `voice` costs: 'free' (on this computer), 'paid' (a cloud voice) or, for a
+ * What reading with `voice` costs: 'free' (including system voices), 'paid' (a cloud voice) or, for a
  * server, what its saved settings say (local-profiles.js serverCost: 'free' or 'paid' when the
  * reader marked it), else 'unknown'.
  */
 export function costTier(voice) {
   const engine = voice?.engine;
-  if (FREE.has(engine)) return 'free';
+  if (IN_BROWSER_ENGINES.has(engine) || engine === 'system') return 'free';
   if (Object.hasOwn(CLOUD, engine)) return 'paid';
   if (engine === 'localServer') return serverCost(voice);
   return 'unknown';
@@ -308,7 +310,11 @@ const money = (usd) => '$' + String(Number(usd.toPrecision(3))).replace(/\.\d$/,
 export function consentFacts(voice, { costs, today = new Date() } = {}) {
   const tier = costTier(voice);
   const engine = voice?.engine;
-  const receiver = engine === 'localServer' ? hostName(voice.localServer?.baseUrl) : CLOUD[engine] || '';
+  let receiver = CLOUD[engine] || '';
+  if (engine === 'localServer') receiver = hostName(voice.localServer?.baseUrl);
+  if (engine === 'system') receiver = voice.system?.voiceName
+    ? `the system speech service for “${voice.system.voiceName}” and, if online, its provider`
+    : 'the default system speech service and, if online, its provider (the default can change)';
   let price = '';
   const { price: inForce } = priceEntryInForce(costs?.[engine]?.[voice?.[engine]?.model], today);
   if (inForce?.per1kCharacters > 0) price = `${money(inForce.per1kCharacters)} per 1,000 characters`;
@@ -346,8 +352,8 @@ function lastError(state, settings, event) {
 
 /**
  * The next backup after state.index, for `event` (the failure, or the question just answered):
- * the 'fallback' event and state with it reading, a question first ('fallback-ask') for one that may
- * cost money, or the main voice's error when none is left.
+ * the 'fallback' event and state with it reading, a question first ('fallback-ask') for sharing
+ * or spending, or the main voice's error when none is left.
  */
 async function takeNext({ state, settings, event, failed, canUse, consent, newId, accepted }) {
   const { next, skipped } = await nextFallback({ settings, after: state.index, tried: [...state.tried, ...(state.declined || [])], canUse });
@@ -357,14 +363,19 @@ async function takeNext({ state, settings, event, failed, canUse, consent, newId
   const prefs = fallbackPrefs(settings);
   const identity = voiceIdentity(next.settings);
   const facts = consent(next.settings);
+  const sharing = requiresSharingConsent(next.settings);
   if (accepted?.identity === identity && accepted.tier === facts.tier &&
       accepted.receiver === facts.receiver && accepted.price === facts.price) {
-    state.approved = [...new Set([...(state.approved || []), identity])];
+    // A legacy price-only answer cannot grant permission to send text.
+    if (accepted.sharing && sharing) state.shared = [...new Set([...(state.shared || []), identity])];
+    if (facts.tier !== 'free') state.approved = [...new Set([...(state.approved || []), identity])];
   }
-  if (prefs.askPaid && facts.tier !== 'free' && !(state.approved || []).includes(identity)) {
+  const askSharing = sharing && !state.shared?.includes(identity);
+  const askCost = prefs.askPaid && facts.tier !== 'free' && !state.approved?.includes(identity);
+  if (askSharing || askCost) {
     // The reading waits here: nothing goes to that voice until the reader agrees.
     state.pending = { id: newId(), seq: event.seq, index: next.index, target: next.target, identity, reason: event.reason,
-      tier: facts.tier, receiver: facts.receiver, price: facts.price };
+      sharing, tier: facts.tier, receiver: facts.receiver, price: facts.price };
     return {
       send: {
         seq: event.seq, event: 'fallback-ask', ask: state.pending.id, from, to, main, reason: event.reason,
@@ -407,17 +418,24 @@ async function takeNext({ state, settings, event, failed, canUse, consent, newId
  */
 export async function planFallback({
   tabId, event, settings, readerTab, speaking, saved, canUse, stillSpeaking = async () => true,
-  consent = (voice) => ({ tier: costTier(voice), receiver: '', price: '' }), newId = () => crypto.randomUUID(),
+  consent = consentFacts, newId = () => crypto.randomUUID(),
 }) {
   // Only for the sentence being read now: never after a stop, for another tab, or an older sentence.
   if (!event?.reason || readerTab !== tabId || speaking?.tabId !== tabId || speaking.seq !== event.seq) {
     return { send: event, state: undefined };
   }
   const primary = voiceIdentity(settings);
-  // A backup kept past its reading (`sticky`) carries on in whichever tab reads next.
-  let state = saved && (saved.tabId === tabId || saved.sticky) && saved.primary === primary ? { ...structuredClone(saved), tabId } : null;
+  // A sticky in-browser voice may carry on. Consent never follows it to another reading.
+  const sameReading = saved?.tabId === tabId && saved.scope === speaking.scope;
+  const keepLocal = saved?.sticky && !requiresSharingConsent(saved.target);
+  let state = saved && (sameReading || keepLocal) && saved.primary === primary ? { ...structuredClone(saved), tabId } : null;
+  if (state && !sameReading) {
+    delete state.shared;
+    delete state.approved;
+  }
   const failed = (state && state.target && targetSettings(settings, state.target)) || settings;
   state ||= { tabId, primary, index: -1, tried: [], skipped: [], approved: [] };
+  state.scope = speaking.scope;
   delete state.pending; // a question still open is void: this is a new failure
   if (!state.primaryError || failed === settings) {
     const { message, detail, reason, code, status, timedOut } = event;
@@ -437,7 +455,7 @@ export async function planFallback({
  */
 export async function decideFallback({
   tabId, id, choice, settings, readerTab, saved, canUse,
-  consent = (voice) => ({ tier: costTier(voice), receiver: '', price: '' }), newId = () => crypto.randomUUID(),
+  consent = consentFacts, newId = () => crypto.randomUUID(),
 }) {
   const pending = saved?.pending;
   const listed = pending && normaliseFallbacks(settings?.fallbacks)[pending.index];
@@ -472,16 +490,18 @@ export async function decideFallback({
 /**
  * The backup that reads `tabId`'s sentences now, from the saved state: its target, or null for the
  * main voice. A backup reads only while it's still what was chosen: the same main voice, still one
- * of the backups, and, when asking first is on, agreed to if it may cost money. `sticky`: one kept
- * from an earlier reading (goBack 'manual'), for any tab.
+ * of the backups, with the required sharing and spending approvals. Only in-browser voices can
+ * stay active across readings, even with goBack 'manual'.
  */
-export function activeBackup(state, settings, tabId) {
+export function activeBackup(state, settings, tabId, scope) {
   if (!state?.target || state.pending) return null;
   if (state.tabId !== tabId && !state.sticky) return null;
   if (state.primary !== voiceIdentity(settings)) return null;
   const voice = targetSettings(settings, state.target);
   if (!voice) return null;
   const identity = voiceIdentity(voice);
+  if (requiresSharingConsent(voice) && (settings.onDeviceOnly || state.tabId !== tabId ||
+      state.scope !== scope || !state.shared?.includes(identity))) return null;
   if (!normaliseFallbacks(settings?.fallbacks).some((t) => targetSettings(settings, t) && voiceIdentity(targetSettings(settings, t)) === identity)) return null;
   if (fallbackPrefs(settings).askPaid && costTier(voice) !== 'free' && !(state.approved || []).includes(identity)) return null;
   return state.target;
@@ -493,6 +513,6 @@ export function activeBackup(state, settings, tabId) {
  */
 export function backToMain(state) {
   if (!state) return null;
-  const { tabId, primary, approved = [] } = state;
-  return approved.length ? { tabId, primary, index: -1, tried: [], skipped: [], approved } : null;
+  const { tabId, primary, scope, approved = [], shared = [] } = state;
+  return approved.length || shared.length ? { tabId, primary, scope, index: -1, tried: [], skipped: [], approved, shared } : null;
 }

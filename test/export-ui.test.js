@@ -45,7 +45,7 @@ function fakeClient({ quotes = [], starts = [], statuses = {} } = {}) {
 
 // options.html's Save as audio tab with export-ui.js on it, the rest of Chrome faked. `request`: a
 // tab the popup handed over.
-async function page({ fake = fakeClient(), request, files, beforeStart, unlockKeys = () => unlocked.push(true), openSpending = null, openReader = async () => ({ ok: true }) } = {}) {
+async function page({ fake = fakeClient(), request, files, tabs, beforeStart, unlockKeys = () => unlocked.push(true), openSpending = null, openReader = async () => ({ ok: true }) } = {}) {
   const html = readFileSync('src/options.html', 'utf8');
   const dom = new JSDOM(html, { url: 'chrome-extension://narro/options.html#export', pretendToBeVisual: true });
   const { window } = dom;
@@ -69,7 +69,7 @@ async function page({ fake = fakeClient(), request, files, beforeStart, unlockKe
       remove: async (key) => { delete stored[key]; },
     },
     onStorage: { addListener: (fn) => storageListeners.push(fn) },
-    tabs: { get: async (id) => ({ id, title: 'Rivers of the North' }) },
+    tabs: tabs ?? { get: async (id) => ({ id, title: 'Rivers of the North' }) },
     now: () => 0, timers, beforeStart, unlockKeys: unlockKeys && (() => unlocked.push(true)), openSpending,
     openReader: async (tabId) => { opened.push(tabId); return openReader(tabId); },
   });
@@ -426,6 +426,13 @@ test("the popup's Save as audio button hands its tab to the settings page's Save
   const refused = make({ id: 1, url: 'chrome://extensions/' }, false);
   assert.deepEqual([refused.button.disabled, refused.button.title], [true, "Chrome doesn't let extensions read this page."], 'in place, disabled');
   assert.equal(make(null, true).button.disabled, true, 'no tab');
+  const hidden = make({ id: 8, title: 'Private article', incognito: true }, true);
+  assert.equal(hidden.button.disabled, true);
+  assert.match(hidden.button.title, /Incognito/);
+  hidden.button.dispatchEvent(new dom.window.Event('click'));
+  await Promise.resolve();
+  assert.deepEqual(hidden.session, {});
+  assert.deepEqual(hidden.opened, []);
   const web = make({ id: 7, title: 'Rivers · Tellry reader view' }, true);
   assert.equal(web.button.disabled, false);
   web.button.click();
@@ -433,6 +440,23 @@ test("the popup's Save as audio button hands its tab to the settings page's Save
   assert.deepEqual(web.session, { [EXPORT_REQUEST_KEY]: { tabId: 7, title: 'Rivers' } });
   assert.deepEqual(web.opened, ['export']);
   assert.equal(web.button.disabled, true, 'once');
+});
+
+test('a restored private or closed tab request is consumed without showing its title or requesting a quote', async () => {
+  for (const closed of [true, false]) {
+    const fake = fakeClient();
+    const request = { tabId: 8, title: 'Private article' };
+    const tabs = { get: async () => {
+      if (closed) throw new Error('No tab');
+      return { id: 8, incognito: true, title: request.title };
+    } };
+    const p = await page({ fake, request, tabs });
+    assert.deepEqual(p.stored, {});
+    assert.deepEqual(fake.calls, []);
+    assert.equal(p.view().start, null);
+    assert.equal(p.view().name, 'This page');
+    assert.match(p.view().problem, closed ? /couldn't read/ : /Incognito/);
+  }
 });
 
 test('a tab handed over while the tab is open is quoted there, once', async () => {

@@ -11,7 +11,7 @@ import { setUpPdf } from './reader-pdf.js';
 import { READER_STATE_KEY } from './reader-state.js';
 import { followAccent } from './accent.js';
 import { keepCopy, loadCopy } from './library-copies.js';
-import { LIBRARY_KEY, libraryId, libraryItems } from './library.js';
+import { LIBRARY_KEY, libraryId, libraryItems, libraryMetadata } from './library.js';
 
 const $ = (selector) => document.querySelector(selector);
 const article = $('#reader-article');
@@ -27,8 +27,13 @@ function copyState(items) {
   keep.disabled = !!stored;
   keep.hidden = false;
 }
+let copyVersion = 0;
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes[LIBRARY_KEY]) copyState(changes[LIBRARY_KEY].newValue);
+  if (area !== 'local' || !changes[LIBRARY_KEY] || !localCopy) return;
+  const version = ++copyVersion, copy = localCopy;
+  libraryMetadata(chrome.storage.local).then(items => {
+    if (version === copyVersion && copy === localCopy) copyState(items);
+  }).catch(() => { /* Keep the last known state if the library cannot be unlocked. */ });
 });
 keep.onclick = async () => {
   const copy = localCopy;

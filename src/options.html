@@ -257,6 +257,9 @@
             <input type="range" data-key="rate" min="0.5" max="3" step="0.1">
           </label>
           <label class="switch-row"><span>Skip sentences cut off at the start or end of a page<span class="sub">So reading never starts or stops halfway through one.</span></span><input type="checkbox" role="switch" data-key="skipIncompleteLast"></label>
+          <label class="switch-row"><span>Remember where I stopped<span class="sub" id="history-info">Store up to 200 recent titles, links and positions on this device. Turning this off pauses automatic history. Items you save in Library keep their own progress.</span></span><input type="checkbox" role="switch" id="remember-reading" aria-describedby="history-info" disabled></label>
+          <div><button type="button" class="btn small" id="clear-history">Clear listening history…</button>
+            <p class="note" role="status" id="history-status"></p></div>
           <label class="switch-row">Scroll to follow the reading <input type="checkbox" role="switch" data-key="autoScroll"></label>
         </div>
         <div class="group">

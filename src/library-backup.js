@@ -1,4 +1,4 @@
-import { LIBRARY_KEY, libraryLink } from './library.js';
+import { LIBRARY_KEY, libraryLink, libraryMetadata, writeLibrary } from './library.js';
 import { withLock } from './locks.js';
 
 export const MAX_BACKUP_BYTES = 2 * 1024 * 1024;
@@ -142,8 +142,7 @@ export function restoreLibrary(storage, items) {
     const incoming = prepare(items).items;
     // Read the unfiltered array so a malformed local record cannot silently
     // disappear during a merge. Keep local-only fields on existing records.
-    const { [LIBRARY_KEY]: existing = [] } = await storage.get(LIBRARY_KEY);
-    check(Array.isArray(existing), 'Cannot read the saved library.');
+    const existing = await libraryMetadata(storage);
     limits(existing.length, 0);
     const ids = new Set();
     const marks = new Set();
@@ -159,7 +158,7 @@ export function restoreLibrary(storage, items) {
       limits(existing.length + added.length, marks.size + item.marks.length);
       for (const mark of item.marks) unique(mark.id, BOOKMARK_ID, marks, 'bookmark');
     }
-    await storage.set({ [LIBRARY_KEY]: existing.concat(added).sort((a, b) => b.updated - a.updated) });
+    await writeLibrary(storage, existing.concat(added));
     return added.length;
   });
 }

@@ -347,8 +347,8 @@ test('Gmail switching threads before the last event stops playback and leaves bo
   const { document, history, chrome } = page.window;
   const second = 'Resume the second thread here.';
   const saved = positionEntry([{ text: 'Opening.' }, { text: second }], 1);
-  const get = chrome.storage.local.get;
-  chrome.storage.local.get = async key => key === 'positions' ? { positions: { [next]: saved } } : get(key);
+  const send = chrome.runtime.sendMessage;
+  chrome.runtime.sendMessage = async m => m.type === 'read-position' ? (m.key === next ? saved : null) : send(m);
   page.control('start');
   await until(() => page.spoken().length, 'first thread');
   const { seq } = page.spoken()[0];

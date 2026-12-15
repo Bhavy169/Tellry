@@ -127,7 +127,7 @@
       <section class="sp-panel sp-queue-panel" id="panel-queue" role="tabpanel" aria-labelledby="tab-queue" hidden>
         <div class="sp-queue-inner">
           <div class="queue-controls">
-            <button type="button" class="btn small primary" id="sp-queue-add-tab">Add current tab</button>
+            <button type="button" class="btn small primary" id="sp-queue-add-tab" disabled>Add current tab</button>
             <button type="button" class="btn small primary" id="queue-play" disabled>Play</button>
             <button type="button" class="btn small" id="queue-skip-page" disabled>Skip</button>
             <button type="button" class="btn small" id="queue-stop" disabled>Stop</button>
@@ -141,7 +141,7 @@
           <form class="queue-add" id="queue-add-form">
             <label for="queue-url">Add a page by its address</label>
             <span class="queue-add-row">
-              <input type="url" id="queue-url" placeholder="https://example.com/article" autocomplete="off" spellcheck="false" required>
+              <input type="url" id="queue-url" placeholder="https://example.com/article" autocomplete="off" spellcheck="false" required disabled>
               <button type="submit" class="btn small" disabled>Add</button>
             </span>
           </form>
@@ -176,7 +176,7 @@
           <div id="sp-saved" hidden></div>
           <div class="sp-empty" id="sp-recent-empty" hidden>
             <h2 class="sp-empty-title">No recent pages yet</h2>
-            <p class="sp-empty-desc">Pages you start reading with Tellry appear here with your saved progress so you can jump back in anytime.</p>
+            <p class="sp-empty-desc">Turn on “Remember where I stopped” in Reading settings to keep recent pages here. Saved items have their own progress.</p>
           </div>
           <ol class="sp-recent-list" id="sp-recent-list" aria-label="Continue listening"></ol>
         </div>

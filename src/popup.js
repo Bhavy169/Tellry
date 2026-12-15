@@ -1,3 +1,4 @@
+import { HISTORY_KEY, historyChoice } from './positions.js';
 import { deviceVoice } from './on-device.js';
 // The toolbar popup: read the selection or the page, control whatever is reading, and choose the
 // voice, saved server and speed. Engines, keys and everything set once are on the settings page.
@@ -292,16 +293,19 @@ async function checkVoiceReady() {
 
 // A reminder before Read, using the site's voice rather than the global default.
 // The default system voice can change outside Tellry, so never promise it is offline.
-function messagePrivacy({ engine, fallbacks }) {
-  if (!isMessageHost(currentHost)) return '';
-  if (engine === 'openrouter') return 'OpenRouter and the model provider receive the message text you play.';
-  if (CLOUD_ENGINES.has(engine)) return ENGINE_NAMES[engine] + ' receives the message text you play.';
-  if (engine === 'localServer') return 'Your speech server receives the message text you play.';
-  if (engine === 'system') return 'Online system voices send message text to their provider.';
-  if (fallbacks?.some((voice) => CLOUD_ENGINES.has(voice.engine) || voice.engine === 'localServer')) {
-    return 'If a server or cloud backup voice takes over, it receives the message text.';
+function messagePrivacy({ engine, fallbacks, onDeviceOnly }) {
+  if (onDeviceOnly || !isMessageHost(currentHost)) return '';
+  const notes = [];
+  if (engine === 'openrouter') notes.push('OpenRouter and the model provider receive the message text you play.');
+  else if (CLOUD_ENGINES.has(engine)) notes.push(ENGINE_NAMES[engine] + ' receives the message text you play.');
+  else if (engine === 'localServer') notes.push('Your speech server receives the message text you play.');
+  else if (engine === 'system') notes.push('Online system voices send message text to their provider. The default voice can change.');
+  const system = fallbacks?.some(voice => voice.engine === 'system');
+  if (system || fallbacks?.some(voice => CLOUD_ENGINES.has(voice.engine) || voice.engine === 'localServer')) {
+    notes.push('Tellry asks before a backup voice can send message text off your device, even for free.');
+    if (system) notes.push('System backups can be online, and the default can change.');
   }
-  return '';
+  return notes.join(' ');
 }
 
 function renderVoice() {
@@ -667,6 +671,26 @@ function setUpUpdateLine() {
   });
 }
 
+async function offerHistory() {
+  if (!activeTab || activeTab.incognito || chrome.extension?.inIncognitoContext) return;
+  const storage = chrome.storage.local;
+  const section = $('#history-choice');
+  if (typeof (await storage.get(HISTORY_KEY))[HISTORY_KEY] === 'boolean') return;
+  section.hidden = false;
+  for (const [id, value] of [['allow', true], ['decline', false]]) {
+    $('#history-' + id).onclick = async () => {
+      try {
+        await historyChoice(storage, value);
+        section.hidden = true;
+        $('#read').focus();
+      } catch { setStatus('Could not save your history preference.', true); }
+    };
+  }
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && HISTORY_KEY in changes) section.hidden = true;
+  });
+}
+
 async function init() {
   setUpUpdateLine();
   today = new Date();
@@ -680,6 +704,7 @@ async function init() {
 
   const modelsLoad = fetch(chrome.runtime.getURL('models.json')).then((res) => (res.ok ? res.json() : {})).catch(() => ({}));
   [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
+  await offerHistory().catch(() => {});
   onReaderPage = await isReaderTab(activeTab);
   currentHost = onReaderPage ? '' : siteHostOf(activeTab?.url ?? '');
   const storedSleep = (await chrome.storage.session.get(SLEEP_TIMER_KEY).catch(() => ({})))[SLEEP_TIMER_KEY];
@@ -835,6 +860,7 @@ async function init() {
   // The reading queue: web pages (and what a reader view shows) can be added.
   setUpQueue($('#queue'), {
     mode: 'popup',
+    privateWindow: !!activeTab?.incognito,
     canAdd: canRead(activeTab) && (onReaderPage || /^https?:/.test(activeTab?.url ?? '')),
     setStatus,
     openSettings,

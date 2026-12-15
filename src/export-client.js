@@ -90,7 +90,7 @@ const START_CODES = {
   'budget-reached': 'budget-reached', 'budget-unavailable': 'budget-unavailable',
 };
 // Why a quote couldn't be made, as the background says it (a thrown error's code).
-const QUOTE_CODES = new Set(['needs-access', 'unreadable', 'pdf', 'kindle', 'google-docs', 'no-remainder', 'no-source']);
+const QUOTE_CODES = new Set(['private-export', 'needs-access', 'unreadable', 'pdf', 'kindle', 'google-docs', 'no-remainder', 'no-source']);
 
 /**
  * The client. Its file is a blob: URL the offscreen document keeps for an hour (or until it's

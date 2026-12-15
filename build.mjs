@@ -1,6 +1,7 @@
 import * as esbuild from 'esbuild';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { checkPackage } from './scripts/check-package.mjs';
+import { copyOcrCores } from './scripts/ocr-cores.mjs';
 import { trimEspeak } from './scripts/trim-espeak.mjs';
 import { buildJapaneseDictionary } from './scripts/build-japanese-dictionary.mjs';
 
@@ -59,12 +60,7 @@ const ocrWorker = readFileSync('node_modules/tesseract.js/dist/worker.min.js', '
   .replace(/"https:\/\/cdn\.jsdelivr\.net\/npm\/[^"]*"\.concat\((?:[^()]|\([^()]*\))*\)/g, '"/ocr"');
 writeFileSync(`${out}/ocr/worker.min.js`, ocrWorker);
 cpSync('node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz', `${out}/ocr/eng.traineddata.gz`);
-for (const variant of ['lstm', 'simd-lstm', 'relaxedsimd-lstm']) {
-  for (const extension of ['wasm.js', 'wasm']) {
-    const file = `tesseract-core-${variant}.${extension}`;
-    cpSync(`node_modules/tesseract.js-core/${file}`, `${out}/ocr/${file}`);
-  }
-}
+copyOcrCores(`${out}/ocr`);
 cpSync('node_modules/tesseract.js/LICENSE.md', `${out}/ocr/TESSERACT-LICENSE.md`);
 cpSync('node_modules/tesseract.js-core/LICENSE', `${out}/ocr/CORE-LICENSE`);
 
@@ -103,7 +99,7 @@ for (const f of ['ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep
 
 // PDF.js (modern build): the character maps, standard font data, and pure-JS
 // JPEG 2000 / JBIG2 image decoders (for offline OCR of scanned PDFs when useWasm is false). The
-// library is bundled into pdf-extract.js and pdf-ocr.js, and its worker into pdf/pdf.worker.mjs
+// library is shared by pdf-extract.js and pdf-ocr.js, and its worker goes into pdf/pdf.worker.mjs
 // (all below), loaded only when a PDF is read.
 mkdirSync(`${out}/pdf/wasm`, { recursive: true });
 cpSync('node_modules/pdfjs-dist/cmaps', `${out}/pdf/cmaps`, { recursive: true });
@@ -133,7 +129,18 @@ const contexts = await Promise.all([
   esbuild.context({ ...common, entryPoints: ['src/background.js', 'src/options.js', 'src/popup.js', 'src/reader.js', 'src/sidepanel.js', 'src/welcome.js'], outdir: out, format: 'esm' }),
   esbuild.context({ ...common, entryPoints: ['src/offscreen.js'], outdir: out, format: 'esm' }),
   // Keep the PDF code readable in the actual store ZIP, including the worker.
-  esbuild.context({ ...common, entryPoints: ['src/pdf-extract.js', 'src/pdf-ocr.js'], outdir: out, format: 'esm' }),
+  esbuild.context({
+    ...common, entryPoints: ['src/pdf-extract.js', 'src/pdf-ocr.js'], outdir: out, format: 'esm',
+    splitting: true, chunkNames: 'pdf/shared-[hash]',
+    // Keep the sibling entry import intact so both entries retain their source boundaries
+    // for the package scanner. Only their common dependencies go into the shared module.
+    plugins: [...common.plugins, {
+      name: 'pdf-sibling',
+      setup(build) {
+        build.onResolve({ filter: /^\.\/pdf-extract\.js$/ }, ({ path }) => ({ path, external: true }));
+      },
+    }],
+  }),
   esbuild.context({ ...common, entryPoints: ['src/pdf-worker.js'], outfile: `${out}/pdf/pdf.worker.mjs`, format: 'esm' }),
   // The MP3 encoder for exports holds lamejs (LGPL-3.0): kept in a file of its own, unminified.
   esbuild.context({ ...common, entryPoints: ['src/export-worker.js'], outdir: out, format: 'esm', legalComments: 'inline' }),

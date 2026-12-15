@@ -120,30 +120,39 @@ export function keepInView(range, el, { gentle = false, sentence = null, reduced
   const win = el?.ownerDocument?.defaultView;
   if (!range || !win) return;
   const word = !!sentence;
-  const rects = range.getClientRects?.() ?? [];
-  let whole = rectOf((sentence ?? range).getBoundingClientRect());
-  let line = rectOf(rects[0] ?? range.getBoundingClientRect());
-  if (!(whole.bottom > whole.top) && !(line.bottom > line.top)) return; // not laid out: nothing to follow
+  let line = rectOf(range.getClientRects?.()[0] ?? range.getBoundingClientRect());
+  // A word inside the band never moves it, whatever the sentence height. Defer
+  // measuring the (potentially very long) sentence until a line crosses an edge.
+  let whole = word && line.bottom > line.top ? null : rectOf((sentence ?? range).getBoundingClientRect());
+  if (whole && !(whole.bottom > whole.top) && !(line.bottom > line.top)) return;
   const panes = scrollPanes(el);
-  const visible = shownBy(panes, win.innerHeight);
+  const view = { top: 0, bottom: win.innerHeight };
+  // Read each pane once before scrolling. Descendant scrolls move the line but
+  // not the enclosing pane boxes. Never reuse geometry across words or reflows.
+  const boxes = panes.map((pane) => paneBox(pane, view));
   // A virtualised chat can cancel a smooth jump and pin the reader to the bottom.
   // Go directly to an offscreen starting line. Keep normal tracking smooth once there.
-  const jump = gentle && (line.bottom <= visible.top || line.top >= visible.bottom);
+  const outside = (box) => line.bottom <= box.top || line.top >= box.bottom;
+  const jump = gentle && (outside(view) || boxes.some(outside));
   const behavior = win.document.hidden || jump ? 'instant' : reduced ? 'auto' : 'smooth';
   const height = line.bottom - line.top;
-  const view = { top: 0, bottom: win.innerHeight };
-  for (const pane of panes) {
-    const box = paneBox(pane, view);
+  function deltaFor(box, page) {
+    const band = readingBand(box, { page, viewportHeight: view.bottom, line: height });
+    if (word && within(line, band)) return 0;
+    whole ??= rectOf(sentence.getBoundingClientRect());
+    return scrollDelta({ whole, line, box, band, gentle, word });
+  }
+  for (let i = 0; i < panes.length; i++) {
+    const pane = panes[i];
+    const box = boxes[i];
     if (!(box.bottom > box.top)) continue;
-    const band = readingBand(box, { page: false, viewportHeight: win.innerHeight, line: height });
-    const delta = scrollDelta({ whole, line, box, band, gentle, word });
+    const delta = deltaFor(box, false);
     if (!delta) continue;
     const moved = scrollTo(pane, pane.scrollTop + delta, behavior, false);
     whole = shift(whole, moved);
     line = shift(line, moved);
   }
-  const band = readingBand(view, { page: true, viewportHeight: win.innerHeight, line: height });
-  const delta = scrollDelta({ whole, line, box: view, band, gentle, word });
+  const delta = deltaFor(view, true);
   if (delta) scrollTo(win, win.scrollY + delta, behavior, true);
   if (jump && stillReading) {
     // A chat may pin itself to the latest message just after our jump. Check once after

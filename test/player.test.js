@@ -62,6 +62,7 @@ function fixture({ stored = {} } = {}) {
       onMessage: { addListener: (listener) => listeners.add(listener), removeListener: (listener) => listeners.delete(listener) },
       sendMessage: async (message) => {
         messages.push(message);
+        if (message.type === 'read-position') return (await local.get('positions')).positions?.[message.key] ?? null;
         if (message.type === 'player-placement') return placements.load(site);
         if (message.type === 'save-player-placement') return placements.save(site, message.placement).then(() => ({ ok: true }));
         return { ok: true };
@@ -565,6 +566,40 @@ test('with a problem shown, the line opens its card instead', async () => {
 const heart = { engine: 'kokoro', kokoro: { voice: 'af_heart' } };
 const bella = { engine: 'kokoro', options: { voice: 'af_bella', device: 'auto' } };
 const clips = (page) => page.messages.filter(m => m.type === 'speak');
+
+test('shortcut, queue and context menu readings wait for a fresh system backup decision', async () => {
+  const page = fixture({ stored: { settings: { ...heart, fallbackPrefs: { askPaid: false, notify: false } } } });
+  const scopes = new Set();
+  try {
+    for (const action of ['toggle', 'start', 'from-selection', 'selection']) {
+      const selection = page.window.getSelection();
+      selection.removeAllRanges();
+      if (action.includes('selection')) {
+        const range = page.window.document.createRange();
+        range.selectNodeContents(page.window.document.querySelector('p'));
+        selection.addRange(range);
+      }
+      const count = clips(page).length;
+      page.message({ type: 'control', action });
+      await until(() => clips(page).length > count, action);
+      const { seq, fallbackScope } = clips(page).at(-1);
+      assert.ok(fallbackScope && !scopes.has(fallbackScope));
+      scopes.add(fallbackScope);
+      page.message({ type: 'tts-event', event: 'fallback-ask', seq, ask: action, tier: 'free',
+        from: 'Kokoro', to: 'System voice', receiver: 'the default system speech service', reason: 'unavailable' });
+      assert.match(page.root().querySelector('.card-body').textContent, /message or document text.*default system speech service/);
+      page.message({ type: 'control', action: 'toggle' });
+      await wait(10);
+      assert.equal(clips(page).length, count + 1, 'Play cannot accept a pending question');
+      page.click(page.root().querySelector('[data-action="fallback-skip"]'));
+      const answer = page.messages.findLast(msg => msg.type === 'fallback-decision');
+      assert.deepEqual([answer.ask, answer.choice, answer.fallbackScope], [action, 'skip', fallbackScope]);
+      page.message({ type: 'control', action: 'stop' });
+    }
+  } finally {
+    page.window.close();
+  }
+});
 
 for (const goBack of ['paragraph', 'page']) {
   test(`an approved paid backup receives only the text before the next ${goBack}`, async () => {

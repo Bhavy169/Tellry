@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LIBRARY_KEY, editLibrary } from '../src/library.js';
+import { LIBRARY_KEY, editLibrary, libraryItems } from '../src/library.js';
 import { withLock } from '../src/locks.js';
 import { makeLibraryBackup, parseLibraryBackup, restoreLibrary, MAX_BACKUP_BYTES } from '../src/library-backup.js';
+import { fakeArea } from './helpers/fake-storage.js';
+import { isSealed } from '../src/reading-crypto.js';
 
 const mark = n => ({
   id: '00000000-0000-4000-8000-' + String(n).padStart(12, '0'),
@@ -17,18 +19,7 @@ const envelope = JSON.parse(makeLibraryBackup([]));
 const file = items => JSON.stringify({ ...envelope, items });
 
 function fixture(items) {
-  return {
-    items, writes: 0,
-    async get(key) {
-      assert.equal(key, LIBRARY_KEY);
-      return { [key]: structuredClone(this.items) };
-    },
-    async set(data) {
-      assert.deepEqual(Object.keys(data), [LIBRARY_KEY]);
-      this.writes++;
-      this.items = structuredClone(data[LIBRARY_KEY]);
-    },
-  };
+  return fakeArea(items ? { [LIBRARY_KEY]: items } : {});
 }
 
 test('real saved bookmark, notes and optional metadata round trip', async () => {
@@ -36,16 +27,18 @@ test('real saved bookmark, notes and optional metadata round trip', async () => 
   await editLibrary(storage, item(1).id, 'bookmark', {
     ...mark(0), title: 'Reading', url: 'https://example.org/page?q=1#section',
   });
-  Object.assign(storage.items[0], {
+  const items = await libraryItems(storage);
+  Object.assign(items[0], {
     collection: '  Books  ', progress: 0.25, remaining: 0, anchor: { index: 0, sentence: 'abc' },
   });
-  const parsed = parseLibraryBackup(makeLibraryBackup(storage.items));
-  assert.deepEqual(parsed, [{ ...storage.items[0], collection: 'Books' }]);
+  const parsed = parseLibraryBackup(makeLibraryBackup(items));
+  assert.deepEqual(parsed, [{ ...items[0], collection: 'Books' }]);
   const target = fixture();
   assert.equal(await restoreLibrary(target, parsed), 1);
-  assert.deepEqual(target.items, parsed);
+  assert.deepEqual(await libraryItems(target), parsed);
+  assert.ok(Object.values(await target.get()).every(isSealed));
   assert.equal(await restoreLibrary(target, parsed), 0);
-  assert.equal(target.writes, 1);
+  assert.equal(target.writes(), 1);
 });
 
 test('only whitelisted fields survive export, parsing and direct restore', async () => {
@@ -59,7 +52,7 @@ test('only whitelisted fields survive export, parsing and direct restore', async
   assert.deepEqual(parseLibraryBackup(file([dirty])), [clean]);
   const storage = fixture([]);
   await restoreLibrary(storage, [dirty]);
-  assert.deepEqual(storage.items, [clean]);
+  assert.deepEqual(await libraryItems(storage), [clean]);
   assert.equal({}.polluted, undefined);
 });
 
@@ -82,7 +75,7 @@ test('strict file format and UTF-8 byte limits', async () => {
   assert.throws(() => parseLibraryBackup(file(expanded)), /2 MiB/);
   const storage = fixture([]);
   await assert.rejects(restoreLibrary(storage, expanded), /2 MiB/);
-  assert.equal(storage.writes, 0);
+  assert.equal(storage.writes(), 0);
 });
 
 test('reject unsafe or ambiguous links without echoing secrets', () => {
@@ -119,20 +112,20 @@ test('reject invalid fields, nested records and duplicate IDs before writing', a
     await assert.rejects(restoreLibrary(storage, items));
   }
   assert.throws(() => makeLibraryBackup([{ ...item(1), progress: NaN }]));
-  assert.equal(storage.writes, 0);
+  assert.equal(storage.writes(), 0);
 });
 
 test('skip existing documents intact, reject cross-document bookmark collisions', async () => {
   const local = { ...item(1), retained: true, marks: [mark(1)] };
   const storage = fixture([local]);
   assert.equal(await restoreLibrary(storage, [{ ...item(1), title: 'Changed', marks: [mark(1)] }, item(2)]), 1);
-  assert.deepEqual(storage.items, [item(2), local]);
+  assert.deepEqual(await libraryItems(storage), [item(2), local]);
   await assert.rejects(restoreLibrary(storage, [item(3), { ...item(4), marks: [mark(1)] }]), /Repeated/);
-  assert.equal(storage.writes, 1);
-  assert.deepEqual(storage.items, [item(2), local]);
+  assert.equal(storage.writes(), 1);
+  assert.deepEqual(await libraryItems(storage), [item(2), local]);
   const malformed = fixture([null]);
   await assert.rejects(restoreLibrary(malformed, [item(3)]));
-  assert.equal(malformed.writes, 0);
+  assert.equal(malformed.writes(), 0);
 });
 
 test('exact limits succeed and overflow is atomic even across batches', async () => {
@@ -144,9 +137,9 @@ test('exact limits succeed and overflow is atomic even across batches', async ()
   const storage = fixture(full.slice(0, 199));
   await assert.rejects(restoreLibrary(storage, [item(199), item(200)]), /200/);
   await assert.rejects(restoreLibrary(storage, [{ ...item(199), marks: [mark(501)] }]), /500/);
-  assert.equal(storage.writes, 0);
+  assert.equal(storage.writes(), 0);
   assert.equal(await restoreLibrary(storage, full), 1);
-  assert.equal(storage.items.length, 200);
+  assert.equal((await libraryItems(storage)).length, 200);
 });
 
 test('queued inputs are revalidated under the library lock and concurrent restores serialize', async () => {
@@ -158,7 +151,7 @@ test('queued inputs are revalidated under the library lock and concurrent restor
     input[0].remaining = -1;
   });
   await assert.rejects(pending, /remaining/);
-  assert.equal(storage.writes, 0);
+  assert.equal(storage.writes(), 0);
   assert.deepEqual(await Promise.all([restoreLibrary(storage, [item(1)]), restoreLibrary(storage, [item(1), item(2)])]), [1, 1]);
-  assert.deepEqual(storage.items, [item(2), item(1)]);
+  assert.deepEqual(await libraryItems(storage), [item(2), item(1)]);
 });

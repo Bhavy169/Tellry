@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { checkOcrCores, copyOcrCores, verifyEmbeddedCore } from '../scripts/ocr-cores.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkDependencies, checkHtml, checkManifest, checkPackage, checkScript } from '../scripts/check-package.mjs';
@@ -82,13 +84,49 @@ test('scans built files for lost source boundaries, legacy code and extra eSpeak
   const dir = mkdtempSync(join(tmpdir(), 'tellry-package-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest));
+  mkdirSync(join(dir, 'ocr'));
+  copyOcrCores(join(dir, 'ocr'));
   const write = code => writeFileSync(join(dir, 'local-worker.js'), code);
   write('// src/local-worker.js\nlet voice = "en";');
   checkPackage(dir);
+  for (const file of ['content.js', 'welcome.js']) {
+    writeFileSync(join(dir, file), `// src/${file}\nfunction createSecretStore() {}`);
+    assert.throws(() => checkPackage(dir), /unexpected API key vault/);
+    rmSync(join(dir, file));
+  }
   write('let a="en";');
   assert.throws(() => checkPackage(dir), /unminified/);
   write('// src/local-worker.js\nnew ActiveXObject("test");');
   assert.throws(() => checkPackage(dir), /legacy browser/);
   write('// src/local-worker.js\nconst path = "espeak-ng-data";');
   assert.throws(() => checkPackage(dir), /additional eSpeak/);
+});
+
+test('all three offline OCR loaders start without sidecars and reject dependency or package drift', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tellry-ocr-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  copyOcrCores(dir);
+  checkOcrCores(dir);
+  const require = createRequire(import.meta.url);
+  for (const variant of ['lstm', 'simd-lstm', 'relaxedsimd-lstm']) {
+    const file = `tesseract-core-${variant}.wasm`;
+    const loader = join(dir, file + '.js');
+    const core = await require(loader)({ locateFile: () => assert.fail('external OCR asset requested') });
+    assert.equal(typeof core.TessBaseAPI, 'function');
+    const source = readFileSync(loader, 'utf8');
+    const binary = readFileSync(join('node_modules/tesseract.js-core', file));
+    verifyEmbeddedCore(file, source, binary);
+    binary[binary.length - 1] ^= 1;
+    assert.throws(() => verifyEmbeddedCore(file, source, binary), /embedded WASM/);
+    writeFileSync(join(dir, file), binary);
+    assert.throws(() => checkOcrCores(dir), /duplicate OCR/);
+    rmSync(join(dir, file));
+    writeFileSync(loader, source.replace('AGFzb', 'AGFza'));
+    assert.throws(() => checkOcrCores(dir), /embedded WASM/);
+    writeFileSync(loader, source + '\n// modified');
+    assert.throws(() => checkOcrCores(dir), /Modified OCR loader/);
+    rmSync(loader);
+    assert.throws(() => checkOcrCores(dir), /ENOENT/);
+    writeFileSync(loader, source);
+  }
 });

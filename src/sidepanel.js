@@ -433,13 +433,14 @@ function renderRecent() {
   }
 }
 
+let recentGeneration = 0;
 async function refreshRecent() {
   if (privateWindow) return;
-  try {
-    recentItems = await listRecentPositions(12);
-  } catch {
-    recentItems = [];
-  }
+  const generation = ++recentGeneration;
+  const items = await listRecentPositions(12).catch(() => null);
+  if (generation !== recentGeneration || !document) return;
+  if (!items) setFeedback('Tellry could not open your listening history.', true);
+  recentItems = items ?? [];
   renderRecent();
 }
 
@@ -539,6 +540,7 @@ async function addCurrentTabToQueue() {
   };
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
   if (!tab) return showQueueMsg(ADD_PROBLEMS['not-found'], true);
+  if (privateWindow || tab.incognito) return showQueueMsg(ADD_PROBLEMS['private-queue'], true);
   const result = await chrome.runtime.sendMessage({ type: 'queue', action: 'add', tabId: tab.id }).catch((error) => ({ error: error.message }));
   if (result?.ok) showQueueMsg('Added current tab to the reading queue.');
   else showQueueMsg(ADD_PROBLEMS[result?.code] ?? result?.error ?? "Tellry couldn't add this tab.", true);
@@ -643,7 +645,10 @@ async function init() {
   });
 
   // Queue tab: reuse queue-ui.js + Add current tab button
-  $('#sp-queue-add-tab').addEventListener('click', addCurrentTabToQueue);
+  const addTab = $('#sp-queue-add-tab');
+  addTab.disabled = !!privateWindow;
+  if (privateWindow) addTab.title = ADD_PROBLEMS['private-queue'];
+  else addTab.addEventListener('click', addCurrentTabToQueue);
   chrome.runtime.onMessage.addListener((message) => {
     if (message?.type === 'queue-changed' && message.queue) updateQueueBadge(message.queue);
   });
@@ -658,8 +663,8 @@ async function init() {
     if (button.dataset.action === 'open' && item) {
       await openRecentItem(item, Number(button.dataset.resumeTab));
     } else if (button.dataset.action === 'remove') {
-      await removePosition(key);
-      await refreshRecent();
+      // The storage change redraws the list, including changes made in another window.
+      await removePosition(key).catch(() => setFeedback('Could not remove this position.', true));
     }
   });
 
@@ -716,7 +721,7 @@ async function init() {
   renderTranscript();
 
   await Promise.all([
-    setUpQueue($('#panel-queue'), { mode: 'page' }).catch(() => {}),
+    setUpQueue($('#panel-queue'), { mode: 'page', privateWindow }).catch(() => {}),
     chrome.runtime.sendMessage({ type: 'queue', action: 'get' }).then(updateQueueBadge, () => {}),
     refreshRecent(),
   ]);

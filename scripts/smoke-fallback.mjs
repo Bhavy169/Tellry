@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import puppeteer from 'puppeteer-core';
 import { startMockServer } from './mock-speech-server.mjs';
+import { approveMockBackup } from './approve-mock-backup.mjs';
 
 const executablePath = process.env.CHROME_FOR_TESTING;
 if (!executablePath) throw new Error('Set CHROME_FOR_TESTING to the Chrome for Testing executable.');
@@ -54,7 +55,8 @@ try {
 
   browser = await puppeteer.launch({
     executablePath, headless: true, pipe: true, enableExtensions: true,
-    args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio'],
+    args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio', '--no-proxy-server',
+      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'],
   });
   const id = await browser.installExtension(copy);
   const settingsPage = await browser.newPage();
@@ -74,8 +76,7 @@ try {
     localServerProfiles: servers,
     activeLocalProfile: 'main',
     fallbacks: [{ engine: 'localServer', profile: 'elsewhere', options: { model: 'kokoro', voice: 'af_heart' } }, reader],
-    // This reader agreed in advance to backups whose cost is unknown (the servers); the question
-    // asked otherwise is covered by smoke-fallback-consent.mjs.
+    // Sharing still requires permission with cost prompts disabled.
     fallbackPrefs: { askPaid: false },
   } }), servers, reader);
   await settingsPage.goto(`chrome-extension://${id}/options.html`);
@@ -120,6 +121,7 @@ try {
     console.log('player at the end:', JSON.stringify(end));
     assert.deepEqual(end, { text: 'Finished', error: false });
   } else {
+    await approveMockBackup(cdp, backup, () => assert.equal(posts(backup).length, 0));
     const replay = await until('the backup voice', () => posts(backup)[0]);
     console.log('backup asked for:', JSON.stringify(replay.input));
     assert.ok(replay.input.startsWith(ARTICLE[1]), 'the backup starts at the failed clip\'s first sentence');

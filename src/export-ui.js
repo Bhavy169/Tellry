@@ -103,6 +103,7 @@ export const problemText = (quote) => PROBLEMS[quote.problem] ?? quote.problemTe
 
 // Why a quote couldn't be made.
 const QUOTE_FAILURES = {
+  'private-export': 'Saving audio is unavailable in Incognito. You can still read this page aloud.',
   'needs-access': "Tellry can't read this page. Open Tellry's popup on the page and press Save as audio… again.",
   unreadable: "Tellry couldn't read this page's text. Reload the page, then press Save as audio… in Tellry's popup again.",
   'no-remainder': 'The unfinished part is no longer available: Tellry keeps it only as long as the file it belongs to.',
@@ -157,9 +158,10 @@ function dateOf(day) {
  */
 export function setUpExportEntry(button, { tab, canSave, openSettings, session = chrome.storage.session }) {
   if (!button) return;
-  button.disabled = !canSave || tab?.id == null;
-  if (button.disabled) button.title = "Chrome doesn't let extensions read this page.";
+  button.disabled = !!tab?.incognito || !canSave || tab?.id == null;
+  if (button.disabled) button.title = tab?.incognito ? QUOTE_FAILURES['private-export'] : "Chrome doesn't let extensions read this page.";
   button.addEventListener('click', async () => {
+    if (button.disabled || tab?.incognito) return;
     button.disabled = true;
     await session.set({ [EXPORT_REQUEST_KEY]: { tabId: tab.id, title: cleanTitle(tab.title) } }).catch(() => {});
     openSettings('export');
@@ -249,29 +251,35 @@ export async function setUpExport({
     }, Math.max(0, quote.expiresAt - now()));
   }
 
-  async function titleOf(src) {
-    if (src.title) return src.title;
-    if (!Number.isInteger(src.tabId)) return '';
-    try {
-      return cleanTitle((await tabs.get(src.tabId))?.title);
-    } catch {
-      return '';
-    }
-  }
-
   async function requestQuote(src) {
     clearQuote();
-    source = src;
+    // A pending handoff can outlive the popup. Don't display its saved title or
+    // ask for text until Chrome confirms the source is still an ordinary tab.
+    const fromTab = Number.isInteger(src.tabId);
+    source = fromTab ? { tabId: src.tabId } : src;
     phase = 'quoting';
     render();
     const mine = ++asked;
-    const [reply, title] = await Promise.all([client.quote(src), titleOf(src)]);
-    if (mine !== asked || source !== src) {
+    let title = '';
+    if (fromTab) {
+      const tab = await tabs.get(src.tabId).catch(() => null);
+      if (mine !== asked || !source) return;
+      if (!tab || tab.incognito) {
+        phase = 'idle';
+        failure = { text: tab ? QUOTE_FAILURES['private-export'] : QUOTE_FAILURES.unreadable };
+        render();
+        say(failure.text);
+        return;
+      }
+      title = cleanTitle(tab.title);
+    }
+    const reply = await client.quote(src);
+    if (mine !== asked || !source) {
       // Closed or replaced while it was worked out: the backend needn't keep it (it holds the text).
       if (reply.quote?.id) client.dismiss(reply.quote);
       return;
     }
-    if (title && !src.title) src.title = title;
+    if (reply.code !== 'private-export') source = { ...src, title: src.title || title };
     if (reply.quote) {
       quote = { ...reply.quote, title: cleanTitle(reply.quote.title) };
       phase = 'quoted';
@@ -284,7 +292,7 @@ export async function setUpExport({
     phase = 'idle';
     failure = {
       text: QUOTE_FAILURES[reply.code] ?? (['kindle', 'google-docs'].includes(reply.code) && reply.message ? reply.message : `Tellry couldn't work out the cost: ${reply.message || 'the export backend did not answer.'}`),
-      retry: requotable() && !['pdf', 'no-remainder', 'kindle'].includes(reply.code),
+      retry: requotable() && !['private-export', 'pdf', 'no-remainder', 'kindle'].includes(reply.code),
     };
     if (reply.code === 'pdf' && Number.isInteger(src.tabId)) failure.action = { label: 'Open in reader view', run: () => openPdf(src.tabId) };
     render();

@@ -1,5 +1,5 @@
 import { listeningClock } from './listening.js';
-import { libraryId, libraryItems, editLibrary, matchesLibrary, LIBRARY_KEY } from './library.js';
+import { libraryId, libraryItems, editLibrary, matchesLibrary, LIBRARY_KEY, progressId, openProgress, applyProgress } from './library.js';
 import { libraryActions, openSaved } from './library-actions.js';
 import { eraseCopy } from './library-copies.js';
 
@@ -18,7 +18,7 @@ export function listeningPanel({ privateWindow, feedback, follow }) {
   const interval = $('#sp-interval');
   const organize = !privateWindow && libraryActions(storage, feedback);
   const filter = $('#sp-collection'), search = $('#sp-library-search');
-  let active = null, identity = null, items = [], version = 0, edit = null;
+  let active = null, identity = null, items = [], edit = null;
   let timer, tick = 0, request = 0;
   const report = e => feedback(e.message, true);
   function button(label, fn, css = 'btn small') {
@@ -223,55 +223,65 @@ export function listeningPanel({ privateWindow, feedback, follow }) {
     filter.hidden = !names.length;
     $('#sp-collections').replaceChildren(...names.map(name => new Option(name, name)));
     list.replaceChildren();
+    // Reorder on a new view, keeping focus and open controls stable while
+    // progress arrives in the current view.
+    items.sort((a, b) => b.updated - a.updated);
     for (const item of items) {
       if (!matchesLibrary(item, view, filter.value, search.value)) continue;
-      const here = item.id === identity?.id;
-      const card = node('article', '', 'sp-recent-item');
-      card.dataset.id = item.id;
-      card.append(node('h3', item.title, 'sp-recent-title'));
-      const source = item.offline ? 'Offline copy' : item.url ? new URL(item.url).host : here ? 'Reading now' : 'Reopen in Reader view';
-      card.append(node('p', [item.collection, source].filter(Boolean).join(' · '), 'note'));
-      const bar = node('progress');
-      bar.max = 1;
-      bar.setAttribute('aria-label', 'Reading progress');
-      const status = node('p', '', 'note');
-      showPlace(item, bar, status);
-      card.append(bar, status);
-      const tools = node('div', '', 'sp-tools');
-      const canPlay = here || item.offline || item.url;
-      if (canPlay) tools.append(button(here && active?.playing ? 'Now playing' : item.completed ? 'Read again' : 'Resume',
-        () => begin(item), 'btn small primary'));
-      const fave = button(item.favourite ? 'Unfavourite' : 'Favourite', () => editLibrary(storage, item.id, 'favourite'));
-      fave.setAttribute('aria-pressed', String(item.favourite));
-      tools.append(fave, button('Collection', () => organize(item)));
-      const manage = node('details'), actions = node('div', '', 'sp-tools');
-      manage.append(node('summary', 'Manage item'), actions);
-      if (item.offline) actions.append(button('Remove offline copy', () => {
-        if (confirm('Delete saved text from this device? Your bookmarks and notes will stay.'))
-          return editLibrary(storage, item.id, 'discard', { erase: eraseCopy });
-      }));
-      actions.append(button(item.completed ? 'Mark unfinished' : 'Mark completed', () => editLibrary(storage, item.id, 'completed', { value: !item.completed })),
-        button('Remove', () => {
-          if (confirm('Remove this library item, its offline copy, bookmarks and notes?')) return editLibrary(storage, item.id, 'remove', { erase: eraseCopy });
-        }, 'btn small ghost'));
-      card.append(tools, manage);
-      for (const mark of item.marks) {
-        const row = node('div', '', 'sp-mark');
-        const jump = button(mark.name, () => begin(item, mark), 'sp-result');
-        jump.disabled = !canPlay;
-        row.append(jump);
-        if (mark.note) row.append(node('p', mark.note));
-        const actions = node('div', '', 'sp-tools');
-        actions.append(button('Edit', () => showEditor(item, { index: mark.index }, mark), 'btn small ghost'),
-          button('Delete', () => {
-            if (confirm('Delete this bookmark and its note?')) return editLibrary(storage, item.id, 'unmark', { markId: mark.id });
-          }, 'btn small ghost'));
-        row.append(actions);
-        card.append(row);
-      }
-      list.append(card);
+      list.append(savedCard(item));
     }
+    emptyMessage(list);
+  }
+  function emptyMessage(list) {
     if (!list.childElementCount) list.append(node('p', items.length ? 'No matching saved items.' : 'Nothing here yet. Press Save or Bookmark during playback.', 'note'));
+  }
+  function savedCard(item) {
+    const here = item.id === identity?.id;
+    const card = node('article', '', 'sp-recent-item');
+    card.dataset.id = item.id;
+    card.append(node('h3', item.title, 'sp-recent-title'));
+    const source = item.offline ? 'Offline copy' : item.url ? new URL(item.url).host : here ? 'Reading now' : 'Reopen in Reader view';
+    card.append(node('p', [item.collection, source].filter(Boolean).join(' · '), 'note'));
+    const bar = node('progress');
+    bar.max = 1;
+    bar.setAttribute('aria-label', 'Reading progress');
+    const status = node('p', '', 'note');
+    showPlace(item, bar, status);
+    card.append(bar, status);
+    const tools = node('div', '', 'sp-tools');
+    const canPlay = here || item.offline || item.url;
+    if (canPlay) tools.append(button(here && active?.playing ? 'Now playing' : item.completed ? 'Read again' : 'Resume',
+      () => begin(item), 'btn small primary'));
+    const fave = button(item.favourite ? 'Unfavourite' : 'Favourite', () => editLibrary(storage, item.id, 'favourite'));
+    fave.setAttribute('aria-pressed', String(item.favourite));
+    tools.append(fave, button('Collection', () => organize(item)));
+    const manage = node('details'), actions = node('div', '', 'sp-tools');
+    manage.append(node('summary', 'Manage item'), actions);
+    if (item.offline) actions.append(button('Remove offline copy', () => {
+      if (confirm('Delete saved text from this device? Your bookmarks and notes will stay.'))
+        return editLibrary(storage, item.id, 'discard', { erase: eraseCopy });
+    }));
+    actions.append(button(item.completed ? 'Mark unfinished' : 'Mark completed',
+      () => editLibrary(storage, item.id, 'completed', { value: !item.completed }), 'btn small sp-completion'),
+      button('Remove', () => {
+        if (confirm('Remove this library item, its offline copy, bookmarks and notes?')) return editLibrary(storage, item.id, 'remove', { erase: eraseCopy });
+      }, 'btn small ghost'));
+    card.append(tools, manage);
+    for (const mark of item.marks) {
+      const row = node('div', '', 'sp-mark');
+      const jump = button(mark.name, () => begin(item, mark), 'sp-result');
+      jump.disabled = !canPlay;
+      row.append(jump);
+      if (mark.note) row.append(node('p', mark.note));
+      const actions = node('div', '', 'sp-tools');
+      actions.append(button('Edit', () => showEditor(item, { index: mark.index }, mark), 'btn small ghost'),
+        button('Delete', () => {
+          if (confirm('Delete this bookmark and its note?')) return editLibrary(storage, item.id, 'unmark', { markId: mark.id });
+        }, 'btn small ghost'));
+      row.append(actions);
+      card.append(row);
+    }
+    return card;
   }
   function showPlace(item, bar, status) {
     bar.value = item.completed ? 1 : item.progress || 0;
@@ -282,31 +292,51 @@ export function listeningPanel({ privateWindow, feedback, follow }) {
   search.oninput = renderLibrary;
   shelf.onchange = renderLibrary;
   async function refresh() {
-    const current = ++version;
-    const next = await libraryItems(storage);
-    if (version !== current) return;
-    // Progress writes must not replace a focused button or close Manage item.
-    const sameCards = items.length === next.length && items.every((old, i) => {
-      const item = next[i];
-      return ['id', 'title', 'url', 'collection', 'completed', 'offline', 'favourite'].every(key => old[key] === item[key]) &&
-        JSON.stringify(old.marks) === JSON.stringify(item.marks);
-    });
-    items = next;
-    if (sameCards) {
-      for (const card of document.querySelectorAll('#sp-saved article')) {
-        const item = items.find(i => i.id === card.dataset.id);
-        if (item) showPlace(item, card.querySelector('progress'), card.querySelector('progress + p'));
-      }
-      return;
-    }
+    items = await libraryItems(storage);
     saveButton();
     renderLibrary();
   }
+
+  async function refreshPlace(id, stored) {
+    const item = items.find(i => i.id === id);
+    if (!item) return;
+    const place = await openProgress(id, stored);
+    if (!place) return;
+    const completed = item.completed;
+    applyProgress(item, place);
+    if (shelf.value === 'recent') return;
+    const list = $('#sp-saved');
+    const card = list.querySelector('article[data-id="' + id + '"]');
+    if (!matchesLibrary(item, shelf.value, filter.value, search.value)) {
+      card?.remove();
+      emptyMessage(list);
+    } else if (!card) {
+      list.querySelector(':scope > p')?.remove();
+      list.prepend(savedCard(item));
+    } else {
+      showPlace(item, card.querySelector('progress'), card.querySelector('progress + p'));
+      if (completed !== item.completed) {
+        const play = card.querySelector('button.primary');
+        if (play) play.textContent = id === identity?.id && active?.playing ? 'Now playing' : item.completed ? 'Read again' : 'Resume';
+        card.querySelector('.sp-completion').textContent = item.completed ? 'Mark unfinished' : 'Mark completed';
+      }
+    }
+  }
   if (!privateWindow) {
+    // Keep asynchronous decryption in event order, including the initial load.
+    let updates = refresh().catch(report);
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === 'local' && LIBRARY_KEY in changes) refresh().catch(report);
+      if (area !== 'local') return;
+      if (LIBRARY_KEY in changes) {
+        updates = updates.then(refresh).catch(report);
+        return;
+      }
+      for (const [key, change] of Object.entries(changes)) {
+        const id = progressId(key);
+        if (id && change.newValue !== undefined)
+          updates = updates.then(() => refreshPlace(id, change.newValue)).catch(report);
+      }
     });
-    refresh().catch(report);
   }
   return { update, jump: index => ask('jump', { index }).catch(report) };
 }

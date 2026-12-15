@@ -27,18 +27,207 @@ async function player(t, check, respond) {
       return msg.type === 'budget-check' ? check(msg) : { ok: true };
     },
   } };
-  t.mock.method(globalThis, 'fetch', async (url) => {
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
     if (url === 'icons/icon-128.png') return new Response();
     requests.push(url);
-    return respond();
+    return respond(init);
   });
   await import(`../src/offscreen.js?test=${encodeURIComponent(t.name)}`);
   const send = (cmd, fields) => new Promise((resolve) => {
     receive({ target: 'offscreen', cmd, tabId: 5, seq: 1, ...fields }, { id: 'test' }, resolve);
   });
   const ofType = (type) => messages.filter((msg) => msg.type === type);
-  return { send, ofType, requests, preview: players.at(-1) };
+  return { send, ofType, requests, audio: players[0], preview: players.at(-1) };
 }
+
+// Small synthetic WAVs. The mock decoder also accepts a non-WAV byte stream
+// with a known sample count, to exercise measured usage without a real codec.
+function wav(ms) {
+  const bytes = Buffer.alloc(44 + ms);
+  bytes.write('RIFF', 0);
+  bytes.writeUInt32LE(36 + ms, 4);
+  bytes.write('WAVEfmt ', 8);
+  bytes.writeUInt32LE(16, 16);
+  for (const [at, value] of [[20, 1], [22, 1], [32, 1], [34, 8]]) bytes.writeUInt16LE(value, at);
+  bytes.writeUInt32LE(1000, 24);
+  bytes.writeUInt32LE(1000, 28);
+  bytes.write('data', 36);
+  bytes.writeUInt32LE(ms, 40);
+  return new Response(bytes);
+}
+
+async function reading(t, allowed = () => true) {
+  const pending = [];
+  const work = { decodes: 0, renders: 0 };
+  globalThis.MediaMetadata = class {};
+  navigator.mediaSession = { setActionHandler() {}, setPositionState() {} };
+  globalThis.OfflineAudioContext = class {
+    constructor(_, length, sampleRate) { Object.assign(this, { length, sampleRate }); }
+    async decodeAudioData(bytes) {
+      work.decodes++;
+      if (!bytes.byteLength) throw new Error('bad audio');
+      return { sampleRate: 3000, length: bytes.byteLength === 1 ? 15001 : (bytes.byteLength - 44) * 3 };
+    }
+    createBufferSource() { return { connect: (filter) => filter, start() {} }; }
+    createChannelMerger() { return { connect() {} }; }
+    createBiquadFilter() { return { frequency: {}, Q: {}, connect() {} }; }
+    async startRendering() {
+      work.renders++;
+      return { sampleRate: this.sampleRate, getChannelData: () => new Float32Array(this.length).fill(0.5) };
+    }
+  };
+  t.after(() => {
+    delete globalThis.MediaMetadata;
+    delete navigator.mediaSession;
+    delete globalThis.OfflineAudioContext;
+  });
+  const p = await player(t, () => ({ allow: allowed(), whenReached: 'stop' }), ({ body, signal }) =>
+    new Promise((resolve, reject) => {
+      const payload = JSON.parse(body);
+      pending.push({ text: payload.input ?? payload.text, signal, resolve });
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }));
+  const events = (name) => p.ofType('tts-event').filter((e) => e.event === name);
+  async function answer(index, response) {
+    pending[index].resolve(response);
+    await flush();
+  }
+  return { ...p, pending, work, events, answer };
+}
+
+test('long cold clip starts during serial prefetch, sharing measurements and preserving order and visuals', async (t) => {
+  const { send, pending, events, work, ofType, answer } = await reading(t);
+  await send('speak', { settings, text: 'one', prefetch: ['two', 'three'] });
+  await flush();
+  await answer(0, wav(5000));
+  assert.equal(events('started').length, 1);
+  assert.deepEqual(pending.map((p) => p.text), ['one', 'two']);
+  const levels = events('levels')[0].levels;
+  assert.equal(levels.data.length, 750);
+  assert.ok(levels.data.every((v) => v === 255));
+  assert.equal(events('words').length, 1);
+  await answer(1, wav(750));
+  await answer(2, new Response(new Uint8Array([1])));
+  assert.deepEqual(pending.map((p) => p.text), ['one', 'two', 'three']);
+  assert.deepEqual(work, { decodes: 2, renders: 1 }, 'unplayed WAV skips decode, compressed clip skips filters');
+  assert.equal(events('buffer').at(-1).ready, 2);
+  assert.equal(events('buffer').at(-1).seconds, 0.75 + 151 / 30);
+  assert.deepEqual(ofType('usage-record').map(({ record: r }) => [r.ms, r.msEstimated, r.attempts]),
+    [[5000, false, 1], [750, false, 1], [5033, false, 1]]);
+  await send('speak', { settings, seq: 2, text: 'two' });
+  await flush();
+  await send('speak', { settings, seq: 3, text: 'one' });
+  await flush();
+  assert.deepEqual(events('started').map((e) => e.seq), [1, 2, 3]);
+  assert.equal(work.renders, 2, 'replay keeps the waveform');
+  assert.equal(ofType('budget-check').length, 3);
+  assert.equal(pending.length, 3);
+});
+
+for (const [name, ms, rate, elapsed] of [['heading', 500, 1, 0], ['fast reading', 5000, 2, 0], ['slow synthesis', 5000, 1, 4000], ['unknown length', null, 1, 0]]) {
+  test(name + ' waits for the next clip, preserving a pause during buffering', async (t) => {
+    let now = 0;
+    t.mock.method(performance, 'now', () => now);
+    const { send, answer, events } = await reading(t);
+    await send('speak', { settings, text: 'one', prefetch: ['two'] });
+    await flush();
+    now = elapsed;
+    await send('rate', { rate });
+    await answer(0, ms ? wav(ms) : new Response());
+    assert.equal(events('started').length, 0);
+    await send('pause');
+    await answer(1, wav(500));
+    assert.equal(events('started').length, 0);
+    await send('resume');
+    await flush();
+    assert.equal(events('started').length, 1);
+  });
+}
+
+test('stop after early start aborts the next request and suppresses later prefetch', async (t) => {
+  const { send, pending, answer, events, work, ofType } = await reading(t);
+  await send('speak', { settings, text: 'one', prefetch: ['two', 'three'] });
+  await flush();
+  await answer(0, new Response(new Uint8Array([1])));
+  assert.deepEqual(work, { decodes: 1, renders: 1 });
+  assert.equal(events('started').length, 1);
+  await send('stop');
+  await flush();
+  assert.equal(pending[1].signal.aborted, true);
+  assert.equal(pending.length, 2);
+  assert.equal(ofType('usage-record').length, 1);
+  assert.equal(events('error').length, 0);
+  assert.deepEqual(await send('cached', { settings, texts: ['two'] }), { index: -1 });
+});
+
+test('live spending limit rejects prefetch and later playback without another paid attempt', async (t) => {
+  let allow = true;
+  const { send, answer, pending, ofType, events } = await reading(t, () => allow);
+  await send('speak', { settings, text: 'one', prefetch: ['two'] });
+  await flush();
+  allow = false;
+  await answer(0, wav(5000));
+  assert.equal(events('started').length, 1);
+  await send('speak', { settings, seq: 2, text: 'two' });
+  await flush();
+  assert.equal(events('error')[0].code, 'budget-reached');
+  assert.equal(ofType('budget-check').length, 3);
+  assert.equal(pending.length, 1);
+  assert.equal(ofType('usage-record').length, 1);
+});
+
+test('clear-cache drops sizes, durations and queued work even when an old request finishes later', async (t) => {
+  const { send, answer, pending, events } = await reading(t);
+  await send('speak', { settings, text: 'one', prefetch: ['two', 'three', 'four'] });
+  await flush();
+  await answer(0, wav(5000));
+  await answer(1, wav(2000));
+  assert.equal(events('buffer').at(-1).seconds, 2);
+  await send('clear-cache');
+  await answer(2, wav(1000));
+  assert.equal(pending.length, 3);
+  assert.deepEqual(await send('cached', { settings, texts: ['one', 'two', 'three'] }), { index: -1 });
+  assert.equal(events('buffer').at(-1).ready, 0);
+  assert.equal(events('buffer').at(-1).seconds, 0);
+  await send('speak', { settings, seq: 2, text: 'one', prefetch: ['two'] });
+  await flush();
+  await answer(3, wav(500));
+  assert.equal(events('started').length, 1, 'fresh heading buffers again');
+  await answer(4, wav(900));
+  assert.equal(events('buffer').at(-1).seconds, 0.9);
+  assert.equal(events('started').length, 2);
+});
+
+test('a late pre-clear result cannot remove a replacement from synchronous stop cleanup', async (t) => {
+  const { send, answer, pending } = await reading(t);
+  await send('prefetch', { settings, texts: ['same'] });
+  await flush();
+  await send('clear-cache');
+  await send('prefetch', { settings, texts: ['same'] });
+  await flush();
+  await answer(0, wav(500));
+  const stopped = send('stop');
+  const cached = send('cached', { settings, texts: ['same'] });
+  await stopped;
+  assert.equal(pending[1].signal.aborted, true);
+  assert.deepEqual(await cached, { index: -1 });
+  await flush();
+});
+
+test('a potentially billed failure during early playback is reported before any repurchase', async (t) => {
+  const { send, answer, pending, events, ofType } = await reading(t);
+  const voice = { ...settings, engine: 'elevenlabs', elevenlabs: { apiKey: 'test', voiceId: 'test', model: 'eleven_multilingual_v2' } };
+  await send('speak', { settings: voice, text: 'one', prefetch: ['two'] });
+  await flush();
+  await answer(0, wav(5000));
+  assert.equal(events('started').length, 1);
+  await answer(1, new Response('Busy', { status: 503 }));
+  await send('speak', { settings: voice, seq: 2, text: 'two' });
+  await flush();
+  assert.equal(events('error')[0].status, 503);
+  assert.deepEqual(pending.map((p) => p.text), ['one', 'two']);
+  assert.deepEqual(ofType('usage-record').map((msg) => msg.record.ok), [true, false]);
+});
 
 test('reading checks after each retry delay and counts only attempts sent before the new limit', async (t) => {
   let reached = false;
