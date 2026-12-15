@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
+import { readOcrLanguage, setUpOcrLanguage } from '../src/ocr-language.js';
 import {
   CACHE_LIMIT,
   MAX_DATA_URL_LENGTH,
@@ -204,6 +206,57 @@ test('SHA-256 LRU cache reuses hits and evicts least-recently-used entries past 
   assert.notEqual(b2.text, b1.text);
   assert.equal(CACHE_LIMIT, 6);
   engine.disposeWorker();
+});
+
+test('Settings saves only a bundled OCR code and falls back to English for invalid or blocked storage', () => {
+  const { window } = new JSDOM('<select></select><p></p>', { url: 'https://extension.invalid' });
+  const select = window.document.querySelector('select');
+  const status = window.document.querySelector('p');
+  setUpOcrLanguage(select, status);
+  assert.deepEqual(Array.from(select.options, option => option.value), ['eng', 'fra', 'deu', 'spa']);
+  assert.equal(select.value, 'eng');
+  select.value = 'fra';
+  select.dispatchEvent(new window.Event('change'));
+  assert.equal(readOcrLanguage(window), 'fra');
+  window.localStorage.setItem('tellry.ocrLanguage', '../fra');
+  assert.equal(readOcrLanguage(window), 'eng');
+  Object.defineProperty(window, 'localStorage', { get() { throw new Error('blocked'); } });
+  select.value = 'spa';
+  select.dispatchEvent(new window.Event('change'));
+  assert.equal(select.value, 'eng');
+  assert.match(status.textContent, /Could not save/);
+  window.close();
+});
+
+test('OCR snapshots each job, isolates cached results and switches workers only on a cache miss', async t => {
+  let choice = 'constructor';
+  const events = [];
+  const engine = createOcrEngine({
+    getLanguage: () => choice,
+    createCanvas: fakeCanvasFactory().createCanvas,
+    decodeImage: async () => ({ width: 100, height: 50 }),
+    makeWorker: async code => {
+      events.push('start ' + code);
+      return {
+        recognize: async () => ({ data: { text: code } }),
+        terminate: async () => { events.push('stop ' + code); },
+      };
+    },
+  });
+  t.after(() => engine.disposeWorker());
+  const image = { dataUrl: PNG('same'), language: 'spa' };
+  assert.equal((await engine.recognizeImage(image)).text, 'eng');
+  choice = 'fra';
+  await engine.runJob({}, async (signal, language) => {
+    choice = 'deu';
+    for (const tag of ['same', 'next']) {
+      assert.equal((await engine.recognizeBitmap(PNG(tag), { signal, language })).text, 'fra');
+    }
+  });
+  assert.equal((await engine.recognizeImage(image)).text, 'deu');
+  choice = 'eng';
+  assert.equal((await engine.recognizeImage(image)).text, 'eng');
+  assert.deepEqual(events, ['start eng', 'stop eng', 'start fra', 'stop fra', 'start deu']);
 });
 
 test('busy check rejects overlapping OCR jobs and idle timer disposes the worker', async () => {

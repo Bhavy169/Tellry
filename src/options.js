@@ -17,6 +17,9 @@ import {
 } from './settings.js';
 import { PAGE_SHORTCUTS, shortcutKeys } from './shortcuts.js';
 import { enhanceSelects } from './select.js';
+import { setUpOcrLanguage } from './ocr-language.js';
+import { setUpReadingProfiles } from './reading-profiles.js';
+import { setUpSettingsSearch } from './settings-search.js';
 import { testSpeech, hideKey } from './engines.js';
 import { watchForNewDay } from './new-day.js';
 import { parseVoiceList, isBlend, otherBlendStyle, serverVoice } from './local-server.js';
@@ -1413,6 +1416,11 @@ async function setUpHistory() {
 async function init() {
   setUpHistory().catch(() => { $('#history-status').textContent = 'Listening history is unavailable.'; });
   buildTabs();
+  setUpSettingsSearch(document, sections, openSection);
+  const narrow = window.matchMedia?.('(max-width: 860px)');
+  const orient = () => $('#tabs').setAttribute('aria-orientation', narrow?.matches ? 'horizontal' : 'vertical');
+  orient();
+  narrow?.addEventListener?.('change', orient);
   showSection(sectionFromHash(location.hash, sections), { updateHash: false });
   // Only a link to a section changes it: the skip link (#content) and others leave it as it is.
   window.addEventListener('hashchange', () => {
@@ -1424,10 +1432,12 @@ async function init() {
   setUpUpdateNotice();
 
   // Styled dropdowns over the native selects; they follow the options and values set below.
+  setUpOcrLanguage($('#ocr-language'), $('#ocr-language-status'));
   enhanceSelects(document);
   settings = await getSettingsForOptions();
   copy = settingsCopy(settings);
   followOtherChanges();
+  setUpReadingProfiles($('#reading-profiles'), { persistNow, getSettings, updateSettings });
   settingsLoaded();
   await loadKeys();
   // Keys changed elsewhere (another tab, the popup unlocking them, a lock, a reset): show them,

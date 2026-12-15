@@ -5,6 +5,7 @@
 import { createWorker, PSM } from 'tesseract.js';
 import { ocrParagraphs } from './kindle-text.js';
 import { paragraphsToText } from './ocr-text.js';
+import { ocrLanguage, ocrLocale, readOcrLanguage } from './ocr-language.js';
 
 export const MAX_DATA_URL_LENGTH = 24 * 1024 * 1024;
 export const MAX_IMAGE_PIXELS = 32_000_000;
@@ -126,8 +127,8 @@ export function shouldInvertPixels(pixels, stride = 400) {
   return samples > 0 && brightness / samples < 128;
 }
 
-async function defaultCreateTesseractWorker() {
-  const worker = await createWorker('eng', 1, {
+async function defaultCreateTesseractWorker(language) {
+  const worker = await createWorker(language, 1, {
     workerPath: chrome.runtime.getURL('ocr/worker.min.js'),
     corePath: chrome.runtime.getURL('ocr'),
     langPath: chrome.runtime.getURL('ocr'),
@@ -192,6 +193,7 @@ async function sha256Hex(value) {
  */
 export function createOcrEngine({
   makeWorker = defaultCreateTesseractWorker,
+  getLanguage = readOcrLanguage,
   decodeImage = defaultDecodeImage,
   createCanvas = defaultCreateCanvas,
   digest = sha256Hex,
@@ -203,11 +205,14 @@ export function createOcrEngine({
 } = {}) {
   const cache = new Map();
   let workerPromise = null;
+  let workerLanguage = null;
   let activeJob = null;
   let idleTimer = null;
 
-  function getWorker() {
-    workerPromise ??= Promise.resolve().then(() => makeWorker());
+  function getWorker(language) {
+    if (workerPromise && workerLanguage !== language) disposeWorker();
+    workerLanguage = language;
+    workerPromise ??= Promise.resolve().then(() => makeWorker(language));
     return workerPromise;
   }
 
@@ -216,6 +221,7 @@ export function createOcrEngine({
     idleTimer = null;
     const previous = workerPromise;
     workerPromise = null;
+    workerLanguage = null;
     previous?.then((worker) => worker.terminate()).catch(() => {});
   }
 
@@ -251,13 +257,16 @@ export function createOcrEngine({
       crop = null,
       viewport = null,
       signal,
+      language = getLanguage(),
       invalidMessage = 'Invalid OCR image.',
       tooLargeMessage = 'Image is too large for OCR. Try a smaller area or zoom out.',
       cropErrorMessage = 'Invalid OCR image region.',
     } = {},
   ) {
     signal?.throwIfAborted();
-    const key = await digest(`${JSON.stringify(crop ?? null)}:${JSON.stringify(viewport ?? null)}:${dataUrl}`);
+    const code = ocrLanguage(language);
+    const key = await digest(`${code}:${JSON.stringify(crop ?? null)}:${JSON.stringify(viewport ?? null)}:${dataUrl}`);
+    signal?.throwIfAborted();
     if (cache.has(key)) {
       const cached = cache.get(key);
       // Refresh LRU recency.
@@ -297,13 +306,13 @@ export function createOcrEngine({
         context.filter = 'invert(1)';
         context.drawImage(drawable, sx, sy, region.width, region.height, 0, 0, canvasWidth, canvasHeight);
       }
-      const worker = await getWorker();
+      const worker = await getWorker(code);
       signal?.throwIfAborted();
       const { data } = await worker.recognize(canvas, {}, { text: true, blocks: true });
       signal?.throwIfAborted();
       const paragraphs = ocrParagraphs(data, scale);
       const text = paragraphsToText(paragraphs) || (typeof data?.text === 'string' ? data.text.trim() : '');
-      const result = { paragraphs, width: region.width, height: region.height, text };
+      const result = { paragraphs, width: region.width, height: region.height, text, lang: ocrLocale(code) };
       cache.set(key, result);
       while (cache.size > cacheLimit) cache.delete(cache.keys().next().value);
       return result;
@@ -348,7 +357,8 @@ export function createOcrEngine({
     let deadline = null;
     try {
       return await Promise.race([
-        workFn(controller.signal),
+        // Snapshot once so a Kindle spread always uses one language.
+        workFn(controller.signal, ocrLanguage(getLanguage())),
         cancellation,
         new Promise((_, reject) => {
           deadline = setTimer(() => {
@@ -371,7 +381,7 @@ export function createOcrEngine({
   }
 
   async function recognizeImage({ dataUrl, crop, viewport, tabId, requestId } = {}) {
-    return runJob({ tabId, requestId }, (signal) => recognizeBitmap(dataUrl, { crop, viewport, signal }));
+    return runJob({ tabId, requestId }, (signal, language) => recognizeBitmap(dataUrl, { crop, viewport, signal, language }));
   }
 
   return {

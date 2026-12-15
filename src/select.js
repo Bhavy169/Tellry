@@ -43,6 +43,10 @@ export function enhanceSelect(select) {
     label.id ||= `${id}-label`;
     button.setAttribute('aria-labelledby', `${label.id} ${valueText.id}`);
     list.setAttribute('aria-labelledby', label.id);
+  } else if (select.hasAttribute('aria-label')) {
+    const name = select.getAttribute('aria-label');
+    button.setAttribute('aria-label', name);
+    list.setAttribute('aria-label', name);
   }
   // The native select is hidden from assistive technology, so its description (a note under the
   // field) goes to the button, which is what has focus.
@@ -123,6 +127,7 @@ export function enhanceSelect(select) {
     set(value) { nativeValue.set.call(this, value); sync(); },
   });
   // Options are replaced when model or voice lists load.
+  select.addEventListener('change', sync);
   new win.MutationObserver(render).observe(select, { childList: true, subtree: true, attributes: true, attributeFilter: ['label', 'disabled', 'data-detail'] });
 
   function setActive(index, scroll) {

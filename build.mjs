@@ -2,6 +2,7 @@ import * as esbuild from 'esbuild';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { checkPackage } from './scripts/check-package.mjs';
 import { copyOcrCores } from './scripts/ocr-cores.mjs';
+import { OCR_LANGUAGES } from './src/ocr-language.js';
 import { trimEspeak } from './scripts/trim-espeak.mjs';
 import { buildJapaneseDictionary } from './scripts/build-japanese-dictionary.mjs';
 
@@ -59,7 +60,10 @@ const kokoroName = {
 const ocrWorker = readFileSync('node_modules/tesseract.js/dist/worker.min.js', 'utf8')
   .replace(/"https:\/\/cdn\.jsdelivr\.net\/npm\/[^"]*"\.concat\((?:[^()]|\([^()]*\))*\)/g, '"/ocr"');
 writeFileSync(`${out}/ocr/worker.min.js`, ocrWorker);
-cpSync('node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz', `${out}/ocr/eng.traineddata.gz`);
+for (const code of Object.keys(OCR_LANGUAGES)) {
+  const file = `${code}.traineddata.gz`;
+  cpSync(`node_modules/@tesseract.js-data/${code}/4.0.0_best_int/${file}`, `${out}/ocr/${file}`);
+}
 copyOcrCores(`${out}/ocr`);
 cpSync('node_modules/tesseract.js/LICENSE.md', `${out}/ocr/TESSERACT-LICENSE.md`);
 cpSync('node_modules/tesseract.js-core/LICENSE', `${out}/ocr/CORE-LICENSE`);

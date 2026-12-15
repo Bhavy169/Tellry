@@ -2,7 +2,7 @@
 // is loaded into the page and no script in the PDF runs. Built as its own module and loaded only
 // when a PDF is read (see offscreen.js).
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist/build/pdf.mjs';
-import { pageBlocks, parsePageRange, pdfSentences } from './pdf-text.js';
+import { blocksFromLines, pageBlocks, pdfLayout, parsePageRange, pdfSentences } from './pdf-text.js';
 import { serverTransport } from './server-transport.js';
 
 export const MAX_PDF_BYTES = 100 * 1024 * 1024;
@@ -28,7 +28,7 @@ export function configurePdf(base) {
  * PDF), 'range' (no such pages), 'no-text' (the pages are images, such as a scan, with no text to
  * read), 'too-large' or 'cancelled'.
  */
-export async function extractPdfText(data, { pages: range = '', by = 'index', lang = 'en', signal, base } = {}) {
+export async function extractPdfText(data, { pages: range = '', by = 'index', lang = 'en', signal, base, readerLayout = false } = {}) {
   if (signal?.aborted) throw pdfError('cancelled', 'Reading the PDF was cancelled.');
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
   if (bytes.byteLength > MAX_PDF_BYTES) throw pdfError('too-large', `The PDF is over ${MAX_PDF_BYTES / 1024 / 1024} MB.`);
@@ -63,13 +63,29 @@ export async function extractPdfText(data, { pages: range = '', by = 'index', la
       throw pdfError('range', error.message);
     }
     const pages = [];
+    let layoutBytes = 0;
     for (const number of wanted) {
       if (signal?.aborted) throw pdfError('cancelled', 'Reading the PDF was cancelled.');
       const page = await pdf.getPage(number);
       const content = await page.getTextContent({ includeMarkedContent: false, disableNormalization: false });
-      pages.push({ page: number, label: labels?.[number - 1] ?? String(number), blocks: pageBlocks(content.items) });
+      const label = labels?.[number - 1] ?? String(number);
+      if (readerLayout) {
+        const layout = pdfLayout(content.items, page.view);
+        layoutBytes += new TextEncoder().encode(JSON.stringify(layout)).length;
+        // Keep geometry well below Chrome's message limit. Fall back to plain
+        // reading for exceptionally dense documents rather than losing them.
+        if (layoutBytes > 24 * 1024 * 1024) {
+          readerLayout = false;
+          for (const p of pages) {
+            p.blocks = (p.layout.auto || [p.layout.source]).flatMap(lines => blocksFromLines(lines));
+            delete p.layout;
+          }
+        } else pages.push({ page: number, label, layout });
+      }
+      if (!readerLayout) pages.push({ page: number, label, blocks: pageBlocks(content.items) });
       page.cleanup();
     }
+    if (readerLayout) return { numPages: pdf.numPages, layouts: pages };
     const sentences = pdfSentences(pages, { lang });
     if (!sentences.length) {
       throw pdfError('no-text', wanted.length === pdf.numPages

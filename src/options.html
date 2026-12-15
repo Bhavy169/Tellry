@@ -16,6 +16,7 @@
   <div class="settings">
     <div class="side">
       <h1 class="wordmark"><img class="logo" src="icons/tellry.svg" width="26" height="26" alt=""> Tellry <span class="wordmark-sub">Settings</span></h1>
+      <button class="btn" type="button" id="find-setting" aria-haspopup="dialog" aria-keyshortcuts="/">Find a setting <kbd>/</kbd></button>
       <!-- Tabs for the sections below and any added in settings-sections.js. Drawn by options.js. -->
       <div class="side-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical" id="tabs"></div>
     </div>
@@ -251,6 +252,25 @@
           <h2>Reading</h2>
           <p class="lead">How Tellry moves through a page. The popup and the player change the speed too.</p>
         </header>
+        <div class="group" id="reading-profiles">
+          <h3>Reading profiles</h3>
+          <p class="note">Apply speed, scrolling, highlights and skip rules together. Your voice and pronunciation dictionary stay the same.</p>
+          <div class="profile-controls">
+            <select id="profile-list" aria-label="Reading profile" aria-describedby="profile-summary"></select>
+            <button type="button" class="btn primary" id="profile-apply">Apply profile</button>
+            <button type="button" class="btn" id="profile-undo" hidden>Undo</button>
+            <button type="button" class="btn ghost" id="profile-delete" hidden>Delete</button>
+          </div>
+          <p class="note" id="profile-summary"></p>
+          <details>
+            <summary>Save current settings as a profile</summary>
+            <form id="profile-save" class="profile-controls">
+              <input id="profile-name" type="text" maxlength="48" required aria-label="New profile name" placeholder="Profile name" autocomplete="off">
+              <button class="btn" type="submit">Save on this device</button>
+            </form>
+          </details>
+          <p class="note" id="profile-status" role="status"></p>
+        </div>
         <div class="group">
           <label class="field">
             <span class="row">Speed <output id="rate-out"></output></span>
@@ -261,6 +281,14 @@
           <div><button type="button" class="btn small" id="clear-history">Clear listening history…</button>
             <p class="note" role="status" id="history-status"></p></div>
           <label class="switch-row">Scroll to follow the reading <input type="checkbox" role="switch" data-key="autoScroll"></label>
+        </div>
+        <div class="group">
+          <h3>Offline text recognition (OCR)</h3>
+          <label class="field"><span>Text language</span>
+            <select id="ocr-language" aria-describedby="ocr-language-note"></select>
+          </label>
+          <p class="note" id="ocr-language-note">Choose the language on the page for scanned PDFs, images, screen regions and Kindle. This won’t change your voice. Images stay on this device. All four languages come with Tellry (7.1 MB total).</p>
+          <p class="note" id="ocr-language-status" role="status"></p>
         </div>
         <div class="group">
           <h3>Kindle</h3>
@@ -537,6 +565,16 @@
 
   <datalist id="local-models"></datalist>
   <!-- The voice chooser (voice-picker.js), opened from the player's voice line. -->
+  <dialog id="settings-search" aria-labelledby="search-title">
+    <div class="row">
+      <h2 id="search-title">Find a setting</h2>
+      <button class="btn small close-search" type="button">Close</button>
+    </div>
+    <input type="text" placeholder="Search settings" aria-label="Search settings" aria-describedby="search-tips" autocomplete="off">
+    <p class="note" id="search-tips">Use ↑ and ↓ to move, Enter to open or Escape to close.</p>
+    <p class="note" role="status"></p>
+    <div class="search-results"></div>
+  </dialog>
   <dialog id="voice-dialog" class="voice-dialog" aria-labelledby="voice-dialog-title"></dialog>
 
   <script type="module" src="options.js"></script>

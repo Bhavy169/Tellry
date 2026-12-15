@@ -1,4 +1,5 @@
 import { ocrEngine, scaleCropToImage } from './ocr-engine.js';
+import { ocrLocale } from './ocr-language.js';
 
 export function cancelKindle({ tabId, requestId }) {
   ocrEngine.cancel({ tabId, requestId });
@@ -13,7 +14,7 @@ export async function recognizeKindle({ images, screenshot, viewport, tabId, req
     busyMessage: 'Kindle OCR is still finishing. Please retry in a moment.',
     cancelMessage: 'Kindle extraction cancelled.',
     timeoutMessage: 'Kindle OCR timed out. Try a smaller page or larger font.',
-  }, async (signal) => {
+  }, async (signal, language) => {
     const capture = screenshot
       ? await ocrEngine.loadImage(screenshot, {
         invalidMessage: 'Invalid Kindle page image.',
@@ -36,13 +37,14 @@ export async function recognizeKindle({ images, screenshot, viewport, tabId, req
         const { paragraphs, width, height } = await ocrEngine.recognizeBitmap(image.dataUrl || screenshot, {
           crop,
           signal,
+          language,
           invalidMessage: 'Invalid Kindle page image.',
           tooLargeMessage: 'Kindle page image is too large. Zoom out and retry.',
           cropErrorMessage: 'Kindle page moved. Please retry.',
         });
         results.push({ paragraphs, width, height, source: 'ocr' });
       }
-      return { pages: results };
+      return { pages: results, lang: ocrLocale(language) };
     } finally {
       capture?.close?.();
     }

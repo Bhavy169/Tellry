@@ -187,11 +187,30 @@ const PAGE_NUMBER = /^(page\s+)?\d{1,4}(\s+(of|\/)\s+\d{1,4})?$|^[-–—]\s*\d{
  * only page numbers are left out.
  */
 export function pageBlocks(items) {
-  return readingSections(items || []).flatMap(sectionBlocks);
+  return readingSections(items || []).flatMap(items => blocksFromLines(sectionLines(items)));
 }
 
-function sectionBlocks(items) {
-  const lines = sectionLines(items).filter((line) => !PAGE_NUMBER.test(line.text));
+// Keep line geometry, never PDF bytes, so Reader view can change order locally.
+export function pdfLayout(items, bounds) {
+  const [x0, y0, x1, y1] = bounds;
+  const middle = (x0 + x1) / 2;
+  const sections = readingSections(items);
+  const source = sectionLines(items);
+  const left = [], right = [];
+  for (const item of items) {
+    if (typeof item?.str !== 'string' || !item.str.trim()) continue;
+    (piece(item).x < middle ? left : right).push(item);
+  }
+  const sorted = parts => sectionLines(parts).sort((a, b) => b.y - a.y);
+  return {
+    y0, y1, source,
+    auto: sections.length > 1 ? sections.map(sectionLines) : null,
+    columns: left.length && right.length ? [sorted(left), sorted(right)] : null,
+  };
+}
+
+export function blocksFromLines(input, { pageNumbers = false } = {}) {
+  const lines = pageNumbers ? input : input.filter((line) => !PAGE_NUMBER.test(line.text));
   if (!lines.length) return [];
   const gaps = [];
   for (let i = 1; i < lines.length; i++) {

@@ -4,6 +4,7 @@
 // and read aloud by content.js, which this page loads like any page has it. One document a page
 // load: opening another opens another tab.
 import { getSettings, updateSettings } from './settings.js';
+import { languageOffer, readingLanguage } from './reader-language.js';
 import { displayOf, readerOf, readerStyle, READER_LETTERS, READER_SIZE, READER_SPACING } from './reading-display.js';
 import { READER_DOC_PREFIX, isReaderDocId, readerDocId, localDocId, legacyLocalDocId, readerDocOf, renderDoc } from './reader-doc.js';
 import { isOpenerSearch, parseOpenerParams } from './reader-files.js';
@@ -51,6 +52,26 @@ const size = $('#reader-size');
 const spacing = $('#reader-spacing');
 const letters = $('#reader-letters');
 const say = (text) => { status.textContent = text; };
+const offerVoice = languageOffer($('#reader-language'), say);
+const focusButton = $('#reader-focus');
+const skip = $('#skip-reader');
+skip.onclick = () => {
+  article.focus({ preventScroll: true });
+  article.scrollIntoView({ block: 'start' });
+};
+function setFocusMode(on) {
+  $('#reader-options').open = false;
+  document.body.classList.toggle('reading-focus', on);
+  focusButton.textContent = on ? 'Exit focus mode' : 'Focus mode';
+  focusButton.focus({ preventScroll: true });
+}
+focusButton.onclick = () => setFocusMode(!document.body.classList.contains('reading-focus'));
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]') ||
+      !document.body.classList.contains('reading-focus')) return;
+  event.preventDefault();
+  setFocusMode(false);
+});
 
 // Why there's no text, when the service worker opened this page to say so (see background.js).
 const PROBLEMS = {
@@ -167,9 +188,11 @@ async function show(doc, { source = '', heading = true } = {}) {
   read.disabled = true;
   // Finish asynchronous lookups before displaying the article. This keeps
   // the file picker, document identity and controls in step with the text.
-  const [session, tab, contentKey, legacy] = await Promise.all([
+  offerVoice('');
+  const [session, tab, contentKey, legacy, language] = await Promise.all([
     chrome.storage.session.get(READER_STATE_KEY), thisTab,
     doc.url ? null : localDocId(doc), doc.url ? null : legacyLocalDocId(doc),
+    readingLanguage(doc),
   ]);
   if (!doc.url && !chrome.extension?.inIncognitoContext && !tab?.incognito &&
       (openerPage || new URLSearchParams(location.search).has('library'))) {
@@ -180,10 +203,11 @@ async function show(doc, { source = '', heading = true } = {}) {
     copyState(items);
   }
   // The text's language (for its voice, words and sentences), before anything reads it.
-  if (doc.lang) document.documentElement.lang = doc.lang;
+  if (language) document.documentElement.lang = language;
   else document.documentElement.removeAttribute('lang');
   document.title = doc.title ? `${doc.title} · Tellry reader view` : 'Tellry reader view';
   renderDoc(doc, article, { heading });
+  offerVoice(language);
   say(doc.truncated ? 'This is very long: reader view shows its first part.' : '');
   const where = $('#reader-source');
   delete document.documentElement.dataset.narroLegacyDocKey;
@@ -207,6 +231,7 @@ async function show(doc, { source = '', heading = true } = {}) {
     where.title = source;
   }
   read.disabled = false;
+  skip.hidden = focusButton.hidden = false;
   showState(session[READER_STATE_KEY]);
 }
 

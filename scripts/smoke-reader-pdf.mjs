@@ -168,6 +168,15 @@ try {
   assert.deepEqual(await columns.$$eval('#reader-article p', ps => ps.map(el => el.textContent.trim())),
     [left.join(' '), right.join(' ')]);
   console.log('PASS: two-column text follows each column in order');
+  await columns.click('#pdf-settings');
+  await columns.click('#pdf-restore');
+  await columns.waitForFunction(() => document.querySelector('#reader-article p')?.textContent.includes('At dusk'));
+  await columns.click('#pdf-settings');
+  await columns.select('#pdf-order', 'columns');
+  await columns.click('#pdf-layout-form button[type=submit]');
+  await columns.waitForFunction(() => document.querySelectorAll('#reader-article p').length === 2);
+  assert.deepEqual(await columns.$$eval('#reader-article p', ps => ps.map(el => el.textContent.trim())),
+    [left.join(' '), right.join(' ')]);
   await columns.close();
 
   // --- The smoke's own waits -----------------------------------------------------------------------

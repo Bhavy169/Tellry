@@ -117,6 +117,28 @@ body { margin: 0; font: 14px/1.4 system-ui, 'Segoe UI', sans-serif; background: 
 }
 .reader-source { flex: 1 1 12ch; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .reader-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+#skip-reader { position: absolute; top: -120px; left: 12px; z-index: 3; }
+#skip-reader:focus { top: 10px; }
+#reader-article { scroll-margin-top: 11rem; }
+.reading-focus .reader-brand, .reading-focus .reader-source,
+.reading-focus .reader-actions > :not(#reader-focus, #reader-read),
+.reading-focus #reader-language { display: none; }
+.reading-focus .reader-bar { border-color: transparent; background: var(--reader-paper, var(--bg)); }
+.reading-focus .reader-main { min-height: calc(100vh - 55px); }
+@media (max-width: 700px) {
+  .reader-actions { gap: 6px; margin-left: 0; }
+  .reader-bar { padding: 8px 12px; }
+  .reader-actions :is(.primary, .secondary) { padding: 6px 10px; }
+}
+@media (max-height: 460px) {
+  .reader-bar { position: relative; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reader-bar *, .reader-main *, #reader-language * { animation: none !important; transition: none !important; }
+}
+@media (forced-colors: active) {
+  .reader-bar :focus-visible, #reader-article:focus-visible { outline: 2px solid Highlight; }
+}
 
 button, summary { font: inherit; }
 .primary, .secondary {
@@ -133,6 +155,18 @@ button, summary { font: inherit; }
 
 /* "Text": the typeface, size, spacing and line length, in a panel under the bar. */
 .reader-options { position: relative; }
+#pdf-layout { width: min(430px, 94vw); padding: 22px; border: 1px solid var(--border-strong); border-radius: 16px; background: var(--field); color: var(--fg); }
+#pdf-layout::backdrop { background: rgb(0 0 0 / 0.36); }
+#pdf-layout-form, #pdf-layout fieldset { display: grid; gap: 12px; }
+#pdf-layout h2, #pdf-layout p, #pdf-layout fieldset { margin: 0; }
+#pdf-layout fieldset { padding: 0; border: 0; min-width: 0; }
+#pdf-layout legend { padding: 0 0 10px; font-weight: 600; }
+#pdf-layout label { display: flex; align-items: baseline; gap: 6px; }
+#pdf-layout input { accent-color: var(--accent); }
+#pdf-layout select { min-width: 0; font: inherit; padding: 8px; color: var(--fg); background: var(--bar); border: 1px solid var(--border-strong); border-radius: 8px; }
+#pdf-layout p { color: var(--muted); }
+#pdf-layout form > div { display: flex; gap: 8px; flex-wrap: wrap; justify-content: end; }
+#pdf-restore { margin-right: auto; }
 .reader-options > summary { list-style: none; }
 .reader-options > summary::-webkit-details-marker { display: none; }
 .reader-options > summary::after { content: ''; width: 0; height: 0; margin-left: 8px; border: 4px solid transparent; border-top-color: currentColor; transform: translateY(2px); }
@@ -169,6 +203,11 @@ button, summary { font: inherit; }
    lined up with it: what went wrong opening one, next to where it was chosen. */
 .reader-status { max-width: var(--reader-measure); margin: 16px auto 0; padding: 0 16px; color: var(--muted); }
 .reader-status:empty { display: none; }
+#reader-language {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px;
+  max-width: var(--reader-measure); margin: 16px auto 0; padding: 0 16px;
+}
+#reader-language span { flex: 1 1 24ch; }
 .reader-pdf:not([hidden]) + .reader-status { width: min(560px, 100% - 32px); max-width: none; padding: 0 4px; color: var(--fg); }
 
 /* The text itself, on the tint chosen (the page's own colours without one). */

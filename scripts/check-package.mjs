@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { transformSync } from 'esbuild';
 import { JSDOM } from 'jsdom';
 import { checkOcrCores } from './ocr-cores.mjs';
+import { OCR_LANGUAGES } from '../src/ocr-language.js';
 
 // Review changes to packages that supply executable code, including copied workers and WASM.
 // Other lockfile entries (tests, native Node backends, etc.) don't enter the browser package.
@@ -112,6 +113,11 @@ export function checkHtml(file, source) {
 
 export function checkPackage(dir, inputs = []) {
   checkOcrCores(`${dir}/ocr`);
+  for (const code of Object.keys(OCR_LANGUAGES)) {
+    const file = `${code}.traineddata.gz`;
+    const model = readFileSync(`node_modules/@tesseract.js-data/${code}/4.0.0_best_int/${file}`);
+    if (!model.equals(readFileSync(`${dir}/ocr/${file}`))) throw new Error(`Modified OCR model: ${file}`);
+  }
   const bundled = new Set(inputs);
   checkManifest(JSON.parse(readFileSync(`${dir}/manifest.json`, 'utf8')));
   const files = readdirSync(dir, { recursive: true }).map(f => f.replaceAll('\\', '/'));

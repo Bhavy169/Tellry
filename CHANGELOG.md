@@ -4,7 +4,14 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
-## 3.7.0 (unreleased)
+## 4.0.0 (unreleased)
+
+- **Find a setting.** Press / in Settings, search by name or topic and press Enter to jump there. Arrow keys move through results.
+- **Focus on the text.** Reader view can hide secondary controls while keeping playback and Exit focus mode available. Press Escape to return. A keyboard skip button goes straight to the article.
+- **Reading profiles.** Apply Audiobook, Study, Research or Speed reading, or save up to 20 custom combinations on this device. Undo takes you back if the settings have not changed since.
+- **Pronunciation dictionary.** Search, edit and reorder rules. Export them as JSON or preview an import before adding its entries.
+- **Offline OCR in four languages.** Choose English, French, German or Spanish in Reading settings. Reader view can suggest a downloaded voice for the document language. It changes the default only when you ask.
+- **Adjust a PDF in Reader view.** Repeated margins are hidden automatically when layout information is available. Change the reading order, optionally skip small-print footnotes, citations and references, or restore the original order.
 
 - **Read two-column PDFs in order.** When a PDF places text across the page row by row, Tellry can now recognise aligned columns of prose and read down the left column before starting the right.
 

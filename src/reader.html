@@ -13,11 +13,13 @@
 <body>
   <!-- The controls are in <nav> and the messages in <aside>: Tellry never reads those aloud. -->
   <nav class="reader-bar" aria-label="Reader view" lang="en" dir="ltr">
+    <button type="button" class="secondary" id="skip-reader" hidden>Skip to text</button>
     <span class="reader-brand"><img src="icons/tellry.svg" width="22" height="22" alt=""> <span>Tellry</span></span>
     <span class="reader-source" id="reader-source"></span>
     <span class="reader-actions">
       <button type="button" class="secondary" id="reader-original" hidden>Original page</button>
       <button type="button" class="secondary" id="reader-ocr" hidden>Run offline OCR</button>
+      <button type="button" class="secondary" id="pdf-settings" aria-haspopup="dialog" hidden>PDF layout</button>
       <button type="button" class="secondary" id="reader-another" hidden>Open another</button>
       <button type="button" class="secondary" id="reader-keep" hidden>Keep offline</button>
       <details class="reader-options" id="reader-options">
@@ -62,9 +64,33 @@
           </fieldset>
         </div>
       </details>
+      <button type="button" class="secondary" id="reader-focus" hidden>Focus mode</button>
       <button type="button" class="primary" id="reader-read" disabled>Read aloud</button>
     </span>
   </nav>
+  <dialog id="pdf-layout" aria-labelledby="layout-title" lang="en" dir="ltr">
+    <form id="pdf-layout-form">
+      <h2 id="layout-title">PDF layout</h2>
+      <label for="pdf-order">Reading order</label>
+      <select id="pdf-order" name="order">
+        <option value="auto">Detect columns automatically</option>
+        <option value="source">Original PDF order</option>
+        <option value="columns">Two columns, left then right</option>
+      </select>
+      <fieldset>
+        <legend>Skip in this document</legend>
+        <label><input type="checkbox" name="margins" checked> Repeated headers, footers and page numbers</label>
+        <label><input type="checkbox" name="citations"> Bracketed citations such as [12]</label>
+        <label><input type="checkbox" name="notes"> Footnotes in small print</label>
+        <label><input type="checkbox" name="references"> References and bibliography</label>
+      </fieldset>
+      <p>Changes stop playback and update the extracted text. Scanned pages keep their recognised text.</p>
+      <p role="alert" hidden></p>
+      <div><button type="button" class="secondary" id="pdf-restore">Restore original</button>
+        <button type="button" class="secondary" id="pdf-dismiss">Cancel</button>
+        <button class="primary" type="submit">Apply</button></div>
+    </form>
+  </dialog>
   <!-- Opening a file, a web PDF, or pasted text (reader-pdf.js, reader-files.js). -->
   <aside class="reader-pdf" id="reader-pdf" aria-labelledby="pdf-open-title" lang="en" dir="ltr" hidden>
     <h2 id="pdf-open-title">Open a file or paste text</h2>
@@ -110,8 +136,13 @@
     </div>
   </aside>
   <aside class="reader-status" id="reader-status" role="status" lang="en" dir="ltr"></aside>
+  <aside id="reader-language" lang="en" dir="ltr" hidden>
+    <span></span>
+    <button class="secondary" type="button">Set as default voice</button>
+    <button class="secondary" type="button" data-dismiss>Dismiss</button>
+  </aside>
   <main class="reader-main">
-    <article class="reader-article" id="reader-article" dir="auto"></article>
+    <article class="reader-article" id="reader-article" tabindex="-1" dir="auto"></article>
   </main>
   <script type="module" src="reader.js"></script>
   <!-- Reads the page aloud, as on any other page: the floating player, highlights and ruler. -->

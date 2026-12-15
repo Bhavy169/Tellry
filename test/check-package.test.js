@@ -86,9 +86,19 @@ test('scans built files for lost source boundaries, legacy code and extra eSpeak
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest));
   mkdirSync(join(dir, 'ocr'));
   copyOcrCores(join(dir, 'ocr'));
+  for (const code of ['eng', 'fra', 'deu', 'spa']) {
+    const file = `${code}.traineddata.gz`;
+    const model = readFileSync(`node_modules/@tesseract.js-data/${code}/4.0.0_best_int/${file}`);
+    writeFileSync(join(dir, 'ocr', file), model);
+  }
   const write = code => writeFileSync(join(dir, 'local-worker.js'), code);
   write('// src/local-worker.js\nlet voice = "en";');
   checkPackage(dir);
+  const french = join(dir, 'ocr', 'fra.traineddata.gz');
+  const original = readFileSync(french);
+  writeFileSync(french, 'wrong model');
+  assert.throws(() => checkPackage(dir), /Modified OCR model/);
+  writeFileSync(french, original);
   for (const file of ['content.js', 'welcome.js']) {
     writeFileSync(join(dir, file), `// src/${file}\nfunction createSecretStore() {}`);
     assert.throws(() => checkPackage(dir), /unexpected API key vault/);

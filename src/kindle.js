@@ -308,9 +308,11 @@ export function createKindleReader(onChange) {
           carriedOnto.set(page, carried);
           while (carriedOnto.size > 20) carriedOnto.delete(carriedOnto.keys().next().value);
         }
+        const lang = result.lang || options.lang || 'en';
+        options.onLanguage?.(lang);
         const sentences = buildSpreadSentences(
           result.pages.map((page, index) => ({ paragraphs: page.paragraphs, rect: surfaces[index].rect, width: page.width, height: page.height })),
-          { ...options, carry: carried, tail },
+          { ...options, lang, carry: carried, tail },
         );
         carry = tail.length ? { text: tail.join(' '), book, page } : null;
         onStatus('Kindle: local OCR');
