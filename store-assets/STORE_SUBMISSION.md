@@ -98,7 +98,7 @@ Compare the dashboard’s current **User activity** definition with listening co
 
 Publishing a GitHub release does not upload or submit anything to the Chrome Web Store.
 
-1. Download the matching ZIP and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/jayjay181818/Tellry/releases). Compare the ZIP’s SHA-256 and run `gh attestation verify tellry-3.5.0.zip --repo jayjay181818/Tellry` for this version. Use the verified ZIP unchanged.
+1. Download the matching ZIP and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/jayjay181818/Tellry/releases). Compare the ZIP’s SHA-256 and run `gh attestation verify tellry-3.6.1.zip --repo jayjay181818/Tellry` for this version. Use the verified ZIP unchanged.
 2. Check that the [public privacy policy](https://jayjay181818.github.io/Tellry/privacy.html) reflects the package. Review the listing, screenshots, permission justifications, disclosures and certifications together.
 3. Upload the verified ZIP as a draft, include the [reviewer notes](REVIEWER_NOTES.md) and submit for review manually.
 
