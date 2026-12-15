@@ -276,7 +276,7 @@ test('Asking first: on by default; how much a voice costs, and who gets the text
   assert.deepEqual(consentFacts({ ...s, engine: 'gemini', gemini: { model: 'gemini-3.8-flash-tts' } }, { costs: COSTS }), { tier: 'paid', receiver: 'Google', price: 'about $0.0135 a minute' });
   assert.deepEqual(consentFacts({ ...s, engine: 'elevenlabs', elevenlabs: { model: 'eleven_flash_v2_5' } }, { costs: COSTS }), { tier: 'paid', receiver: 'ElevenLabs', price: '$0.05 per 1,000 characters' }, 'billed by the text: its own rate');
   assert.deepEqual(consentFacts({ ...s, engine: 'openrouter', openrouter: { model: 'x' } }, { costs: COSTS }), { tier: 'paid', receiver: 'OpenRouter', price: '' }, 'no price is made up');
-  assert.deepEqual(consentFacts({ ...s, engine: 'localServer', localServer: { baseUrl: 'http://garage.lan:8880/v1' } }), { tier: 'unknown', receiver: 'garage.lan:8880', price: '' });
+  assert.deepEqual(consentFacts({ ...s, engine: 'localServer', localServer: { baseUrl: 'https://garage.lan:8880/v1' } }), { tier: 'unknown', receiver: 'garage.lan:8880', price: '' });
   assert.equal(consentFacts({ ...s, engine: 'kokoro' }).tier, 'free');
 });
 
@@ -294,7 +294,7 @@ test('Asking first: a backup that costs money waits for the reader; until then n
   const free = await planFallback(asking({ settings: settings({ engine: 'openai', fallbacks: [kokoro, gemini('Kore')] }) }));
   assert.equal(free.send.event, 'fallback');
   // A server: its cost is unknown, so it's asked about too, naming where the text goes.
-  const server = { id: 'g', name: 'Garage', baseUrl: 'http://garage.lan:8880/v1', model: 'kokoro', voices: '', voice: 'af_heart' };
+  const server = { id: 'g', name: 'Garage', baseUrl: 'https://garage.lan:8880/v1', model: 'kokoro', voices: '', voice: 'af_heart' };
   const toServer = await planFallback(asking({ settings: settings({ engine: 'openai', localServerProfiles: [server], fallbacks: [{ engine: 'localServer', profile: 'g', options: { model: 'kokoro', voice: 'af_heart' } }] }) }));
   assert.deepEqual([toServer.send.event, toServer.send.tier, toServer.send.receiver, toServer.send.to], ['fallback-ask', 'unknown', 'garage.lan:8880', 'Garage']);
 });
@@ -450,7 +450,7 @@ const costed = (profile, cost) => {
 };
 
 test('Asking first: a server the reader marked free isn’t asked about; one marked paid is, as paid', async () => {
-  const server = (cost) => costed({ id: 'g', name: 'Garage', baseUrl: 'http://garage.lan:8880/v1', model: 'kokoro', voices: '', voice: 'af_heart' }, cost);
+  const server = (cost) => costed({ id: 'g', name: 'Garage', baseUrl: 'https://garage.lan:8880/v1', model: 'kokoro', voices: '', voice: 'af_heart' }, cost);
   const target = { engine: 'localServer', profile: 'g', options: { model: 'kokoro', voice: 'af_heart' } };
   const withServer = (cost) => settings({ engine: 'openai', localServerProfiles: [server(cost)], fallbacks: [target] });
   assert.equal((await planFallback(asking({ settings: withServer('free') }))).send.event, 'fallback', 'marked free: reads on');
@@ -462,7 +462,7 @@ test('Asking first: a server the reader marked free isn’t asked about; one mar
   assert.equal(costTier({ engine: 'localServer', localServer: { cost: 'free' } }), 'unknown', 'not on the server in use alone');
   assert.equal(costTier({ engine: 'localServer', localServer: { cost: 'paid' } }), 'paid');
   const stale = withServer('free');
-  stale.localServerProfiles[0].baseUrl = 'http://garage.lan:8881/v1';
+  stale.localServerProfiles[0].baseUrl = 'https://garage.lan:8881/v1';
   assert.equal((await planFallback(asking({ settings: stale }))).send.tier, 'unknown', 'free was said of another address');
 });
 
@@ -527,7 +527,7 @@ test('Spending limit: only a free backup reads on; a paid or unknown-cost one is
   assert.deepEqual([unchecked.send.event, unchecked.state.skipped], ['fallback', [{ index: 0, code: 'budget' }]]);
 
   // Only voices that may cost money: none reads, and the main voice's spending-limit error shows.
-  const server = { id: 'g', name: 'Garage', baseUrl: 'http://garage.lan:8880/v1', model: 'kokoro', voices: '', voice: 'af_heart' };
+  const server = { id: 'g', name: 'Garage', baseUrl: 'https://garage.lan:8880/v1', model: 'kokoro', voices: '', voice: 'af_heart' };
   const paidServer = { ...server, id: 'p', cost: 'paid' };
   const onlyPaid = settings({
     engine: 'openai', fallbackPrefs: agreed, localServerProfiles: [server, paidServer],
@@ -551,7 +551,7 @@ test('Spending limit: hasFreeFallback says whether one of the backups is free', 
   assert.equal(hasFreeFallback(settings({ fallbacks: [] })), false);
   assert.equal(hasFreeFallback(settings({ fallbacks: [gemini('Kore')] })), false);
   assert.equal(hasFreeFallback(settings({ fallbacks: [gemini('Kore'), kokoro] })), true);
-  const server = { id: 'g', name: 'Garage', baseUrl: 'http://garage.lan:8880/v1', model: 'kokoro', voices: '', voice: 'af_heart' };
+  const server = { id: 'g', name: 'Garage', baseUrl: 'https://garage.lan:8880/v1', model: 'kokoro', voices: '', voice: 'af_heart' };
   assert.equal(hasFreeFallback(settings({ localServerProfiles: [server], fallbacks: [{ engine: 'localServer', profile: 'g' }] })), false, 'cost unknown');
   assert.equal(hasFreeFallback(settings({ localServerProfiles: [costed(server, 'free')], fallbacks: [{ engine: 'localServer', profile: 'g' }] })), true);
   assert.equal(hasFreeFallback(settings({ localServerProfiles: [{ ...server, cost: 'free' }], fallbacks: [{ engine: 'localServer', profile: 'g' }] })), false,

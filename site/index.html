@@ -72,7 +72,7 @@
       <div class="voices">
         <div class="voice-group">
           <h3>In your browser</h3>
-          <p class="voice-note">No account, works offline after a one-time download. Nothing you read leaves your computer.</p>
+          <p class="voice-note">No account needed. Speech runs on your computer and works offline once the model is cached.</p>
           <ul>
             <li><strong>Kokoro</strong><span>The default · ~90 MB</span></li>
             <li><strong>Supertonic 2</strong><span>5 languages, 10 voices · ~260 MB</span></li>
@@ -84,7 +84,7 @@
         </div>
         <div class="voice-group">
           <h3>Cloud</h3>
-          <p class="voice-note">The most expressive voices, using your own API key.</p>
+          <p class="voice-note">Your chosen provider receives the text to speak and may charge your account.</p>
           <ul>
             <li><strong>OpenAI</strong><span>With style instructions</span></li>
             <li><strong>ElevenLabs</strong><span>Your own voice library</span></li>
@@ -96,12 +96,12 @@
           <h3>Other</h3>
           <p class="voice-note">Bring your own setup.</p>
           <ul>
-            <li><strong>Local server</strong><span>Any OpenAI-compatible speech server</span></li>
-            <li><strong>System voices</strong><span>Your computer's built-in voices</span></li>
+            <li><strong>Custom server</strong><span>OpenAI-compatible speech over HTTPS, with HTTP allowed on localhost or loopback</span></li>
+            <li><strong>System voices</strong><span>Local and online voices available in Chrome</span></li>
           </ul>
         </div>
       </div>
-      <p class="fine voices-credits">In-browser models download once from Hugging Face: Kokoro by hexgrad, Supertonic 2 by Supertone, Piper voices by Rhasspy, and Kitten TTS by KittenML (Apache-2.0). Kitten TTS 2 downloads only the model, language and weights (4-bit or 8-bit) you choose, at pinned versions. Each of its voices reads one language. Japanese is Kitten TTS 2 Mini's alone, and reads with a dictionary (UniDic) that comes with Tellry, so nothing more downloads. Each model has its own licence: see the <a href="https://github.com/jayjay181818/Tellry/blob/master/THIRD_PARTY_NOTICES.md">third-party notices</a>.</p>
+      <p class="fine voices-credits">Tellry downloads in-browser models from Hugging Face and caches them when possible. Model credits include Kokoro by hexgrad, Supertonic 2 by Supertone, Piper voices by Rhasspy, and Kitten TTS by KittenML (Apache-2.0). Kitten TTS 2 downloads only the model, language and weights (4-bit or 8-bit) you choose, at pinned versions. Each of its voices reads one language. Japanese is Kitten TTS 2 Mini's alone, and reads with a dictionary (UniDic) that comes with Tellry, so nothing more downloads. Each model has its own licence: see the <a href="https://github.com/jayjay181818/Tellry/blob/master/THIRD_PARTY_NOTICES.md">third-party notices</a>.</p>
     </section>
 
     <section id="features" class="section features-section">
@@ -111,15 +111,15 @@
           <li><strong>Follow along.</strong> Each sentence is highlighted as it's spoken, and the page scrolls with you.</li>
           <li><strong>Natural rhythm.</strong> Sentences are voiced together, so the voice doesn't reset at every full stop.</li>
           <li><strong>Start anywhere.</strong> Pick a sentence with <em>Start from…</em>, or select text and right-click.</li>
-          <li><strong>Picks up where you left off.</strong> Tellry remembers your place on every page.</li>
+          <li><strong>Pick up where you left off.</strong> Resume from a saved reading position.</li>
           <li><strong>Control it from any tab.</strong> Pause or stop from the toolbar; a red ▶︎ shows while it plays.</li>
-          <li><strong>Hear a voice first.</strong> Free voices preview as you stop on them. Paid voices, and your own servers, wait for you to press Preview, unless you turn on automatic previews for them.</li>
+          <li><strong>Hear a voice first.</strong> Free previews can play automatically, even online. Paid and unknown-cost previews wait for a click unless you enable automatic previews for them.</li>
           <li><strong>Side panel listening hub.</strong> Keep Now Playing, a live clickable sentence transcript, your reading queue, and Continue Listening open beside any tab.</li>
           <li><strong>Google Docs in place.</strong> Press Read on an open Google Doc to hear it without downloading a file, with on-canvas sentence highlighting.</li>
           <li><strong>Reader view for every document.</strong> Open web pages, text or scanned PDFs, local EPUB, DOCX, Markdown, HTML, and plain or pasted text in a clean layout.</li>
           <li><strong>Offline OCR anywhere.</strong> Recognise text locally on Kindle Cloud Reader, scanned PDFs, right-clicked images, or any drag-selected screen region.</li>
           <li><strong>Listening controls.</strong> Add pronunciation and skip rules, set a sleep timer with gentle fade-out, and save per-site speed or voice overrides.</li>
-          <li><strong>Backup voices.</strong> If your voice fails partway, with no internet or no credit left, up to three backups you choose read on from the same sentence. A backup that costs money, or may, asks first.</li>
+          <li><strong>Backup voices.</strong> Choose up to three alternatives if a voice fails. By default Tellry asks before using a paid or unknown-cost backup.</li>
           <li><strong>Books too.</strong> Reads <a href="#kindle">Kindle Cloud Reader</a> pages with on-device text recognition and turns the pages for you.</li>
         </ul>
       </div>
@@ -147,20 +147,20 @@
     </section>
 
     <section id="privacy" class="section privacy">
-      <h2>Private by default</h2>
+      <h2>Where your text goes</h2>
       <ul>
-        <li>With an in-browser voice, nothing you read leaves your computer.</li>
-        <li>With a cloud voice, the text goes only to the provider you chose, under your own account.</li>
-        <li>A voice that costs money, or may, is never used unasked: it previews only when you press Preview, and as a backup it reads only once you agree. You can change both in the settings.</li>
-        <li>API keys stay on your computer and go only to the provider you chose, with each request. They leave it otherwise only when you ask, encrypted with your passphrase, in a file or in Chrome sync. Keep them encrypted, for the browser session only, or locked with a passphrase.</li>
-        <li>No analytics, no accounts, no servers of our own.</li>
+        <li>The default voice runs in your browser. Text recognition also runs locally. Screenshots stay on your computer.</li>
+        <li>Cloud voices, online system voices and custom servers receive the text they read, including recognised text, chats and emails. OpenRouter also passes text to the model provider. Check your backup and site-specific voices before reading sensitive text.</li>
+        <li>Voice previews use a sample phrase or recording. Even a free preview can contact a provider. Tellry uses each API key only with its provider or configured server.</li>
+        <li>Chrome sync is off by default. You can sync preferences and optionally include saved servers or usage counts. Syncing API keys requires a separate, passphrase-encrypted upload. Tellry excludes documents, transcripts, the queue and reading positions from sync.</li>
+        <li>Tellry has no analytics, accounts or speech servers of its own. It does not sell data or use it for advertising.</li>
       </ul>
       <p><a href="privacy.html">Read the full privacy policy</a>.</p>
     </section>
 
     <section id="install" class="section install">
       <h2>Install Tellry</h2>
-      <p class="section-lede">This version of Tellry isn't on the Chrome Web Store. Download it from GitHub and load it into Chrome yourself; it takes a couple of minutes, and works in Edge and Brave too.</p>
+      <p class="section-lede">For a manual installation, download a GitHub release and load it in Chrome 147 or later. Chrome Web Store updates follow a separate review process.</p>
       <div class="actions"><a class="button primary" href="https://github.com/jayjay181818/Tellry/releases/latest"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 11H19V7c0-1.1-.9-2-2-2h-4V3.5C13 2.12 11.88 1 10.5 1S8 2.12 8 3.5V5H4c-1.1 0-1.99.9-1.99 2v3.8H3.5c1.49 0 2.7 1.21 2.7 2.7s-1.21 2.7-2.7 2.7H2V20c0 1.1.9 2 2 2h3.8v-1.5c0-1.49 1.21-2.7 2.7-2.7 1.49 0 2.7 1.21 2.7 2.7V22H17c1.1 0 2-.9 2-2v-4h1.5c1.38 0 2.5-1.12 2.5-2.5S21.88 11 20.5 11z"/></svg>Download the latest release</a></div>
       <ol class="steps">
         <li><p>Download <code>tellry-&lt;version&gt;.zip</code> from the <a href="https://github.com/jayjay181818/Tellry/releases/latest">latest release</a>.</p></li>

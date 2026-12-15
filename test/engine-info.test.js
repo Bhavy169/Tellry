@@ -18,7 +18,7 @@ test('every engine has a card, and a local server is the only one whose cost is 
   assert.equal(server.price, 'Cost unknown');
   assert.match(server.priceNotes[0], /Tellry can't tell which/);
   assert.equal(server.tags.includes('free'), false, 'never filed under Free');
-  assert.equal(server.tags.includes('offline'), true);
+  assert.equal(server.tags.includes('offline'), false);
   assert.equal(server.needsKey, 'maybe');
 });
 
@@ -72,14 +72,14 @@ test('downloads follow the device the voice will use', () => {
 test('offline, in words', () => {
   assert.equal(facts('openai').offline, 'Needs the internet');
   assert.equal(facts('kitten').offline, 'Works offline after the download');
-  assert.equal(facts('system').offline, 'Mostly; some system voices use the internet');
+  assert.equal(facts('system').offline, 'Some system voices use the internet');
 });
 
 test('the filters', () => {
   const shown = (id) => ENGINE_ORDER.filter((engine) => ENGINE_FILTERS.find(([f]) => f === id)[2](facts(engine)));
   assert.deepEqual(shown('all'), ENGINE_ORDER);
   assert.deepEqual(shown('free'), ['kokoro', 'piper', 'supertonic', 'kitten', 'system']);
-  assert.deepEqual(shown('offline'), ['kokoro', 'piper', 'supertonic', 'kitten', 'localServer', 'system']);
+  assert.deepEqual(shown('offline'), ['kokoro', 'piper', 'supertonic', 'kitten']);
   assert.deepEqual(shown('cloud'), ['openai', 'gemini', 'elevenlabs', 'openrouter']);
 });
 

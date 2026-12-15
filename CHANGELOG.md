@@ -4,6 +4,12 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
+## 3.1.2 (unreleased)
+
+- On supported chat and email sites, the popup explains when a voice or backup may send messages to a provider. The offline filter now lists only in-browser engines.
+- Custom speech servers on other computers require HTTPS. HTTP still works on this computer through localhost or a loopback address.
+- GitHub releases and Chrome Web Store submissions are separate. Store uploads require an explicit release tag.
+
 ## 3.1.1 (13 December 2026)
 
 - **Chrome 147 or later is required.** PDF reading and offline OCR now use the modern

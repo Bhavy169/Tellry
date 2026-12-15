@@ -148,6 +148,7 @@ export function voiceAccess(settings) {
 export async function canReadWith(settings, { hasAccess, keyState }) {
   if (!settings || !Object.hasOwn(ENGINES, settings.engine)) return { ok: false, code: 'unknown-engine' };
   const { secretId, needsKey, origins } = voiceAccess(settings);
+  if (settings.engine === 'localServer' && !origins) return { ok: false, code: 'no-access' };
   if (secretId) {
     // withEngineKey reads the key, even an optional one, and that fails while keys are locked.
     const state = await Promise.resolve().then(keyState).catch(() => ({ unreadable: true }));
@@ -156,7 +157,6 @@ export async function canReadWith(settings, { hasAccess, keyState }) {
     if (state?.unreadable) return { ok: false, code: 'unreadable' };
     if (needsKey && !listed?.includes(secretId)) return { ok: false, code: 'no-key' };
   }
-  if (settings.engine === 'localServer' && !origins) return { ok: false, code: 'no-access' };
   if (origins && !(await Promise.resolve().then(() => hasAccess(origins)).catch(() => false))) return { ok: false, code: 'no-access' };
   return { ok: true };
 }

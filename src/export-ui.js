@@ -5,6 +5,7 @@
 // ever starts by itself: not after a price change, an expiry, locked keys or a busy refusal, and not
 // the rest of a file that stopped part way. It talks to the backend only through export-client.js.
 import { createMessageExportClient } from './export-client.js';
+import { SERVER_GUIDANCE } from './server-transport.js';
 
 /** Set by the popup's button: the tab to quote ({ tabId, title }), in chrome.storage.session. */
 export const EXPORT_REQUEST_KEY = 'exportRequest';
@@ -112,6 +113,7 @@ const QUOTE_FAILURES = {
 export function stopWords(exported) {
   switch (exported.code) {
     case 'cancelled': return 'Cancelled.';
+    case 'server-address': return SERVER_GUIDANCE;
     case 'keys-locked': return 'Stopped: your API keys locked while it was made.';
     case 'no-key': return "Stopped: the voice's API key was removed while it was made.";
     case 'key-changed': return 'Stopped: the API key changed while it was made, so nothing more was billed to another account.';

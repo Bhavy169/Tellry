@@ -6,7 +6,7 @@ import { openPage, browserProfile, until, wait } from './page-fixture.js';
 // server offers when a server turns a blend down: here against a stand-in for LocalAI, which joins
 // the voices in a blend with commas and fails to find a voice file for a + blend.
 const SAVE_DELAY = 300; // saves wait 250 ms for more edits
-const LOCALAI = 'http://ai.test:8080/v1';
+const LOCALAI = 'https://ai.test:8080/v1';
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -32,7 +32,7 @@ const serverWith = (fields) => ({
   activeLocalProfile: 'ai',
 });
 
-const FASTAPI = 'http://fast.test:8880/v1';
+const FASTAPI = 'https://fast.test:8880/v1';
 // The stand-in for LocalAI, and a second saved server: Kokoro-FastAPI, read with one voice.
 const twoServers = (fields) => {
   const settings = serverWith(fields);
@@ -75,6 +75,24 @@ function heldServer(answer) {
 }
 const refused = () => json({ error: { code: 500, message: 'Entry Not Found' } }, 500);
 const audio = () => new Response(new Uint8Array(200), { status: 200, headers: { 'content-type': 'audio/wav' } });
+
+test('a saved HTTP server is editable, explains the refusal and works once corrected', async () => {
+  const baseUrl = 'http://ai.test:8080/v1';
+  const page = await open({ baseUrl, voice: 'af_heart' });
+  const address = page.$('[data-key="localServer.baseUrl"]');
+  await until(() => address.value === baseUrl, 'the old server address');
+  assert.match(page.$('#local-address-status').textContent, /HTTPS/);
+  page.$('#local-test').click();
+  await until(() => /HTTPS/.test(page.status()), 'Test explains the refusal');
+  assert.equal(page.record.requests.some(({ url }) => url.startsWith(baseUrl)), false);
+  assert.deepEqual(page.access.requests, []);
+  page.input(address, LOCALAI);
+  assert.equal(page.$('#local-address-status').hidden, true);
+  page.$('#local-test').click();
+  await until(() => /server works/.test(page.status()), 'the corrected server test');
+  assert.equal((await page.profiles()).ai.baseUrl, LOCALAI);
+  assert.deepEqual(page.server.sent, ['af_heart']);
+});
 
 test('Voice blends shows once a blend is listed or chosen; a server read with single voices keeps it hidden', async () => {
   const page = await open({ voice: 'af_heart' });

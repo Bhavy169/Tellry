@@ -159,6 +159,8 @@ try {
   // A voice that can't read yet: a banner above the buttons.
   const local = { engine: 'localServer', localServer: { baseUrl: `${server.origin}/v1`, apiKey: '', model: 'kokoro', voice: 'af_heart' } };
   await setVoice({ ...local, localServer: { ...local.localServer, baseUrl: 'http://192.168.0.1:9/v1' } });
+  await check('an insecure remote server', aTab, { notice: /HTTPS/ });
+  await setVoice({ ...local, localServer: { ...local.localServer, baseUrl: 'https://192.168.0.1:9/v1' } });
   await check('a server Tellry has no access to', aTab, { notice: /^Tellry needs access to/ });
   await setVoice({ engine: 'openai' });
   await check('a cloud voice with no key', aTab, { notice: /needs an API key before it can read/ });

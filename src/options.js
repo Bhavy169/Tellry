@@ -8,7 +8,7 @@
 // settings tab, a restore, Chrome sync). API keys are kept by secrets.js.
 
 import {
-  getSettings, getSettingsForOptions, originsFor, isRealtimeModel, bringUpToDate, SUPERTONIC_LANGUAGES, updateSettings, settingsCopy,
+  getSettings, getSettingsForOptions, isRealtimeModel, bringUpToDate, SUPERTONIC_LANGUAGES, updateSettings, settingsCopy,
   updateSettingsAndKeys,
 } from './settings.js';
 import { PAGE_SHORTCUTS, shortcutKeys } from './shortcuts.js';
@@ -16,6 +16,7 @@ import { enhanceSelects } from './select.js';
 import { testSpeech, hideKey } from './engines.js';
 import { watchForNewDay } from './new-day.js';
 import { parseVoiceList, isBlend, otherBlendStyle, serverVoice } from './local-server.js';
+import { serverRefusal } from './server-transport.js';
 import {
   updateActiveProfile, switchProfile, addProfile, deleteProfile, renameProfile, profileLabel, activeProfile, syncProfiles, serverEndpoint,
   declaredCost, setServerCost,
@@ -831,6 +832,10 @@ function fillProfiles({ typingName = false } = {}) {
   select.value = settings.activeLocalProfile;
   if (!typingName) $('#local-profile-name').value = activeProfile(settings)?.name ?? '';
   $('#local-delete').disabled = profiles.length < 2;
+  const blocked = serverRefusal(settings, 'localServer');
+  const status = $('#local-address-status');
+  status.textContent = blocked?.error ?? '';
+  status.hidden = !blocked;
   fillServerCost();
 }
 
@@ -1009,14 +1014,10 @@ async function testLocalServer({ blend: trying } = {}) {
   const button = $('#local-test');
   $('#local-test-play').hidden = true;
   $('#local-test-blend-box').hidden = true;
-  if (!originsFor(settings, 'localServer')) {
-    setTestStatus('Enter an address starting with http:// or https://, such as http://localhost:8880/v1.', true);
-    return;
-  }
   // Ask for access first, while the click still counts as the user's: the checks below take time.
-  const { granted } = await requestEngineAccess(settings, 'localServer', { beforeAsk: persistNow });
+  const { granted, message } = await requestEngineAccess(settings, 'localServer', { beforeAsk: persistNow });
   if (!granted) {
-    setTestStatus(`Tellry needs access to ${serviceName(settings, 'localServer')} to test it.`, true);
+    setTestStatus(message, true);
     return;
   }
   await persistNow();

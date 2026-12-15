@@ -5,6 +5,7 @@ import { anySignal } from './any-signal.js';
 import { createLocalHost } from './local-host.js';
 import { kittenUpToDate } from './kitten2.js';
 import { isBlend, otherBlendStyle, serverVoice } from './local-server.js';
+import { SERVER_FETCH, serverRequestUrl, serverTransport } from './server-transport.js';
 
 // Cloud requests occasionally stall: no response, or audio that stops arriving partway. Without a
 // limit the sentence would wait forever (and stay cached as a pending request), so give up after
@@ -121,7 +122,8 @@ async function requestOnce(url, init, label, as, timeouts, signal) {
     } catch (e) {
       if (signal?.aborted) throw cancelled();
       if (timedOut) throw timeoutError();
-      throw Object.assign(new Error(`${label}: network error (${e.message}). Is the server reachable?`), { retryable: true, code: 'network' });
+      const why = init.redirect === 'error' ? '. Check that the server is reachable and its address does not redirect.' : ` (${e.message}). Is the server reachable?`;
+      throw Object.assign(new Error(`${label}: network error${why}`), { retryable: true, code: 'network' });
     }
 
     // Read the body in chunks, giving up if it stops arriving.
@@ -209,18 +211,23 @@ function requireKey(key, label) {
   if (!key) throw Object.assign(new Error(`${label}: add an API key in the extension settings.`), { code: 'missing-key' });
 }
 
-// The URL and request for an OpenAI-compatible /audio/speech endpoint.
-function speechRequest({ baseUrl, apiKey, model, voice, instructions }, text) {
+// The request for an OpenAI-compatible /audio/speech endpoint.
+function speechRequest({ apiKey, model, voice, instructions }, text) {
   const body = { model, voice, input: text, response_format: 'mp3' };
   if (instructions && /gpt-4o/.test(model)) body.instructions = instructions;
   const headers = { 'Content-Type': 'application/json' };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-  return [`${baseUrl.replace(/\/+$/, '')}/audio/speech`, { method: 'POST', headers, body: JSON.stringify(body) }];
+  return { method: 'POST', headers, body: JSON.stringify(body) };
 }
 
-async function openaiSpeech(fields, text, label, options) {
-  const [url, init] = speechRequest(fields, text);
-  return request(url, init, label, options);
+function checkedServer(server) {
+  const { url, error, code } = serverTransport(server?.baseUrl);
+  if (!url) throw Object.assign(new Error(error), { code });
+  return url;
+}
+
+function serverSpeechRequest(server, voice, text) {
+  return { ...SERVER_FETCH, ...speechRequest({ ...server, voice, instructions: '' }, text) };
 }
 
 // A local server that turns down a blend of voices may write blends the other way (local-server.js
@@ -249,9 +256,11 @@ function blendTrouble(error, server, voice) {
 
 // Speech from a local server: its voice as the server writes a blend (its `blend` setting).
 async function localServerSpeech(server, text, options) {
+  const url = checkedServer(server);
   const voice = serverVoice(server.voice, server.blend);
   try {
-    const audio = await openaiSpeech({ ...server, voice, instructions: '' }, text, 'Local server', { ...options, timeouts: LOCAL_SERVER_TIMEOUTS });
+    const audio = await request(serverRequestUrl(url, '/audio/speech'), serverSpeechRequest(server, voice, text),
+      'Local server', { ...options, timeouts: LOCAL_SERVER_TIMEOUTS });
     blendSpoken(server, voice);
     return audio;
   } catch (error) {
@@ -274,33 +283,26 @@ const REACH_TIMEOUT = 5000;
  */
 export async function testSpeech(fields, { signal, onStage, timeouts = LOCAL_SERVER_TIMEOUTS } = {}) {
   const label = 'Local server';
-  const base = String(fields.baseUrl || '').trim().replace(/\/+$/, '');
-  let url = null;
-  try {
-    url = new URL(base);
-  } catch {}
-  if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) {
-    throw new Error(`${label}: enter an address starting with http:// or https://, such as http://localhost:8880/v1.`);
-  }
+  const url = checkedServer(fields);
 
   onStage?.('reaching');
   const headers = fields.apiKey ? { Authorization: `Bearer ${fields.apiKey}` } : {};
   const reach = AbortSignal.timeout(REACH_TIMEOUT);
   try {
-    const res = await fetch(`${base}/models`, { headers, signal: anySignal([signal, reach]) });
+    const res = await fetch(serverRequestUrl(url, '/models'), { ...SERVER_FETCH, headers, signal: anySignal([signal, reach]) });
     res.body?.cancel().catch(() => {});
-  } catch (error) {
+  } catch {
     if (signal?.aborted) throw Object.assign(new Error(`${label}: cancelled.`), { cancelled: true });
-    const why = reach.aborted ? `no answer within ${REACH_TIMEOUT / 1000} seconds` : error.message;
+    const why = reach.aborted ? `no answer within ${REACH_TIMEOUT / 1000} seconds` : 'network error or blocked redirect';
     throw Object.assign(new Error(`${label}: couldn't reach ${url.host} (${why}). Check the address, and that the server is running and can be reached from this computer.`), { code: 'network' });
   }
 
   onStage?.('speaking');
   const voice = serverVoice(fields.voice, fields.blend);
-  const [speechUrl, init] = speechRequest({ ...fields, voice, baseUrl: base, instructions: '' }, TEST_SENTENCE);
+  const init = serverSpeechRequest(fields, voice, TEST_SENTENCE);
   let audio;
   try {
-    audio = await requestOnce(speechUrl, init, label, 'blob', timeouts, signal);
+    audio = await requestOnce(serverRequestUrl(url, '/audio/speech'), init, label, 'blob', timeouts, signal);
   } catch (error) {
     throw blendTrouble(error, fields, voice);
   }
@@ -637,7 +639,7 @@ export async function synthesize(settings, text, { onStatus, signal, onAttemptFa
       const s = settings.openai;
       requireKey(s.apiKey, 'OpenAI');
       if (isRealtimeModel(s.model)) return openaiRealtimeSpeech(s, text, 'OpenAI', options);
-      return openaiSpeech({ ...s, baseUrl: OPENAI_API }, text, 'OpenAI', options);
+      return request(`${OPENAI_API}/audio/speech`, speechRequest(s, text), 'OpenAI', options);
     }
     case 'localServer':
       return localServerSpeech(settings.localServer, text, options);

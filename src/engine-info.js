@@ -148,8 +148,8 @@ const KITTEN_LANGUAGES = new Set(Object.keys(KITTEN2_MODELS).flatMap(kitten2Lang
 const OFFLINE = {
   cloud: 'Needs the internet',
   inBrowser: 'Works offline after the download',
-  localServer: 'Works offline only if the server is on your network',
-  system: 'Mostly; some system voices use the internet',
+  localServer: 'Depends on your server and its connection',
+  system: 'Some system voices use the internet',
 };
 
 /**
@@ -185,7 +185,7 @@ export function engineFacts(engine, { models = {}, settings = {}, webGpu = false
   const { text: downloadText, notes: downloadNotes } = download(engine, models, settings, webGpu);
   const tags = [];
   if (cost === 'free') tags.push('free');
-  if (!cloud) tags.push('offline');
+  if (inBrowser) tags.push('offline');
   if (cloud) tags.push('cloud');
   return {
     id: engine,

@@ -10,6 +10,7 @@
 
 import { getSettings, updateSettings, originsFor } from './settings.js';
 import { createEngineAccess } from './engine-choice.js';
+import { serverRefusal } from './server-transport.js';
 
 const SERVICES = {
   openai: 'OpenAI',
@@ -37,7 +38,7 @@ export function serviceName(settings, engine = settings?.engine) {
 /** Whether Tellry may already reach what `engine` needs (true when it needs nothing). */
 export async function hasEngineAccess(settings, engine = settings?.engine) {
   const origins = originsFor(settings, engine);
-  if (!origins) return true; // nothing to ask for; an unusable server address fails when it's used
+  if (!origins) return engine !== 'localServer'; // blocked addresses can't be fixed with permission
   return chrome.permissions.contains({ origins }).catch(() => false);
 }
 
@@ -54,6 +55,9 @@ function refusal(settings, engine, { status, error }) {
  * the popup may close while Chrome asks). Resolves to { granted: true } or { granted: false, message }.
  */
 export async function requestEngineAccess(settings, engine = settings?.engine, { beforeAsk } = {}) {
+  // Choosing the engine must still show its editable settings, even for a blocked address.
+  const blocked = serverRefusal(settings, engine);
+  if (blocked) return { granted: false, message: blocked.error };
   const answer = await engineAccess().ensure(engine, settings, { beforeAsk });
   if (answer.status === 'available' || answer.status === 'granted') return { granted: true };
   return { granted: false, message: refusal(settings, engine, answer) };

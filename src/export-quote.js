@@ -3,6 +3,7 @@
 import { priceInForce, priceEntryInForce } from './cost.js';
 import { speechFields, isRealtimeModel } from './settings.js';
 import { activeProfile, serverCost } from './local-profiles.js';
+import { serverRefusal } from './server-transport.js';
 
 // Speech runs at about 150 words a minute, about 900 characters with spaces and punctuation. Voices
 // differ, so the quote gives a range from 1,050 characters a minute (brisk) to 750 (slow).
@@ -87,6 +88,8 @@ export function quoteExport(settings, texts, costTable = {}, { today = new Date(
     characters, requests: list.length, minutes, billing: 'unknown', perMinute: null, usd: null, nextPrice: null, estimated: true,
   };
   // `code` is for the page to word; `reason` explains it to a developer.
+  const blocked = serverRefusal(settings);
+  if (blocked) return { ...base, supported: false, code: blocked.code, reason: blocked.error };
   if (engine === 'system') return { ...base, supported: false, code: 'system-voice', reason: "System voices play through the computer's speech service, which hands Tellry no audio to save." };
   if (!list.length) return { ...base, supported: false, code: 'no-text', reason: 'There is no text to export.' };
   if (characters > MAX_EXPORT_CHARS) return { ...base, supported: false, code: 'too-long', reason: `More text than one export takes (${MAX_EXPORT_CHARS} characters).` };

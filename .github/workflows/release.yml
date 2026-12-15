@@ -55,7 +55,8 @@ jobs:
           fi
           echo "version=$pkg" >> "$GITHUB_OUTPUT"
       - run: npm test
-      - run: npm run package
+      - name: Build, check and package the extension
+        run: npm run package
       - name: Rebuild eSpeak from its pinned source and package that source
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -122,15 +123,3 @@ jobs:
             gh release create "$GITHUB_REF_NAME" "${assets[@]}" "${kind[@]}" \
               --title "Tellry $VERSION" --notes-file release-notes.md --verify-tag
           fi
-
-  cws:
-    needs: [build, publish]
-    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.build.outputs.experimental != 'true'
-    uses: ./.github/workflows/cws-publish.yml
-    with:
-      tag: ${{ github.ref_name }}
-      mode: publish
-    secrets: inherit
-    permissions:
-      contents: read
-      attestations: read

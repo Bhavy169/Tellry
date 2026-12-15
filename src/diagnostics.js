@@ -12,11 +12,12 @@
 //   addresses, page text, saved-server names or ids, file paths, or settings typed in by hand.
 
 import { ENGINES } from './settings.js';
+import { SERVER_GUIDANCE } from './server-transport.js';
 
 /** Every category a problem can fall into. */
 export const ERROR_CATEGORIES = [
   'keys-locked', 'keys-unreadable', 'key-missing', 'key-rejected', 'out-of-credit', 'rate-limited',
-  'offline', 'unreachable', 'timed-out', 'service-error', 'bad-request', 'voice-blend', 'voice-unavailable',
+  'offline', 'unreachable', 'timed-out', 'service-error', 'bad-request', 'server-address', 'voice-blend', 'voice-unavailable',
   'playback', 'no-text', 'kindle', 'google-docs', 'ocr', 'disconnected', 'budget-reached', 'budget-unavailable', 'unknown',
 ];
 
@@ -35,6 +36,7 @@ const CODES = {
   timeout: 'timed-out',
   'bad-response': 'service-error',
   'bad-request': 'bad-request',
+  'server-address': 'server-address',
   'voice-blend': 'voice-blend', // engines.js: a local server turned down a blend of voices
   'local-voice': 'voice-unavailable',
   playback: 'playback',
@@ -103,7 +105,7 @@ export function freeVoiceFor(engine) {
 // Categories where another voice would help: the trouble is with this voice, not the page.
 const VOICE_TROUBLE = new Set([
   'keys-locked', 'keys-unreadable', 'key-missing', 'key-rejected', 'out-of-credit', 'rate-limited',
-  'offline', 'unreachable', 'timed-out', 'service-error', 'bad-request', 'voice-blend', 'voice-unavailable', 'unknown',
+  'offline', 'unreachable', 'timed-out', 'service-error', 'bad-request', 'server-address', 'voice-blend', 'voice-unavailable', 'unknown',
   'budget-reached', 'budget-unavailable',
 ]);
 
@@ -133,7 +135,9 @@ export function recoveryFor(category, { engine, name = 'the voice', serverCost }
     'out-of-credit': ['error', `${Name} is out of credit`, 'The account has used its credit or reached its limit, so nothing more can be read with it until that changes.', [switchFree, settings(), retry]],
     'rate-limited': ['error', `${Name} is busy`, 'It asked Tellry to slow down. Tellry already tried again; wait a moment, then try once more.', [retry, switchFree]],
     offline: ['error', "You're offline", `${Name} needs the internet. Try again once you're connected, or use a voice that runs on this computer.`, [retry, switchFree]],
-    unreachable: ['error', `Tellry couldn't reach ${name}`, 'Check the internet connection. For your own server, check that it is running and its address is right.', [retry, switchFree, settings()]],
+    'server-address': ['error', 'Check your speech server address', SERVER_GUIDANCE, [voiceSettings('Edit server address'), switchFree]],
+    unreachable: ['error', `Tellry couldn't reach ${name}`, engine === 'localServer'
+      ? 'Check that your server is running and that its address does not redirect.' : 'Check the internet connection.', [retry, switchFree, settings()]],
     'timed-out': ['error', `${Name} didn't answer in time`, 'Tellry waited and tried again. It may be busy or still loading; try again in a moment.', [retry, switchFree, settings()]],
     'service-error': ['error', `${Name} had a problem on its side`, 'This usually passes. Try again in a moment.', [retry, switchFree]],
     'bad-request': ['error', `${Name} couldn't read with these settings`, "It may not offer the chosen voice or model. Check them in Tellry's settings.", [settings('Check voice settings'), switchFree, retry]],

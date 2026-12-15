@@ -1,7 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { originsFor, ENGINE_ORIGINS } from '../src/settings.js';
-import { testSpeech, TEST_SENTENCE } from '../src/engines.js';
+import { synthesize, testSpeech, TEST_SENTENCE } from '../src/engines.js';
+import { loadLocalServerLists } from '../src/voice-lists.js';
+import { canReadWith } from '../src/voice-targets.js';
+import { hasEngineAccess } from '../src/engine-access.js';
+import { createServer } from 'node:http';
 import { startMockServer } from '../scripts/mock-speech-server.mjs';
 
 // --- The access a server needs -------------------------------------------------------------------
@@ -10,9 +14,9 @@ const local = (baseUrl) => ({ engine: 'localServer', localServer: { baseUrl } })
 
 test("a local server needs access to its address's host, on any port", () => {
   assert.deepEqual(originsFor(local('http://localhost:8880/v1')), ['http://localhost/*']);
-  assert.deepEqual(originsFor(local('http://192.168.1.20:8880/v1')), ['http://192.168.1.20/*']);
+  assert.deepEqual(originsFor(local('https://192.168.1.20:8880/v1')), ['https://192.168.1.20/*']);
   assert.deepEqual(originsFor(local('https://tts.example.ts.net/v1/')), ['https://tts.example.ts.net/*']);
-  assert.deepEqual(originsFor(local('http://Mac-Studio.local:8000')), ['http://mac-studio.local/*'], 'host names are lower case');
+  assert.deepEqual(originsFor(local('https://Mac-Studio.local:8000')), ['https://mac-studio.local/*'], 'host names are lower case');
 });
 
 test('an address that is not http:// or https:// asks for no access, rather than an empty list', () => {
@@ -32,6 +36,69 @@ test('other engines need their fixed access, or none', () => {
 // --- The Test button, against a stand-in server ----------------------------------------------------
 
 const fields = (url, overrides = {}) => ({ baseUrl: url, apiKey: '', model: 'kokoro', voice: 'af_heart', ...overrides });
+
+test('custom servers require credential-free HTTPS except on loopback, even with a key and host access', async (t) => {
+  const network = t.mock.method(globalThis, 'fetch', async () => new Response('unexpected'));
+  for (const address of [
+    'http://192.168.1.20:8880/v1', 'http://10.0.0.1', 'http://0.0.0.0', 'http://server.local',
+    'http://localhost.example', 'http://sub.localhost', 'http://127.0.0.1.example', 'http://127.example',
+    'http://[::ffff:127.0.0.1]', 'http://[::]', 'http://[::2]', 'http://128.0.0.1',
+    'http://localhost@remote.test', 'http://canary@localhost', 'https://:canary@server.test/v1',
+    'ftp://localhost/v1', 'not a URL', '//localhost/v1', null,
+  ]) {
+    const server = fields(address, { apiKey: 'synthetic' });
+    const settings = { engine: 'localServer', localServer: server };
+    assert.equal(originsFor(settings), null, address);
+    assert.equal(await hasEngineAccess(settings), false);
+    assert.equal((await canReadWith(settings, { hasAccess: () => true, keyState: () => ({}) })).ok, false);
+    const refusal = (error) => error.code === 'server-address' && !/canary|synthetic/.test(error.message);
+    await assert.rejects(testSpeech(server), refusal, address);
+    await assert.rejects(synthesize(settings, 'Private sample.'), refusal, address);
+    assert.deepEqual(await loadLocalServerLists(server), { voices: [], models: [] });
+  }
+  assert.equal(network.mock.callCount(), 0);
+});
+
+test('every custom server request uses the parsed address, blocks redirects and omits cookies', async (t) => {
+  const sent = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    sent.push({ url, init });
+    return new Response('[]');
+  });
+  for (const base of ['https://tts.test:8443', 'http://localhost', 'http://127.0.0.1', 'http://127.255.255.255:8080', 'http://[::1]:8880']) {
+    const server = fields(` ${base}/v1///?a=b#ignored `, { apiKey: 'synthetic' });
+    const settings = { engine: 'localServer', localServer: server };
+    assert.ok(originsFor(settings));
+    sent.length = 0;
+    await testSpeech(server);
+    await synthesize(settings, 'Sample.');
+    await loadLocalServerLists(server);
+    assert.deepEqual(sent.map(({ url }) => url), ['models', 'audio/speech', 'audio/speech', 'audio/voices', 'models'].map((path) => `${base}/v1/${path}?a=b`));
+    for (const { init } of sent) {
+      assert.equal(init.redirect, 'error');
+      assert.equal(init.credentials, 'omit');
+      assert.equal(init.headers.Authorization, 'Bearer synthetic');
+    }
+  }
+});
+
+test('a loopback 307 never receives a second request with the key or speech, even on the same origin', async (t) => {
+  const paths = [];
+  const mock = createServer((req, res) => {
+    paths.push(req.url);
+    req.resume();
+    if (req.url === '/elsewhere') res.writeHead(200);
+    else res.writeHead(307, { Location: '/elsewhere' });
+    res.end('[]');
+  });
+  await new Promise((resolve, reject) => mock.once('error', reject).listen(0, '127.0.0.1', resolve));
+  t.after(() => mock.close());
+  const server = fields(`http://127.0.0.1:${mock.address().port}/v1`, { apiKey: 'synthetic' });
+  await assert.rejects(testSpeech(server), /redirect/);
+  await assert.rejects(synthesize({ engine: 'localServer', localServer: server }, 'Sample.', { singleAttempt: true }), /redirect/);
+  assert.deepEqual(await loadLocalServerLists(server), { voices: [], models: [] });
+  assert.deepEqual(paths.sort(), ['/v1/audio/speech', '/v1/audio/voices', '/v1/models', '/v1/models']);
+});
 
 test('a working server: reached, then speaks the test sentence once with the model and voice', async () => {
   const mock = await startMockServer();

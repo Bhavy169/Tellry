@@ -67,6 +67,19 @@ test('a key-free server can finish while a keyed server cannot silently switch a
   await assert.rejects(keyed.check, { code: 'stale-quote' });
 });
 
+test('exports refuse unsafe saved addresses at quote time and before authorizing a new clip', async () => {
+  const run = await job('localServer');
+  run.deps.hydrate = () => assert.fail('no key lookup');
+  for (const url of ['http://192.168.1.7/v1', 'https://user:canary@server.test/v1']) {
+    run.settings.localServer.baseUrl = url;
+    const quote = quoteExport(run.settings, ['Sample.']);
+    assert.equal(quote.supported, false);
+    assert.equal(quote.code, 'server-address');
+    assert.doesNotMatch(quote.reason, /canary/);
+    await assert.rejects(run.check, { code: 'server-address' });
+  }
+});
+
 test('each export provider gets at most one attempt when it refuses a request', async (t) => {
   let calls = 0;
   t.mock.method(globalThis, 'fetch', async () => { calls++; return new Response('Busy', { status: 429 }); });

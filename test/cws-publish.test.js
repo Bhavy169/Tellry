@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { makeZip } from './helpers/zip-fixture.js';
 import {
   API_BASE,
@@ -30,6 +31,39 @@ const FAKE_ZIP = makeZip([{ name: 'manifest.json', data: JSON.stringify({ manife
 const jsonResponse = (body, status = 200) => new Response(JSON.stringify(body), {
   status,
   headers: { 'content-type': 'application/json' },
+});
+
+test('tag releases stay separate from manual, status-first store submissions', () => {
+  const workflow = name => readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+  const release = workflow('release');
+  assert.match(release, /gh release create/);
+  assert.doesNotMatch(release, /cws[-_]|chrome-web-store|secrets:\s*inherit/i);
+  const store = workflow('cws-publish');
+  const triggers = store.split('\non:\n')[1].split('\npermissions:')[0];
+  assert.deepEqual([...triggers.matchAll(/^  ([\w-]+):/gm)].map(m => m[1]), ['workflow_dispatch']);
+  assert.match(triggers, /mode:\n(?:        .*\n)*?        default: status\n/);
+  assert.match(store, /id: package\n +if: inputs.mode != 'status'/);
+  assert.doesNotMatch(store, /gh release view --json tagName/);
+  assert.match(store, /if \[\[ ! "\$TAG" =~ \^v/);
+  assert.match(store, /sha256sum "\$ZIP"/);
+  assert.match(store, /gh attestation verify[\s\S]*--signer-workflow .*release\.yml" --source-ref "refs\/tags\/\$TAG"/);
+  assert.match(store, /--expected-version "\$\{RELEASE_TAG#v\}"/);
+});
+
+test('status only fetches status even when a review is pending and replacement was requested', async () => {
+  const requests = [];
+  const result = await deployExtension({
+    mode: 'status', publisherId: PUB_ID, itemId: ITEM_ID, cancelPending: true,
+    auth: { accessToken: 'tok' }, log() {},
+    fetchImpl: async (url, { method }) => {
+      requests.push([method, url]);
+      return jsonResponse({ submittedItemRevisionStatus: { state: 'PENDING_REVIEW' } });
+    },
+  });
+  assert.deepEqual(requests, [['GET', `${API_BASE}/v2/publishers/${PUB_ID}/items/${ITEM_ID}:fetchStatus`]]);
+  assert.equal(result.cancelled, false);
+  assert.equal(result.upload, null);
+  assert.equal(result.published, null);
 });
 
 test('validateTarget enforces publisherId and 32-char a-p itemId', () => {

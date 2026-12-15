@@ -1,5 +1,6 @@
 import { budgetOn, withinBudget } from './spending.js';
 import { serverCost } from './local-profiles.js';
+import { serverRefusal } from './server-transport.js';
 import { priceEntryInForce } from './cost.js';
 import { contentId } from './export-quote.js';
 import { ENGINES, speechFields } from './settings.js';
@@ -41,6 +42,8 @@ export async function authorizeClip(receipt, {
   forSynthesis = true, checkBudget, countUsage, pendingUsage = [],
 }) {
   const settings = await getSettings();
+  const blocked = serverRefusal(settings);
+  if (blocked) throw failure(blocked.code, blocked.error);
   if (receipt.voice !== contentId(settings, []) || receipt.engine !== settings.engine) {
     throw failure('stale-quote', 'The voice or saved server changed during the export.');
   }

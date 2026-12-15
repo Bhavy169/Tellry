@@ -14,6 +14,8 @@ import { openVoicePicker, serverListKey } from './voice-picker.js';
 import {
   describeVoice, applyChoice, loadElevenLabsVoices, loadOpenRouterModels, loadSystemVoices, loadLocalServerLists,
 } from './voice-lists.js';
+import { serverRefusal } from './server-transport.js';
+import { isMessageHost } from './message-hosts.js';
 import { CLOUD_ENGINES, ENGINE_NAMES } from './engine-info.js';
 import { requestEngineAccess, hasEngineAccess, serviceName } from './engine-access.js';
 import { switchProfile, syncProfiles, updateActiveProfile, profileLabel } from './local-profiles.js';
@@ -83,6 +85,7 @@ function setStatus(text, isError = false) {
 
 /** Shows what went wrong, with buttons for what can be done about it: [{ label, run, primary }]. */
 function showNotice(text, actions = []) {
+  delete $('#notice').dataset.invalidServer;
   $('#notice').hidden = false;
   $('#notice-icon').innerHTML = icon('warn');
   $('#notice-text').textContent = text;
@@ -182,6 +185,7 @@ async function startOnPage(mode) {
   }
   const eff = effectiveSettings();
   const engine = eff.engine;
+  if (showServerProblem()) return;
   // A voice that needs a locked key can't read. (A local server without a key reads as usual.)
   if (unlock?.isLocked() && unlockHelps(unlock.status())) {
     setStatus('Unlock your API keys to read with this voice.', true);
@@ -223,7 +227,25 @@ async function startOnPage(mode) {
   window.close();
 }
 
+// A permission grant cannot fix an invalid address. Keep the saved server editable.
+function showServerProblem() {
+  const blocked = serverRefusal(effectiveSettings());
+  if (!blocked) {
+    if ($('#notice').dataset.invalidServer) {
+      delete $('#notice').dataset.invalidServer;
+      clearNotice();
+    }
+    return false;
+  }
+  if (!$('#notice').dataset.invalidServer || $('#notice').hidden || $('#notice-text').textContent !== blocked.error) {
+    showNotice(blocked.error, [{ label: 'Edit server in Settings', primary: true, run: () => openSettings('voices') }]);
+    $('#notice').dataset.invalidServer = 'true';
+  }
+  return true;
+}
+
 function showAccessNotice(message, retry) {
+  if (showServerProblem()) return;
   showNotice(message, [{
     label: 'Allow access',
     primary: true,
@@ -259,8 +281,30 @@ async function checkVoiceReady() {
 
 // --- Voice, saved server and speed ---
 
+// A reminder before Read, using the site's voice rather than the global default.
+// The default system voice can change outside Tellry, so never promise it is offline.
+function messagePrivacy({ engine, fallbacks }) {
+  if (!isMessageHost(currentHost)) return '';
+  if (engine === 'openrouter') return 'OpenRouter and the model provider receive the message text you play.';
+  if (CLOUD_ENGINES.has(engine)) return ENGINE_NAMES[engine] + ' receives the message text you play.';
+  if (engine === 'localServer') return 'Your speech server receives the message text you play.';
+  if (engine === 'system') return 'Online system voices send message text to their provider.';
+  if (fallbacks?.some((voice) => CLOUD_ENGINES.has(voice.engine) || voice.engine === 'localServer')) {
+    return 'If a server or cloud backup voice takes over, it receives the message text.';
+  }
+  return '';
+}
+
 function renderVoice() {
-  const about = describeVoice(effectiveSettings(), currentSources());
+  const eff = effectiveSettings();
+  const privacy = $('#message-privacy');
+  privacy.textContent = messagePrivacy(eff);
+  privacy.hidden = !privacy.textContent;
+  for (const button of [$('#read'), $('#read-page'), $('#pick')]) {
+    if (privacy.hidden) button.removeAttribute('aria-describedby');
+    else button.setAttribute('aria-describedby', privacy.id);
+  }
+  const about = describeVoice(eff, currentSources());
   $('#voice-icon').innerHTML = icon(about.icon);
   $('#voice-name').textContent = about.name;
   $('#voice-detail').textContent = about.detail;
@@ -359,6 +403,7 @@ function render() {
   unlock?.render(); // whether the voice in use needs the keys unlocked
   renderVoice();
   renderServer();
+  showServerProblem();
   renderRate();
   renderSiteBar();
   renderSleepBar();
@@ -497,7 +542,7 @@ function setUpPageTools() {
     ocrRegion.disabled = !canRead(activeTab);
     ocrRegion.title = ocrRegion.disabled
       ? "Chrome doesn't let extensions read this page."
-      : 'Drag to select an area on this page and read its text aloud offline';
+      : 'Recognise text on this computer and read it with your selected voice';
     ocrRegion.addEventListener('click', async () => {
       ocrRegion.disabled = true;
       setStatus('Select a region on the page…');
