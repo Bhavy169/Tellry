@@ -131,7 +131,9 @@ a small Piper voice needs about as much as Kokoro. Kokoro and Supertonic use Web
 ### Reading
 
 - **Side panel.** Open it from the popup or right-click menu. Click a sentence, find a phrase anywhere in the loaded reading or jump to a heading, EPUB chapter or PDF page. The transcript follows playback through long books. Time left and 10, 15 or 30 second jumps are estimates at your current speed. System voices jump to sentence boundaries.
-- **Library.** Choose Save or add a named Bookmark with an optional note during a full reading. Under Library, choose Saved items, Favourites, Unfinished or Completed. Continue listening still shows recent positions. To use a bookmark, start reading the same item and press the bookmark name. Reopen local files yourself or paste the same text with its original title. Tellry keeps up to 200 saved items and 500 bookmarks on this device, outside sync and backups. A selection, screen capture or Kindle page cannot be bookmarked.
+- **Library.** Choose Save or add a named Bookmark during a full reading. Open Library → Saved items to see progress and estimated time left, group items into collections or search titles, bookmarks and notes. Choose Resume or a bookmark to reopen a saved read. If a page needs access or the passage has changed, check it and use the toolbar. Selections, screen captures and Kindle pages cannot be bookmarked.
+- **Keep offline.** In Reader view you can choose to save the extracted text of a local document or paste in this Chrome profile. You can remove the copy under Manage item without losing bookmarks. Otherwise, reopen the file yourself or paste the same text with its original title. Your chosen voice still receives the text. Use a downloaded in-browser voice to listen offline.
+- **Back up library.** The library holds up to 200 items and 500 bookmarks outside settings backups and sync. The separate plain-text JSON download can contain private titles, addresses, progress and notes. It excludes offline text. Restore adds new items only from a trusted library file up to 2 MiB.
 - **End of chapter.** The sleep timer pauses before the next heading, chapter or PDF page. Without a recognised break it pauses at the end of the loaded reading.
 - **Follow words as they are spoken.** In Display, turn on word highlighting, choose colours, dim the surrounding text or add a reading ruler. Timing accuracy depends on the voice. Word highlighting, dimming and the ruler apply to page text; Kindle and Google Docs show a sentence highlight overlay on the page.
 - **Theme colour.** In Display, choose green, teal, blue, purple, pink or graphite for Tellry's own controls, the player and the toolbar icon. The highlight colours are a separate choice.
@@ -183,7 +185,7 @@ a small Piper voice needs about as much as Kokoro. Kokoro and Supertonic use Web
 
 ## Install
 
-Tellry 3.1.2 requires Chrome 147 or newer.
+Tellry 3.5.0 requires Chrome 147 or newer.
 
 Install [Tellry from the Chrome Web Store](https://chromewebstore.google.com/detail/oldghehkhfmajhkcldgidjecopckgjdl)
 or load it as an unpacked extension using the steps below. Either download a release, which needs nothing else, or build it yourself. The voices

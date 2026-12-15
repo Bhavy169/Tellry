@@ -11,7 +11,7 @@ const executable = process.argv.includes('--install')
   ? (await install({ browser: Browser.CHROME, buildId: PUPPETEER_REVISIONS.chrome,
       cacheDir: join(tmpdir(), 'tellry-chrome') })).executablePath
   : chromePath();
-for (const name of ['local-playback', 'chat-highlighting', 'google-docs', 'reader-pdf', 'engine-access', 'offline', 'listening']) {
+for (const name of ['local-playback', 'chat-highlighting', 'google-docs', 'reader-pdf', 'engine-access', 'offline', 'listening', 'library']) {
   console.log(`\nTesting ${name}`);
   const result = spawnSync(process.execPath, [`scripts/smoke-${name}.mjs`, 'dist'], {
     stdio: 'inherit', timeout: 180000, env: { ...process.env, CHROME_FOR_TESTING: executable },

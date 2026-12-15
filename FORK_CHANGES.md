@@ -11,6 +11,11 @@ The OpenAI and Gemini changes were checked against the providers' documentation 
 2026. The automated tests use synthetic data. [Cloud verification limits](#not-verified)
 describes which behaviours still need a real account.
 
+## Saved reading in 3.5.0
+
+- The Library can reopen a saved address with existing site access or load an explicitly kept Reader document. The active page and saved sentence are checked before playback. Collections, progress and time remaining travel in a separate JSON backup with bookmark metadata.
+- Reader stores optional copies in extension IndexedDB, separately from library metadata. Removing the item deletes the saved text. A user can also delete just the text. Neither sync nor settings backups carry the library.
+
 ## Long-form listening in 3.4.0
 
 - The reading tab keeps the loaded text and answers side panel searches in batches of 40. Session storage holds a moving window of up to 480 sentences under the existing 250 KiB limit. An identifier binds jumps to the current reading.

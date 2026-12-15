@@ -4,7 +4,13 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
-## 3.4.0 (unreleased)
+## 3.5.0 (unreleased)
+
+- **Pick up a saved read.** Resume from the Library or open a bookmark directly. See progress and estimated time left at your last listening speed. Tellry checks the saved sentence before speaking and still needs access to a saved website.
+- **Keep a document offline.** In Reader view, you can choose to keep the extracted text from a local file or paste on this device. Remove the copy at any time without losing bookmarks. For offline speech, use a downloaded voice.
+- **Organise your library.** Group saved items into collections and search titles, bookmark names and notes. A separate library backup includes this information and reading progress. It excludes document text and leaves existing items alone when restored.
+
+### Also included from 3.4.0
 
 - **Find your place in a long read.** The side panel follows playback beyond the first 2,000 sentences. Search the loaded text or jump to a heading, EPUB chapter or PDF page. The sleep timer can pause at the next chapter break.
 - **Listen at your pace.** See estimated elapsed time, time left and percentage read. Jump back or forward by about 10, 15 or 30 seconds.

@@ -12,7 +12,7 @@ import { READER_TRANSCRIPT_KEY, normalizeTranscript } from './transcript-store.j
 import { errorCode, freeVoiceFor } from './diagnostics.js';
 import { createPlacementStore, siteKey } from './player-placement.js';
 import { writePosition } from './positions.js';
-import { libraryProgress } from './library.js';
+import { progressWriter, libraryItems, libraryLink } from './library.js';
 import { geminiLibrary, geminiPersonalVoices, isCatalogVoice, GEMINI_LIBRARY_KEY, GEMINI_PERSONAL_KEY } from './gemini-voices.js';
 import { PREVIEW_TEXT, previewTier, previewDecision, previewPrefs, safeSampleUrl } from './previews.js';
 import { targetSettings, canReadWith, voiceTarget, voiceIdentity } from './voice-targets.js';
@@ -459,6 +459,7 @@ chrome.runtime.onConnect.addListener((port) => {
 // --- Usage (see usage.js) -----------------------------------------------------------------------
 
 // Only the offscreen document reports clips: it has no storage of its own.
+const libraryProgress = progressWriter(chrome.storage.local, chrome.storage.onChanged);
 const fromOffscreen = (sender) => !sender.tab && sender.id === chrome.runtime.id && sender.url === chrome.runtime.getURL('offscreen.html');
 
 // The prices in models.json "cost", read once per run of the worker. If they can't be read, clips
@@ -800,7 +801,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'write-position') {
     if (!sender.tab || sender.tab.incognito || sender.frameId > 0 || typeof msg.key !== 'string' || !msg.key) return;
     const progress = typeof msg.completed === 'boolean'
-      ? libraryProgress(chrome.storage.local, msg.key, msg.completed).catch(() => {}) : null;
+      ? libraryProgress(msg.key, msg.completed, msg.entry && msg.place &&
+          { ...msg.place, index: msg.entry.index, sentence: msg.entry.sentence }).catch(() => {}) : null;
     Promise.all([writePosition(chrome.storage.local, msg.key, msg.entry), progress])
       .then(([changed]) => sendResponse({ changed }), () => sendResponse({ changed: false }));
     return true;
@@ -925,6 +927,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (msg.type === 'start-reading' && isNarroPage(sender)) {
     startReading(msg.tabId, msg.mode).then(sendResponse, (e) => sendResponse({ error: e.message }));
+    return true;
+  }
+  if (msg.type === 'library-read' && sender.url === chrome.runtime.getURL('sidepanel.html')) {
+    readSavedItem(msg).then(sendResponse, e => sendResponse({ error: e.message }));
     return true;
   }
   // The popup's "Read screen region (OCR)" button: Tellry's own pages only.
@@ -1183,6 +1189,22 @@ async function haltPreview(interrupted = false) {
 }
 
 // --- Entry points: popup, keyboard shortcuts, context menu --------------------------------------
+
+async function readSavedItem({ tabId, id, markId }) {
+  const item = (await libraryItems(chrome.storage.local)).find(entry => entry.id === id);
+  const expectedUrl = item?.offline ? chrome.runtime.getURL('reader.html?library=' + id) : libraryLink(item?.url);
+  const tab = await chrome.tabs.get(tabId);
+  if (!expectedUrl || !tab.active || tab.incognito || tab.pendingUrl || tab.url !== expectedUrl) {
+    return { error: 'Check the opened page. Use the Tellry toolbar button if the site needs access.' };
+  }
+  const mark = markId && item.marks.find(m => m.id === markId);
+  if (markId && !mark) return { error: 'That bookmark was removed.' };
+  const page = await ensureContent(tabId);
+  if (!page?.pong || page.pdf || page.url !== expectedUrl) return { error: 'Open this document with Tellry to read it.' };
+  const target = mark || (!item.completed && item.anchor);
+  return chrome.tabs.sendMessage(tabId, { type: 'control', action: 'library', expectedUrl, fromStart: item.completed && !mark,
+    anchor: target ? { index: target.index, sentence: target.sentence } : null }, { frameId: 0 });
+}
 
 async function activateChat(tab) {
   if (!tab?.url?.startsWith('https://') || tab.incognito) return;

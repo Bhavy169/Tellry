@@ -1,4 +1,4 @@
-# Tellry 3.1.2 reviewer notes
+# Tellry 3.5.0 reviewer notes
 
 Tellry reads text aloud. No account, API key or paid service is needed for the main test.
 
@@ -6,6 +6,8 @@ Tellry reads text aloud. No account, API key or paid service is needed for the m
 2. Check sentence highlighting, pause and resume. Open the side panel and click a sentence to seek. Stop, select a passage, then right-click and choose **Read selection aloud**.
 3. Right-click the article, choose **Read screen region (OCR)** and drag over visible text. Tellry captures the visible tab, crops the region and recognises text locally. The selected voice reads the result. The screenshot stays on the device.
 4. Choose **Add page to reading queue** from the context menu. Tellry requests site access as needed to read queued pages in the background. Opening a linked PDF in Reader view may also request access to its site.
+
+5. In Reader view paste a short sample. Choose **Keep offline** and review the confirmation before saving. In the side panel choose **Library → Saved items**, then resume the sample. Under **Manage item**, remove the offline copy and then the item. This uses local extension storage and requires no site access. Library backup is a separate, optional JSON download that excludes the saved document text.
 
 ## Optional features
 

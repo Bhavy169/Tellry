@@ -10,12 +10,38 @@ import { isOpenerSearch, parseOpenerParams } from './reader-files.js';
 import { setUpPdf } from './reader-pdf.js';
 import { READER_STATE_KEY } from './reader-state.js';
 import { followAccent } from './accent.js';
+import { keepCopy, loadCopy } from './library-copies.js';
+import { LIBRARY_KEY, libraryId, libraryItems } from './library.js';
 
 const $ = (selector) => document.querySelector(selector);
 const article = $('#reader-article');
 const status = $('#reader-status');
 const read = $('#reader-read');
 const original = $('#reader-original');
+const keep = $('#reader-keep');
+let localCopy;
+function copyState(items) {
+  if (!localCopy) return;
+  const stored = items?.some(item => item.id === localCopy.id && item.offline);
+  keep.textContent = stored ? 'Kept offline' : 'Keep offline';
+  keep.disabled = !!stored;
+  keep.hidden = false;
+}
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes[LIBRARY_KEY]) copyState(changes[LIBRARY_KEY].newValue);
+});
+keep.onclick = async () => {
+  const copy = localCopy;
+  if (!copy || !confirm('Keep ' + (copy.doc.truncated ? 'only the displayed first part of ' : '') +
+      'this document offline? Tellry saves the displayed text and title in this Chrome profile until removed in Library. It does not save the original file or sync the text. Reading with a cloud or server voice still sends text to that service.')) return;
+  keep.disabled = true;
+  try {
+    await keepCopy(chrome.storage.local, copy.doc, copy.heading);
+    if (localCopy === copy) say('Saved on this device. Open Library → Saved items in the Tellry side panel to read or remove it.');
+  } catch (e) {
+    if (localCopy === copy) { keep.disabled = false; say('Could not keep the text offline. ' + e.message); }
+  }
+};
 const size = $('#reader-size');
 const spacing = $('#reader-spacing');
 const letters = $('#reader-letters');
@@ -131,6 +157,23 @@ const loading = (on) => document.documentElement.toggleAttribute('data-narro-loa
  * address (a file chosen from this computer).
  */
 async function show(doc, { source = '', heading = true } = {}) {
+  localCopy = null;
+  keep.hidden = true;
+  read.disabled = true;
+  // Finish asynchronous lookups before displaying the article. This keeps
+  // the file picker, document identity and controls in step with the text.
+  const [session, tab, contentKey, legacy] = await Promise.all([
+    chrome.storage.session.get(READER_STATE_KEY), thisTab,
+    doc.url ? null : localDocId(doc), doc.url ? null : legacyLocalDocId(doc),
+  ]);
+  if (!doc.url && !chrome.extension?.inIncognitoContext && !tab?.incognito &&
+      (openerPage || new URLSearchParams(location.search).has('library'))) {
+    const [id, items] = await Promise.all([
+      libraryId('reader:' + contentKey), libraryItems(chrome.storage.local).catch(() => []),
+    ]);
+    localCopy = { doc, heading, id };
+    copyState(items);
+  }
   // The text's language (for its voice, words and sentences), before anything reads it.
   if (doc.lang) document.documentElement.lang = doc.lang;
   else document.documentElement.removeAttribute('lang');
@@ -153,18 +196,23 @@ async function show(doc, { source = '', heading = true } = {}) {
   } else {
     // Derive a stable content-based position key so unrelated pasted or local files at ?open
     // never collide on the same saved reading position.
-    const [contentKey, legacy] = await Promise.all([localDocId(doc), legacyLocalDocId(doc)]);
     document.documentElement.dataset.narroDocKey = `reader:${contentKey}`;
     if (legacy) document.documentElement.dataset.narroLegacyDocKey = `reader:${legacy}`;
     where.textContent = source;
     where.title = source;
   }
   read.disabled = false;
-  showState((await chrome.storage.session.get(READER_STATE_KEY))[READER_STATE_KEY]);
+  showState(session[READER_STATE_KEY]);
 }
 
 async function load() {
   const params = new URLSearchParams(location.search);
+  if (params.has('library')) {
+    if ((await thisTab)?.incognito) return say('Open saved documents in a regular window.');
+    const copy = await loadCopy(chrome.storage.local, params.get('library'));
+    if (!copy) return say('This offline copy is unavailable. Remove the copy in Library and open the original document to save it again.');
+    return show(copy.doc, { source: 'Offline copy', heading: copy.heading });
+  }
   const problem = params.get('problem');
   if (problem && Object.hasOwn(PROBLEMS, problem)) return say(PROBLEMS[problem]);
   // A file, PDF, or pasted text: opened in this page (reader-pdf.js, reader-files.js).

@@ -1,7 +1,7 @@
 import { withLock } from './locks.js';
 
 // Saved explicitly, separate from automatic Recent positions. Never persist the
-// transcript, file bytes or even excerpts as default names for bookmarks.
+// transcript, file bytes or excerpts here. Optional Reader text lives in IndexedDB.
 export const LIBRARY_KEY = 'listeningLibrary';
 export async function libraryId(key) {
   const data = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
@@ -29,17 +29,51 @@ export function editLibrary(storage, id, action, data = {}) {
     if (!item) {
       if (action !== 'save' && (action !== 'bookmark' || data.markId)) return false;
       if (items.length >= 200) throw new Error('The library is full. Remove a saved item to add another.');
-      item = { id, title: String(data.title || 'Untitled').slice(0, 200), url: libraryLink(data.url),
+      item = { id, title: String(data.title || '').trim().slice(0, 200) || 'Untitled', url: libraryLink(data.url),
         favourite: false, completed: false, marks: [] };
       items.push(item);
     }
     switch (action) {
       case 'save': break;
-      case 'remove': items.splice(items.indexOf(item), 1); break;
+      case 'keep': {
+        if (item.url) throw new Error('Only imported documents can be kept offline.');
+        // Reserve a visible, removable slot before keeping any text. Even if
+        // the tab closes mid-write the entry can still be removed or repaired.
+        const kept = item.offline;
+        item.offline = true;
+        await storage.set({ [LIBRARY_KEY]: items });
+        try { await data.write(); }
+        catch (error) {
+          if (!kept) {
+            delete item.offline;
+            await storage.set({ [LIBRARY_KEY]: items });
+          }
+          throw error;
+        }
+        return true;
+      }
+      case 'discard':
+      case 'remove':
+        if (item.offline) await data.erase(id);
+        delete item.offline;
+        if (action === 'remove') items.splice(items.indexOf(item), 1);
+        break;
+      case 'collection':
+        item.collection = String(data.collection || '').trim().slice(0, 60);
+        if (!item.collection) delete item.collection;
+        break;
       case 'favourite': item.favourite = !item.favourite; break;
       case 'completed':
-        if (item.completed === !!data.value) return false;
+        if (item.completed === !!data.value && !data.entry) return false;
         item.completed = !!data.value;
+        if (item.completed) {
+          item.progress = 1;
+          item.remaining = 0;
+          delete item.anchor;
+        } else if (!data.entry && item.progress === 1) {
+          delete item.remaining;
+          delete item.progress;
+        }
         break;
       case 'unmark':
         item.marks = item.marks.filter(mark => mark.id !== data.markId);
@@ -62,6 +96,16 @@ export function editLibrary(storage, id, action, data = {}) {
       }
       default: throw new Error('Unknown library change.');
     }
+    const entry = data.entry;
+    if (entry && !item.completed && Number.isInteger(entry.index) && entry.index >= 0 &&
+        /^[a-z0-9]{1,12}$/.test(entry.sentence) && Number.isFinite(entry.progress) &&
+        entry.progress >= 0 && entry.progress < 1 && Number.isInteger(entry.remaining) && entry.remaining >= 0) {
+      if (action === 'completed' && item.anchor?.index === entry.index &&
+          item.anchor.sentence === entry.sentence && item.remaining === entry.remaining) return false;
+      item.anchor = { index: entry.index, sentence: entry.sentence };
+      item.progress = entry.progress;
+      item.remaining = Math.min(entry.remaining, 1e9);
+    }
     item.updated = Date.now();
     await storage.set({ [LIBRARY_KEY]: items.sort((a, b) => b.updated - a.updated) });
     return true;
@@ -69,9 +113,36 @@ export function editLibrary(storage, id, action, data = {}) {
 }
 
 // Only an explicitly saved item changes state on completion or a new reading.
-export function libraryProgress(storage, key, completed) {
+export function libraryProgress(storage, key, completed, entry, isSaved = () => true) {
   return withLock('tellry-library-progress', async () => {
     const id = await libraryId(key);
-    return editLibrary(storage, id, 'completed', { value: completed });
+    if (!await isSaved(id)) return false;
+    return editLibrary(storage, id, 'completed', { value: completed, entry });
   });
+}
+
+// In the service worker, avoid loading the whole library for every position
+// update on an unsaved page. Never cache titles, addresses or notes here.
+export function progressWriter(storage, changes) {
+  let ids;
+  const index = items => new Set(Array.isArray(items) ? items.map(item => item?.id) : []);
+  changes.addListener((delta, area) => {
+    if (area === 'local' && delta[LIBRARY_KEY]) ids = index(delta[LIBRARY_KEY].newValue);
+  });
+  async function isSaved(id) {
+    if (!ids) {
+      const items = await libraryItems(storage);
+      ids ??= index(items);
+    }
+    return ids.has(id);
+  }
+  return (key, completed, entry) => libraryProgress(storage, key, completed, entry, isSaved);
+}
+
+export function matchesLibrary(item, view, collection, query) {
+  if (view === 'favourites' && !item.favourite || view === 'completed' && !item.completed ||
+      view === 'unfinished' && item.completed || collection && item.collection !== collection) return false;
+  const term = query.trim().toLowerCase();
+  const matches = text => text?.toLowerCase().includes(term);
+  return !term || matches(item.title) || matches(item.collection) || item.marks.some(m => matches(m.name) || matches(m.note));
 }
