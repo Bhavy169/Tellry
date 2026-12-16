@@ -4,7 +4,7 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
-## 4.0.0 (unreleased)
+## 4.0.0 (16 December 2026)
 
 - **Find a setting.** Press / in Settings, search by name or topic and press Enter to jump there. Arrow keys move through results.
 - **Focus on the text.** Reader view can hide secondary controls while keeping playback and Exit focus mode available. Press Escape to return. A keyboard skip button goes straight to the article.
