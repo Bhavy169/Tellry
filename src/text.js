@@ -499,7 +499,7 @@ function isSkipped(el, cache, options = {}) {
   const tag = el.tagName.toUpperCase();
   if (tag === 'IFRAME') {
     if (!options.includeIframes || !isReadableIframe(el)) skip = true;
-  } else if (SKIP_TAGS.has(tag) && !(tag === 'PRE' && options.includeCode) && !(tag === 'SUP' && options.includeCitations)) {
+  } else if (SKIP_TAGS.has(tag) && !(tag === 'MATH' && options.includeMath) && !(tag === 'PRE' && options.includeCode) && !(tag === 'SUP' && options.includeCitations)) {
     skip = true;
   }
   if (!skip) {
@@ -818,6 +818,7 @@ export function sentencesOf(blocks, { lang = 'en', skipIncompleteLast = true, la
   const sentences = [];
   blocks.forEach((block, blockIndex) => {
     const fallbackDoc = block.doc ?? block.el?.ownerDocument;
+    let speechLabel = block.speechLabel;
     for (let { start, end } of splitSentences(block.text, lang)) {
       // Trim whitespace so the highlight hugs the words.
       while (start < end && /\s/.test(block.text[start])) start++;
@@ -833,7 +834,9 @@ export function sentencesOf(blocks, { lang = 'en', skipIncompleteLast = true, la
       const range = doc.createRange();
       range.setStart(a.node, a.offset);
       range.setEnd(b.node, b.offset);
-      sentences.push({ text, range, blockIndex, el: block.el, root: block.root ?? null, key: block.key ?? null, read, anchor: anchorOf(range) });
+      sentences.push({ text, range, blockIndex, el: block.el, root: block.root ?? null, key: block.key ?? null, read, anchor: anchorOf(range),
+        ...(speechLabel && { speechLabel }) });
+      speechLabel = null;
     }
   });
 

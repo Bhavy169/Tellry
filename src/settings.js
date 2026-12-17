@@ -21,6 +21,11 @@ export const DEFAULT_SETTINGS = {
   skipIncompleteLast: true,
   autoScroll: true,
   rewindOnResume: false,
+  tableLabels: false,
+  skipNotes: false,
+  skipRepeatedHeaders: false,
+  readCodeBlocks: false,
+  readMath: false,
   switchLanguages: false, // local only, affects voice model downloads
   // Follow the voice word by word. Voices that can send word timings are asked for them (ElevenLabs
   // through its timestamped endpoint); others' are estimated. Off: no voice is asked.

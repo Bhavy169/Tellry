@@ -137,6 +137,7 @@ a small Piper voice needs about as much as Kokoro. Kokoro and Supertonic use Web
 - **PDF layout.** For PDFs with text, review the column order and skip repeated margins, small-print footnotes, bracketed citations or a reference section. These are estimates. Use Restore original if text goes missing. Applying changes stops playback and rebuilds the text for this view. Scans and very large layouts may have no layout controls.
 
 - **Multilingual reading.** In Settings → Reading, enable switching and save a Kitten TTS 2 Mini voice and pronunciation dictionary per language. Tellry follows paragraph language tags, then checks the text locally and falls back to the document language for uncertain results. Unsupported languages use English. This mode overrides your usual playback voice and document voice, with no external speech fallback. Downloads can occur on first use unless Strict offline is enabled. Separate chat speakers, automatic replies and MP3 exports keep their usual behaviour.
+- **Article content.** In Settings → Reading, tell Tellry to speak row and column labels for simple HTML tables, skip marked footnotes and references, or skip repeated headings after the first occurrence. You can also include code blocks and readable formula text. These choices affect automatic web article reading, Reader view imports and page exports. Chat and PDF controls remain separate.
 - **Long readings.** Tellry recognises standalone chapter labels as well as headings. Long text without headings is split into roughly ten-minute parts at paragraph breaks. The side panel estimates time left in the chapter and document. In Save as audio, choose one chapter for a fresh quote and a numbered MP3. You can enable a five-second rewind when reopening a saved reading. System voices resume at a sentence boundary.
 - **Document preferences.** In Reader view, save a voice, speed and pronunciation rules just for that document. These choices stay on this device and apply to playback in Reader view. Save as audio uses your regular voice and rules.
 - **Side panel.** Open it from the popup or right-click menu. Click a sentence, find a phrase anywhere in the loaded reading or jump to a heading, EPUB chapter or PDF page. The transcript follows playback through long books. Time left and 10, 15 or 30 second jumps are estimates at your current speed. System voices jump to sentence boundaries.
@@ -197,7 +198,7 @@ a small Piper voice needs about as much as Kokoro. Kokoro and Supertonic use Web
 
 ## Install
 
-Tellry 4.2.0 requires Chrome 147 or newer.
+Tellry 4.3.0 requires Chrome 147 or newer.
 
 Install [Tellry from the Chrome Web Store](https://chromewebstore.google.com/detail/oldghehkhfmajhkcldgidjecopckgjdl)
 or load it as an unpacked extension using the steps below. Either download a release, which needs nothing else, or build it yourself. The voices

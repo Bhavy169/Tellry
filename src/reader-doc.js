@@ -37,7 +37,7 @@ export function readerBlocks(blocks) {
   let chars = 0;
   let truncated = false;
   for (const block of blocks) {
-    const text = clean(block.text);
+    const text = clean(block.speechLabel ? block.speechLabel + ': ' + block.text : block.text);
     if (!LETTER.test(text)) continue;
     if (out.length >= MAX_READER_BLOCKS || chars + text.length > MAX_READER_CHARS) {
       truncated = true;

@@ -608,7 +608,7 @@ function main() {
   // The page's own text (reading-scope.js: a chat's messages, or the article), as the reading list.
   // On a chat, only the end of its last message is checked for a sentence still being written.
   function pageSentences(settings, prefs, mode) {
-    const scope = mode ? chatScope(document, chat, prefs, mode) : automaticText(document, location, prefs);
+    const scope = mode ? chatScope(document, chat, prefs, mode) : automaticText(document, location, prefs, settings);
     if (scope.error) throw Object.assign(new Error(scope.error), { code: 'no-text' });
     const dropped = [];
     const sentences = sentencesOf(scope.blocks, {
@@ -1165,9 +1165,7 @@ function main() {
   // of the reading list then point at nothing, or at other text. The sentences being read are found
   // again (rebind.js) and their marks put back; if their text changed or left the page, or can't be
   // told apart from other text, the reading pauses there (contentChanged), and Play reads the page as
-  // it is now. On a chat site the page is watched while reading; elsewhere only while paused (when
-  // the voice doesn't report), and otherwise the voice's reports and each clip check the marks,
-  // which costs nothing while the page stands still.
+  // it is now. Watch for redraws even during gaps in voice progress events.
 
   const CHECK_DELAY_MS = 100; // the page's changes in a burst (a reply streaming in) are checked once
   // A message taken off the page may be drawn again at once (some redraws take it away first): it's
@@ -1189,7 +1187,7 @@ function main() {
   function watchPage() {
     watchDocs();
     const want = isRanged() && !!state.scope && typeof MutationObserver === 'function'
-      && (state.scope.site ? state.status !== 'idle' : state.status === 'paused');
+      && state.status !== 'idle';
     if (want && !observer) {
       observer = new MutationObserver(() => {
         pageChanged = true;
@@ -1253,7 +1251,9 @@ function main() {
       return;
     }
     const found = rebindRange(from, to);
-    if (found === 'absent' && !absence?.over) {
+    const detached = !state.scope.chat && found === 'changed' &&
+      state.sentences.slice(from, to + 1).some(s => s.anchor?.sc?.isConnected === false);
+    if ((found === 'absent' || detached) && !absence?.over) {
       if (!absence) {
         const wait = { over: false };
         wait.timer = setTimeout(() => {
@@ -1314,7 +1314,7 @@ function main() {
     const read = (blocks, options) => sentencesOf(blocks, { lang: pageLang(), skipIncompleteLast: false, ...options });
     if (roots) return read(extractBlocks(roots, scope.options), scope.options);
     if (scope.selection) return read(extractBlocks(scope.root?.isConnected ? scope.root : document.body, scope.options), scope.options);
-    const text = automaticText(document, location, scope.prefs);
+    const text = automaticText(document, location, scope.prefs, state.settings);
     return read(text.blocks, text.options);
   }
 
@@ -1725,7 +1725,7 @@ function main() {
     }
     if (isPdf()) return { code: 'pdf', url: location.href };
     const prefs = chat ? await preferences() : null;
-    const { blocks, truncated } = readerBlocks(automaticText(document, location, prefs).blocks);
+    const { blocks, truncated } = readerBlocks(automaticText(document, location, prefs, await getSettings()).blocks);
     if (!blocks.length) return { code: 'no-text' };
     return { url: location.href, title: document.title, lang: document.documentElement.lang || '', blocks, truncated };
   }
@@ -2504,7 +2504,8 @@ function main() {
           sentences = pageSentences(settings, chat ? await preferences() : null).sentences;
         }
         const chapters = new Map(chaptersOf(sentences).map(({ index, title }) => [index, title]));
-        return { sentences: sentences.map(({ text, blockIndex, trailingClosures }, index) => ({
+        return { sentences: sentences.map(({ text, blockIndex, trailingClosures, speechLabel }, index) => ({
+          ...(speechLabel && { speechLabel }),
           ...(chapters.size > 1 && chapters.has(index) && { chapterTitle: chapters.get(index) }),
           text, blockIndex, ...(trailingClosures && { trailingClosures }),
         })), title: document.title };

@@ -7,6 +7,7 @@
 // when the page itself is the editor: in design mode, or with the whole page open for editing (an
 // editor in part of the page, however large, is read by selecting its text).
 
+import { articleOptions, articleBlocks } from './article-reading.js';
 import { chatSite, messageBodies, readOptions } from './chat.js';
 import { chatScope } from './smart-chat.js';
 import { siteReadOptions, siteRoots, siteRule } from './site-rules.js';
@@ -28,7 +29,7 @@ function chatFallback(doc) {
  * The page's own text: { blocks (text.js extractBlocks), roots, options (how they were read: see
  * text.js isSkipped), site (chat.js, or null), chat (whether its messages were found) }.
  */
-export function automaticText(doc = document, location = doc.defaultView?.location, prefs) {
+export function automaticText(doc = document, location = doc.defaultView?.location, prefs, settings) {
   const site = chatSite(location);
   if (site) {
     if (prefs) {
@@ -40,12 +41,13 @@ export function automaticText(doc = document, location = doc.defaultView?.locati
     const roots = bodies.length ? bodies : chatFallback(doc);
     return { blocks: extractBlocks(roots, options), roots, options, site, chat: bodies.length > 0 };
   }
+  const extract = (roots, options) => articleBlocks(extractBlocks(roots, options), settings);
   const rule = siteRule(location, doc);
   if (rule) {
-    const options = siteReadOptions(rule);
+    const options = articleOptions(siteReadOptions(rule), settings);
     const picked = siteRoots(doc, rule, options);
     if (picked.length) {
-      return { blocks: extractBlocks(picked, options), roots: picked, options, site: null, siteRule: rule, chat: false };
+      return { blocks: extract(picked, options), roots: picked, options, site: null, siteRule: rule, chat: false };
     }
     if (rule.strictRoots) {
       return { blocks: [], roots: [], options, site: null, siteRule: rule, chat: false };
@@ -53,12 +55,10 @@ export function automaticText(doc = document, location = doc.defaultView?.locati
     const root = findContentRoot(doc, options);
     const editing = doc.designMode === 'on' || (options.skipEditable && !!composedClosest(root, EDITABLE));
     const fallbackOptions = editing ? { ...options, skipEditable: false } : options;
-    return { blocks: extractBlocks(root, fallbackOptions), roots: [root], options: fallbackOptions, site: null, siteRule: rule, chat: false };
+    return { blocks: extract(root, fallbackOptions), roots: [root], options: fallbackOptions, site: null, siteRule: rule, chat: false };
   }
-  const root = findContentRoot(doc, { skipEditable: true, skipBoilerplate: true, includeIframes: true });
+  const root = findContentRoot(doc, articleOptions({ skipEditable: true, skipBoilerplate: true, includeIframes: true }, settings));
   const editing = doc.designMode === 'on' || !!composedClosest(root, EDITABLE);
-  const options = editing
-    ? { skipClipped: true, skipBoilerplate: true, includeIframes: true }
-    : { skipEditable: true, skipClipped: true, skipBoilerplate: true, includeIframes: true };
-  return { blocks: extractBlocks(root, options), roots: [root], options, site: null, siteRule: null, chat: false };
+  const options = articleOptions({ skipEditable: !editing, skipClipped: true, skipBoilerplate: true, includeIframes: true }, settings);
+  return { blocks: extract(root, options), roots: [root], options, site: null, siteRule: null, chat: false };
 }

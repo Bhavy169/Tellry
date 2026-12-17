@@ -334,9 +334,13 @@ export function applySpeechRulesToChunkMapped(sentences, start, end, rules) {
     const mapped = transform(raw, cfg, cuts?.get(i) ?? []);
     if (!mapped.text) continue;
     if (texts.length > 0) cursor += 1; // joining space
-    const spokenStart = cursor;
-    const spokenEnd = cursor + mapped.text.length;
-    texts.push(mapped.text);
+    // Keep word offsets relative to the cell value, after its spoken label.
+    const label = sentences[i].speechLabel;
+    const prefix = label ? transform(label, cfg, []).text : '';
+    const intro = prefix ? prefix + ': ' : '';
+    const spokenStart = cursor + intro.length;
+    const spokenEnd = spokenStart + mapped.text.length;
+    texts.push(intro + mapped.text);
     parts.push({
       sentence: i,
       spokenStart,
@@ -364,6 +368,7 @@ export function locateInSpokenChunk(chunkMap, start, end) {
       break;
     }
   }
+  if (end <= part.spokenStart) return null;
   const spokenLen = part.spokenEnd - part.spokenStart;
   if (spokenLen <= 0) return { sentence: part.sentence, start: 0, end: 0 };
   const localStart = Math.max(0, Math.min(start - part.spokenStart, spokenLen - 1));

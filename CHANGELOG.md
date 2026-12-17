@@ -4,6 +4,12 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
+## 4.3.0 (unreleased)
+
+- Choose what to hear in web articles. Add table headings to spoken values, skip notes and repeated headings, or include code and mathematical text.
+- Improve PDF reading order for pages mixing full-width headings and columns. Keep more paragraph boundaries and join broken lines.
+- Restore highlights when a dynamic article redraws during playback. Pause if the text has changed.
+
 ## 4.2.0 (unreleased)
 
 - Switch voices by paragraph with optional on-device multilingual reading. Pick a Kitten TTS 2 Mini voice and pronunciation dictionary for each of 16 languages.

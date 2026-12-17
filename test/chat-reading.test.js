@@ -384,7 +384,7 @@ test('on an ordinary page, only the word’s own text node drawn again: the next
     assert.equal(article.shown('word'), 'copper');
     assert.equal(article.shown('sentence'), FIRST);
     assert.equal(article.status(), 'playing');
-    assert.equal(article.watching.made, 0, 'no watcher while it plays');
+    assert.equal(article.watching.active, 1, 'one watcher while it plays');
   } finally {
     article.control('stop');
     article.dom.window.close();
@@ -667,7 +667,7 @@ test('a chat that goes on while it is read is read on as it now is, never twice;
   }
 });
 
-test('the chat is watched only while it is read, and an ordinary page only while paused', async () => {
+test('chats and ordinary pages are watched during reading and pause until stopped', async () => {
   const chatting = chatPage(SITES.claude);
   try {
     assert.equal(chatting.watching.made, 0);
@@ -681,14 +681,14 @@ test('the chat is watched only while it is read, and an ordinary page only while
   const article = chatPage(SITES.discord, { url: 'https://example.com/story', main: '<p data-first>The <b>copper bridge</b> crosses the river.</p><p>Wild swans return to the valley.</p>' });
   try {
     const speak = await readToSecondWord(article);
-    assert.equal(article.watching.made, 0, 'no watcher on an ordinary page');
+    assert.equal(article.watching.active, 1, 'one watcher on an ordinary page');
     // Drawn again all the same: the next report from the voice finds it.
     let old = article.$('[data-first]');
     old.replaceWith(old.cloneNode(true));
     article.event({ event: 'progress', seq: speak.seq, time: 1.1, duration: 3 });
     await until(() => inside(article.mark('word'), article.$('[data-first]')), 'the word on the new paragraph');
     assert.equal(article.shown('word'), 'bridge');
-    // Paused, the voice doesn't report: the page is watched until it reads on.
+    // While paused the watcher works without voice reports.
     article.control('pause');
     await until(() => article.status() === 'paused', 'paused');
     assert.equal(article.watching.active, 1, 'watched while paused');
@@ -700,7 +700,9 @@ test('the chat is watched only while it is read, and an ordinary page only while
     await until(() => article.messages.some((m) => m.type === 'resume'), 'resumed');
     article.event({ event: 'started', seq: speak.seq });
     await until(() => article.status() === 'playing', 'playing');
-    assert.equal(article.watching.active, 0, 'and not once it reads on');
+    assert.equal(article.watching.active, 1, 'still one watcher after resume');
+    article.control('stop');
+    assert.equal(article.watching.active, 0, 'disconnected on stop');
   } finally {
     article.control('stop');
     article.dom.window.close();

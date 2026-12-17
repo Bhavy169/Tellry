@@ -208,6 +208,7 @@ export function createExportHandler({
             end = chapters[selected + 1]?.index ?? end;
           }
           const sentences = original.map((s) => ({ text: typeof s?.text === 'string' ? s.text : '', blockIndex: Number.isInteger(s?.blockIndex) ? s.blockIndex : 0,
+              ...(typeof s?.speechLabel === 'string' && { speechLabel: s.speechLabel.slice(0, 182) }),
               trailingClosures: Number.isSafeInteger(s?.trailingClosures) ? s.trailingClosures : 0 }));
           const spoken = sentences.slice(start, end).map(({ blockIndex }, i) => ({
             text: applySpeechRulesToChunk(sentences, start + i, start + i, settings.speechRules), blockIndex,
