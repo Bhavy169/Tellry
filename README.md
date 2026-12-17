@@ -480,6 +480,14 @@ Chrome Web Store submission is a separate manual step. A GitHub release does not
 the extension to the store. Follow the [submission checklist](store-assets/STORE_SUBMISSION.md#manual-submission-checklist)
 and include the [reviewer notes](store-assets/REVIEWER_NOTES.md).
 
+After a submission through the Chrome Web Store workflow, the **Chrome Web Store review check**
+workflow reads the review status every hour. It stays quiet while the review is pending. When
+Google approves, stages, rejects or cancels the submission, it opens an issue labelled
+`store-review` and assigned to the repository owner, then switches itself off until the next
+submission. It only reads the store's status, and a failed read is never reported as a decision.
+To check by hand, run it from the Actions tab. Manual runs are dry runs unless you untick
+**dry run**.
+
 Found a bug or have an idea? Use **Settings → Shortcuts & help → Send feedback or report an issue**, or [open an issue on this fork](https://github.com/jayjay181818/Tellry/issues/new/choose).
 
 ### Architecture
