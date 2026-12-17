@@ -106,9 +106,10 @@ export function createMessageExportClient({ runtime = globalThis.chrome?.runtime
       if (Object.hasOwn(source, 'remainderOf')) message = { type: 'export-quote', remainderOf: source.remainderOf };
       else if (Array.isArray(source.sentences)) {
         message = { type: 'export-quote', sentences: source.sentences.map((s) => ({ text: s.text, blockIndex: Number.isInteger(s.block) ? s.block : s.blockIndex ?? 0 })) };
-      } else message = { type: 'export-quote', tabId: source.tabId };
+      } else message = { type: 'export-quote', tabId: source.tabId, ...(source.chapter && { chapter: source.chapter }) };
       const reply = await ask(send, message);
-      if (reply.quote) return { quote: pageQuote(reply.quote, source.remainderOf ?? null) };
+      if (reply.quote) return { quote: pageQuote(reply.quote, source.remainderOf ?? null),
+        ...(reply.chapters && { chapters: reply.chapters }) };
       if (QUOTE_CODES.has(reply.code)) return { code: reply.code, message: reply.error ?? null };
       return failed(reply.error ? { message: reply.error } : null);
     },

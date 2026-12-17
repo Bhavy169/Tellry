@@ -280,6 +280,7 @@
           <label class="switch-row"><span>Remember where I stopped<span class="sub" id="history-info">Store up to 200 recent titles, links and positions on this device. Turning this off pauses automatic history. Items you save in Library keep their own progress.</span></span><input type="checkbox" role="switch" id="remember-reading" aria-describedby="history-info" disabled></label>
           <div><button type="button" class="btn small" id="clear-history">Clear listening history…</button>
             <p class="note" role="status" id="history-status"></p></div>
+          <label class="switch-row">Go back about 5 seconds when reopening a saved reading <input type="checkbox" role="switch" data-key="rewindOnResume"></label>
           <label class="switch-row">Scroll to follow the reading <input type="checkbox" role="switch" data-key="autoScroll"></label>
         </div>
         <div class="group">
@@ -405,6 +406,9 @@
         <div class="group">
           <div class="export-quote" id="export-quote" hidden>
             <h3 class="export-name" id="export-name" dir="auto" tabindex="-1"></h3>
+            <label id="export-scope" hidden>Save
+              <select id="export-chapter" data-native></select>
+            </label>
             <p class="note export-wait" id="export-wait" hidden></p>
             <dl class="export-facts" id="export-facts" hidden></dl>
             <p class="export-problem" id="export-problem" hidden></p>

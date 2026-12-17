@@ -72,6 +72,23 @@ test('PDF starts use the actual readable page numbers, including gaps', () => {
   ]), [{ index: 0, title: 'Page 2' }, { index: 3, title: 'Page 7' }]);
 });
 
+test('explicit prose chapter labels take precedence over intermediate PDF pages', () => {
+  assert.deepEqual(reader([
+    { kind: 'p', text: 'Chapter I – Arrival', page: 1 },
+    { kind: 'p', text: 'A cold day.', page: 2 },
+    { kind: 'p', text: 'Chapter 2: Home', page: 3 },
+    { kind: 'p', text: 'Chapter 3 is discussed later.', page: 4 },
+  ]), [{ index: 0, title: 'Chapter I – Arrival' }, { index: 2, title: 'Chapter 2: Home' }]);
+});
+
+test('long prose without headings splits at paragraph breaks with no tiny final part', () => {
+  const paragraphs = Array.from({ length: 13 }, (_, blockIndex) => ({
+    text: 'word '.repeat(165), blockIndex, el: {},
+  }));
+  assert.deepEqual(chaptersOf(paragraphs), [{ index: 0, title: 'Part 1' }, { index: 10, title: 'Part 2' }]);
+  assert.deepEqual(chaptersOf(paragraphs.slice(0, 11)), []);
+});
+
 test('a continued PDF paragraph marks the first sentence starting on the new page', () => {
   const sentences = pdfSentences([
     { page: 1, blocks: ['The river runs'] },

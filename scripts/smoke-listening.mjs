@@ -73,6 +73,7 @@ try {
   await panel.select('#sp-interval', '30');
   await panel.click('#sp-rewind');
   await panel.waitForFunction(i => Number(document.querySelector('.sp-sentence.is-active')?.dataset.sentence) < i, {}, saved.marks[0].index);
+  await panel.waitForFunction(() => document.querySelector('#sp-times').textContent.includes('left in chapter'));
   await panel.click('#sp-chapters');
   await shown('#sp-matches .sp-result');
   assert.ok(await panel.evaluate(() => document.querySelector('#sp-matches').textContent.includes('The coastline')));

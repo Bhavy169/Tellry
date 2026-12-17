@@ -3,7 +3,7 @@
 export function listeningTimes(sentences) {
   const times = new Float64Array(sentences.length + 1);
   for (let i = 0; i < sentences.length; i++) {
-    const units = sentences[i].text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+/gu);
+    const units = sentences[i].text?.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+/gu);
     times[i + 1] = times[i] + Math.max(1, units?.length || 0) * 60 / 165;
   }
   return times;
@@ -16,8 +16,28 @@ export function playbackTime(times, index, chunk, seconds) {
   return Math.max(start, Math.min(end, clipStart + (clipEnd - clipStart) * seconds / chunk.duration));
 }
 
+export function chapterRemaining(chapters, times, index, current, rate) {
+  if (chapters.length < 2) return null;
+  let low = 0, high = chapters.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (chapters[mid].index <= index) low = mid + 1;
+    else high = mid;
+  }
+  const end = chapters[low]?.index ?? times.length - 1;
+  return Math.max(0, times[end] - current) / rate;
+}
+
+export function resumeTarget(times, index, rate, sentenceOnly) {
+  return positionAt(times, times[index], -5, rate, sentenceOnly);
+}
+
 export function timeJump(times, current, delta, rate, sentenceOnly = false) {
   if (![10, 15, 30].includes(Math.abs(delta)) || !(rate > 0) || times.length < 2) return null;
+  return positionAt(times, current, delta, rate, sentenceOnly);
+}
+
+function positionAt(times, current, delta, rate, sentenceOnly) {
   const target = Math.max(0, current + delta * rate);
   let low = 0, high = times.length - 1;
   while (low + 1 < high) {

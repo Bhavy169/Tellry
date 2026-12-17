@@ -7,6 +7,7 @@ import { chatKey, chatSettings, readChatPrefs } from './chat-prefs.js';
 import { chatScope, followReplies, speaker } from './smart-chat.js';
 import { anchored, relocate } from './rebind.js';
 import { readerBlocks } from './reader-doc.js';
+import { documentVoice, resolveDocumentSpeech } from './document-speech.js';
 import { getSettings, GEMINI_VOICES, KITTEN_VOICES, KOKORO_VOICES, OPENAI_VOICES, SUPERTONIC_VOICES } from './settings.js';
 import { voiceIdentity } from './voice-targets.js';
 import { createKindleReader, isKindleUrl, visualSentenceAt } from './kindle.js';
@@ -21,7 +22,7 @@ import { PAGE_SHORTCUTS } from './shortcuts.js';
 import { charOffsets, paragraphIndexAt, paragraphStart, paragraphsOf, readingPosition } from './paragraphs.js';
 import { transcriptWindow, detectSource } from './transcript-store.js';
 import { chaptersOf } from './chapters.js';
-import { chapterPage, listeningTimes, passages, playbackTime, timeJump } from './listening.js';
+import { chapterPage, chapterRemaining, resumeTarget, listeningTimes, passages, playbackTime, timeJump } from './listening.js';
 import {
   applySpeechRulesToChunk,
   applySpeechRulesToChunkMapped,
@@ -97,7 +98,9 @@ function main() {
   const pageHost = siteHostOf(location.href);
   const chat = chatSite(location);
   const preferences = () => readChatPrefs(location.hostname);
-  const forThisPage = (raw) => resolveSettingsForHost(raw, pageHost);
+  let documentSpeech = null;
+  const forThisPage = (raw) => documentSpeech
+    ? resolveDocumentSpeech(raw, documentSpeech) : resolveSettingsForHost(raw, pageHost);
   const spokenChunk = (sentences, start, end) => applySpeechRulesToChunk(sentences, start, end, state.settings?.speechRules);
   const spokenChunkMapped = (sentences, start, end) => applySpeechRulesToChunkMapped(sentences, start, end, state.settings?.speechRules);
   function syncSleepTimer() {
@@ -671,6 +674,7 @@ function main() {
       // across that boundary, even on the same page or in a reused queue tab.
       state.fallbackScope ??= crypto.getRandomValues(new Uint32Array(4)).join('-');
       msg.fallbackScope = state.fallbackScope;
+      if (documentSpeech) msg.documentVoice = documentVoice(documentSpeech);
     }
     return chrome.runtime.sendMessage(msg).catch((e) => ({ error: e.message, code: connected() ? undefined : 'disconnected' }));
   }
@@ -1507,6 +1511,14 @@ function main() {
   // hold reading up like this.
   const ownPage = location.protocol === 'chrome-extension:' && location.host === chrome.runtime.id;
   const isReaderPage = ownPage && location.pathname.endsWith('/reader.html');
+  if (isReaderPage && !isIncognito()) document.addEventListener('tellry-document-speech', ({ detail }) => {
+    if (detail.edit) {
+      cancelPick();
+      if (state.preparing || state.status !== 'idle') stop();
+      discardList();
+    }
+    documentSpeech = detail.choices;
+  });
   if (isReaderPage) document.addEventListener('tellry-replace-text', () => {
     cancelPick();
     if (state.preparing || state.status !== 'idle') stop();
@@ -1639,7 +1651,9 @@ function main() {
     }
     if (msg.action !== 'progress') return { error: 'Unknown listening action.' };
     const total = times[times.length - 1];
-    return { elapsed: current / rate, remaining: (total - current) / rate, percent: Math.floor(current / total * 100),
+    const chapters = book.chapters ??= chaptersOf(book.sentences);
+    return { chapterRemaining: chapterRemaining(chapters, times, index, current, rate),
+      elapsed: current / rate, remaining: (total - current) / rate, percent: Math.floor(current / total * 100),
       key: canSave ? positionKey() : null };
   }
   function textReady(signal) {
@@ -1719,13 +1733,17 @@ function main() {
     let docsTruncated = false;
     try {
       const prefs = chat ? await preferences() : null;
+      if (isReaderPage) {
+        syncSleepTimer();
+        await textReady(controller.signal);
+      }
       const settings = forThisPage(await getSettings());
       controller.signal.throwIfAborted();
       if (chatMode === 'auto' && (!prefs?.auto || document.hidden)) return false;
       if (expireThread()) return false;
       state.settings = settings;
       state.rate = state.settings.rate;
-      syncSleepTimer();
+      if (!isReaderPage) syncSleepTimer();
       if (kindle) {
         state.sentences = [];
         state.sourceInfo = '';
@@ -1748,7 +1766,7 @@ function main() {
         ui.setInfo('');
       } else if (selection) buildSelection(selection);
       else {
-        if (!chatMode) await textReady(controller.signal);
+        if (!chatMode && !isReaderPage) await textReady(controller.signal);
         controller.signal.throwIfAborted();
         if (chatMode && (!stillHere() || chatScope(document, chat, prefs, chatMode).blocks?.map(b => b.text).join('\n') !== expectedChat)) {
           if (chatMode !== 'auto') ui.setInfo('The message changed. Read it again when ready.');
@@ -1785,6 +1803,11 @@ function main() {
         prepared = true;
         state.transcriptTruncated = docsTruncated;
         // play() publishes the transcript after this start has been confirmed.
+        if (resumed && i > 0 && settings.rewindOnResume && !library?.bookmark && !chat && !kindle) {
+          const book = layout();
+          const times = book.times ??= listeningTimes(book.sentences);
+          return { ...resumeTarget(times, i, state.rate, singleSentence()), resumed };
+        }
         return { index: i >= 0 ? i : fromSelection ? 0 : firstVisibleSentence(), resumed };
       }
       // The reading queue moves on (before "idle", which would pause it).
@@ -1825,7 +1848,7 @@ function main() {
     const result = await prepare(options);
     if (!result || seq !== state.seq) return;
     ui.show();
-    play(result.index, { expectedFreeEngine: options?.expectedFreeEngine });
+    play(result.index, { expectedFreeEngine: options?.expectedFreeEngine, fraction: result.fraction });
     if (result.resumed && result.index > 0) ui.setInfo('Resuming where you left off');
   }
 
@@ -2168,6 +2191,7 @@ function main() {
   async function useFreeVoice(expectedFreeEngine) {
     const seq = state.seq;
     if (!expectedFreeEngine || !canRetry()) return;
+    if (documentSpeech) return fail('Choose another voice under Voice, speed and pronunciation for this document, then press Read aloud.');
     const res = await send({ type: 'use-free-voice', expectedFreeEngine });
     if (seq !== state.seq || !canRetry()) return;
     if (res?.error) return fail(res.error, { code: res.code });
@@ -2185,7 +2209,10 @@ function main() {
     state.rate = Math.round(Math.min(3, Math.max(0.5, rate)) * 10) / 10;
     ui.render();
     send({ type: 'rate', rate: state.rate });
-    send({ type: 'save-rate', rate: state.rate }); // saved by the service worker
+    if (documentSpeech) {
+      documentSpeech = { ...documentSpeech, rate: state.rate };
+      document.dispatchEvent(new CustomEvent('tellry-document-rate', { detail: state.rate }));
+    } else send({ type: 'save-rate', rate: state.rate });
   }
 
   // --- Choosing where to start -----------------------------------------------------------------
@@ -2446,7 +2473,9 @@ function main() {
           const settings = forThisPage(await getSettings());
           sentences = pageSentences(settings, chat ? await preferences() : null).sentences;
         }
-        return { sentences: sentences.map(({ text, blockIndex, trailingClosures }) => ({
+        const chapters = new Map(chaptersOf(sentences).map(({ index, title }) => [index, title]));
+        return { sentences: sentences.map(({ text, blockIndex, trailingClosures }, index) => ({
+          ...(chapters.size > 1 && chapters.has(index) && { chapterTitle: chapters.get(index) }),
           text, blockIndex, ...(trailingClosures && { trailingClosures }),
         })), title: document.title };
       })().then(sendResponse, (error) => sendResponse({ error: error.message }));
@@ -2465,7 +2494,7 @@ function main() {
             return;
           }
           ui.show();
-          play(result.index);
+          play(result.index, { fraction: result.fraction });
           sendResponse({ ok: true });
         }).catch(e => sendResponse({ error: e.message }));
         return true;

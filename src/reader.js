@@ -12,6 +12,7 @@ import { setUpPdf } from './reader-pdf.js';
 import { READER_STATE_KEY } from './reader-state.js';
 import { followAccent } from './accent.js';
 import { keepCopy, loadCopy } from './library-copies.js';
+import { showDocumentControls } from './document-controls.js';
 import { LIBRARY_KEY, libraryId, libraryMetadata } from './library.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -202,6 +203,7 @@ async function show(doc, { source = '', heading = true } = {}) {
     localCopy = { doc, heading, id };
     copyState(items);
   }
+  await showDocumentControls(doc, contentKey, tab);
   // The text's language (for its voice, words and sentences), before anything reads it.
   if (language) document.documentElement.lang = language;
   else document.documentElement.removeAttribute('lang');

@@ -182,6 +182,7 @@ export const PREFERENCES = Object.freeze({
   rate: { check: number(0.5, 3, 0.1), sync: true },
   skipIncompleteLast: { check: bool(), sync: true },
   autoScroll: { check: bool(), sync: true },
+  rewindOnResume: { check: bool(), sync: true },
   autoTurnPages: { check: bool(), sync: true },
   earlyPageTurn: { check: bool(), sync: true },
   // How the page looks while it's read, and the reader view's text (reading-display.js).

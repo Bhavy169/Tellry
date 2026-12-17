@@ -56,7 +56,8 @@ export function listeningPanel({ privateWindow, feedback, follow }) {
       const data = await ask('progress');
       if (generation !== tick) return;
       $('#sp-times').textContent = '≈ ' + listeningClock(data.elapsed) + ' elapsed · ' +
-        listeningClock(data.remaining) + ' left · ' + data.percent + '%';
+        listeningClock(data.remaining) + ' left · ' + data.percent + '%' +
+        (data.chapterRemaining == null ? '' : ' · ≈ ' + listeningClock(data.chapterRemaining) + ' left in chapter');
       $('#sp-timing progress').value = data.percent;
       $('#sp-timing').hidden = false;
       if (!privateWindow && data.key && identity?.key !== data.key) {

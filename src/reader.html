@@ -141,6 +141,36 @@
     <button class="secondary" type="button">Set as default voice</button>
     <button class="secondary" type="button" data-dismiss>Dismiss</button>
   </aside>
+  <aside id="document-speech" lang="en" dir="ltr" hidden>
+    <details>
+      <summary>Voice, speed and pronunciation for this document <span id="document-badge"></span></summary>
+      <form autocomplete="off">
+        <fieldset>
+          <legend>Reading preferences</legend>
+          <p>Apply for this tab, or save an encrypted copy in this Chrome profile for future readings. Changes stop playback. Your defaults stay the same.</p>
+          <button type="button" class="secondary" id="document-current">Load current defaults</button>
+          <label>Voice <select id="document-voice"></select></label>
+          <p>Cloud and server voices send text to their service. System voices may use the network. If that service or server is no longer selected, Tellry uses Kokoro instead.</p>
+          <label>Speed (0.5 to 3×) <input required type="number" min="0.5" max="3" step="any" id="document-rate"></label>
+          <fieldset>
+            <legend>Pronunciation and skips</legend>
+            <label><input type="checkbox" name="skipUrls"> Skip URLs</label>
+            <label><input type="checkbox" name="skipCitations"> Skip citations</label>
+            <label><input type="checkbox" name="skipParentheses"> Skip parentheses</label>
+            <p>Leave “Say” blank to skip a term.</p>
+            <div id="document-rules"></div>
+            <button type="button" class="secondary" id="document-add">Add pronunciation</button>
+          </fieldset>
+          <div class="document-buttons">
+            <button type="submit" class="primary">Save and apply</button>
+            <button type="submit" class="secondary" value="once">Apply to tab</button>
+            <button type="button" class="secondary" id="document-forget">Forget and use defaults</button>
+          </div>
+        </fieldset>
+      </form>
+    </details>
+    <div role="status" id="document-message"></div>
+  </aside>
   <main class="reader-main">
     <article class="reader-article" id="reader-article" tabindex="-1" dir="auto"></article>
   </main>

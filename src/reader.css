@@ -203,6 +203,24 @@ button, summary { font: inherit; }
    lined up with it: what went wrong opening one, next to where it was chosen. */
 .reader-status { max-width: var(--reader-measure); margin: 16px auto 0; padding: 0 16px; color: var(--muted); }
 .reader-status:empty { display: none; }
+#document-speech {
+  max-width: var(--reader-measure); margin: 16px auto 0; padding: 0 16px;
+  color: var(--fg); line-height: 1.5;
+}
+.reading-focus #document-speech { display: none; }
+#document-speech summary { cursor: pointer; font-weight: 550; }
+#document-speech fieldset {
+  min-width: 0; margin: 12px 0; padding: 12px; border: 1px solid var(--border-strong);
+  border-radius: 12px; background: var(--bg);
+}
+#document-speech label { display: block; margin: 8px 0; }
+#document-speech :is(select, input:not([type="checkbox"])) {
+  max-width: 100%; padding: 7px; font: inherit; color: var(--fg); background: var(--field);
+  border: 1px solid var(--border-strong); border-radius: 6px;
+}
+#document-speech p { margin: 4px 0 12px; color: var(--muted); }
+.document-buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#document-rules fieldset { background: var(--bar); }
 #reader-language {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px;
   max-width: var(--reader-measure); margin: 16px auto 0; padding: 0 16px;

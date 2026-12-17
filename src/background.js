@@ -16,6 +16,7 @@ import { migrateLibrary, progressWriter, libraryItems, libraryLink } from './lib
 import { geminiLibrary, geminiPersonalVoices, isCatalogVoice, GEMINI_LIBRARY_KEY, GEMINI_PERSONAL_KEY } from './gemini-voices.js';
 import { PREVIEW_TEXT, previewTier, previewDecision, previewPrefs, safeSampleUrl } from './previews.js';
 import { targetSettings, canReadWith, voiceTarget, voiceIdentity } from './voice-targets.js';
+import { documentVoice, resolveDocumentSpeech } from './document-speech.js';
 import { planFallback, decideFallback, activeBackup, backToMain, consentFacts, chunkingVoice, requiresSharingConsent } from './fallback.js';
 import MODELS from './models.json' with { type: 'json' };
 import { requestVoicePicker } from './voice-picker-request.js';
@@ -249,8 +250,9 @@ function tabSettings(settings, tabUrl) {
   return resolveSettingsForHost(settings, host);
 }
 
-async function settingsForTabId(tabId) {
+async function settingsForTabId(tabId, documentChoice) {
   const settings = await getSettings();
+  if (documentChoice) return resolveDocumentSpeech(settings, documentChoice);
   const tab = Number.isInteger(tabId) ? await chrome.tabs.get(tabId).catch(() => null) : null;
   return tabSettings(settings, tab?.url);
 }
@@ -290,7 +292,7 @@ async function speechFailed(tabId, event, { sendError = true } = {}) {
   const plan = await planFallback({
     tabId,
     event,
-    settings: event.reason ? await settingsForTabId(tabId) : null,
+    settings: event.reason ? await settingsForTabId(tabId, clip?.documentChoice) : null,
     readerTab: session.readerTab,
     speaking: session[SPEAKING_KEY],
     saved: session[FALLBACK_KEY],
@@ -316,7 +318,7 @@ async function fallbackDecided(tabId, msg) {
     tabId,
     id: msg.ask,
     choice: msg.choice,
-    settings: await settingsForTabId(tabId),
+    settings: await settingsForTabId(tabId, session[SPEAKING_KEY]?.documentChoice),
     readerTab: session.readerTab,
     saved: session[FALLBACK_KEY],
     canUse: usable,
@@ -613,7 +615,9 @@ async function handleFromTab(msg, tabId, title, tabUrl) {
   }
   const baseSettings = await getSettings();
   const host = siteHostOf(tabUrl);
-  const settings = resolveSettingsForHost(baseSettings, host);
+  const documentChoice = msg.documentVoice && tabUrl?.split(/[?#]/)[0] === READER_PAGE
+    ? documentVoice(msg.documentVoice) : null;
+  const settings = documentChoice ? resolveDocumentSpeech(baseSettings, documentChoice) : resolveSettingsForHost(baseSettings, host);
   switch (msg.type) {
     case 'speak': {
       // The page that asked must still be there: a tab closed or reloaded meanwhile has had its
@@ -642,7 +646,7 @@ async function handleFromTab(msg, tabId, title, tabUrl) {
       const backup = msg.localChat ? null : await backupShown(tabId, settings, voice);
       if (overtaken()) return { ok: true };
       await chrome.storage.session.set({ [SPEAKING_KEY]: { tabId, seq: msg.seq, voice: voiceIdentity(voice), scope: msg.fallbackScope,
-        ...(msg.localChat && { localChat: true }) } });
+        ...(documentChoice && { documentChoice }), ...(msg.localChat && { localChat: true }) } });
       if (overtaken()) return { ok: true };
       if (voice.engine === 'system') {
         await toOffscreen({ cmd: 'stop' }, { create: false });
@@ -986,7 +990,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (request.cancelled) throw new Error('OCR cancelled.');
       await ensureOffscreen();
       if (request.cancelled) throw new Error('OCR cancelled.');
-      return sendOffscreen({ cmd: 'ocr-image', dataUrl: msg.dataUrl, tabId, requestId: msg.requestId });
+      return sendOffscreen({ cmd: 'ocr-image', dataUrl: msg.dataUrl, tabId, requestId: msg.requestId,
+        ...(isNarroPage(sender) && msg.pdfLanguage && { pdfLanguage: msg.pdfLanguage }) });
     }).then(sendResponse, (error) => sendResponse({ error: error.message })).finally(() => ocrRequests.delete(key));
     return true;
   }
@@ -1082,6 +1087,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (sender.tab) {
     // With the message, only Tellry's own code for the error (see diagnostics.js), such as 'locked'.
+    if (msg.documentVoice && (sender.tab.incognito || sender.frameId !== 0 || !isNarroPage(sender))) delete msg.documentVoice;
     handleFromTab(msg, sender.tab.id, playbackTitle(sender.tab), sender.url || sender.tab.url)
       .then(sendResponse, (e) => sendResponse({ error: e.message, code: errorCode(e) }));
     return true;
@@ -1237,7 +1243,7 @@ async function readSavedItem({ tabId, id, markId }) {
   if (!page?.pong || page.pdf || page.url !== expectedUrl) return { error: 'Open this document with Tellry to read it.' };
   const target = mark || (!item.completed && item.anchor);
   return chrome.tabs.sendMessage(tabId, { type: 'control', action: 'library', expectedUrl, fromStart: item.completed && !mark,
-    anchor: target ? { index: target.index, sentence: target.sentence } : null }, { frameId: 0 });
+    ...(mark && { bookmark: true }), anchor: target ? { index: target.index, sentence: target.sentence } : null }, { frameId: 0 });
 }
 
 async function activateChat(tab) {

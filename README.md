@@ -136,6 +136,8 @@ a small Piper voice needs about as much as Kokoro. Kokoro and Supertonic use Web
 - **Reader view.** Focus mode keeps the text and playback controls in view. Escape brings the toolbar back. When a document has no language tag, Tellry asks Chrome to identify the language from a short sample. A matching downloaded voice can be set as the default with one click.
 - **PDF layout.** For PDFs with text, review the column order and skip repeated margins, small-print footnotes, bracketed citations or a reference section. These are estimates. Use Restore original if text goes missing. Applying changes stops playback and rebuilds the text for this view. Scans and very large layouts may have no layout controls.
 
+- **Long readings.** Tellry recognises standalone chapter labels as well as headings. Long text without headings is split into roughly ten-minute parts at paragraph breaks. The side panel estimates time left in the chapter and document. In Save as audio, choose one chapter for a fresh quote and a numbered MP3. You can enable a five-second rewind when reopening a saved reading. System voices resume at a sentence boundary.
+- **Document preferences.** In Reader view, save a voice, speed and pronunciation rules just for that document. These choices stay on this device and apply to playback in Reader view. Save as audio uses your regular voice and rules.
 - **Side panel.** Open it from the popup or right-click menu. Click a sentence, find a phrase anywhere in the loaded reading or jump to a heading, EPUB chapter or PDF page. The transcript follows playback through long books. Time left and 10, 15 or 30 second jumps are estimates at your current speed. System voices jump to sentence boundaries.
 - **Library.** Choose Save or add a named Bookmark during a full reading. Open Library → Saved items to see progress and estimated time left, group items into collections or search titles, bookmarks and notes. Choose Resume or a bookmark to reopen a saved read. If a page needs access or the passage has changed, check it and use the toolbar. Selections, screen captures and Kindle pages cannot be bookmarked.
 - **Keep offline.** In Reader view you can choose to save the extracted text of a local document or paste in this Chrome profile. You can remove the copy under Manage item without losing bookmarks. Otherwise, reopen the file yourself or paste the same text with its original title. Your chosen voice still receives the text. Use a downloaded in-browser voice to listen offline.
@@ -194,7 +196,7 @@ a small Piper voice needs about as much as Kokoro. Kokoro and Supertonic use Web
 
 ## Install
 
-Tellry 4.0.0 requires Chrome 147 or newer.
+Tellry 4.1.0 requires Chrome 147 or newer.
 
 Install [Tellry from the Chrome Web Store](https://chromewebstore.google.com/detail/oldghehkhfmajhkcldgidjecopckgjdl)
 or load it as an unpacked extension using the steps below. Either download a release, which needs nothing else, or build it yourself. The voices

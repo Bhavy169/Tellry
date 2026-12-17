@@ -12,6 +12,8 @@
 .export-quote[hidden] { display: none; }
 .export-name { margin: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .export-name:focus { outline: none; }
+#export-scope { min-width: 0; }
+#export-chapter { max-width: 100%; display: block; margin-top: 5px; font: inherit; color: inherit; background: var(--surface); padding: 6px; }
 .export-facts { display: grid; gap: 6px; margin: 0; }
 .export-facts[hidden] { display: none; }
 .export-facts > div { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px; align-items: baseline; }
