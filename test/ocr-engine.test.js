@@ -254,6 +254,7 @@ test('OCR snapshots each job, isolates cached results and switches workers only 
     }
   });
   assert.equal((await engine.recognizeImage(image)).text, 'deu');
+  assert.equal((await engine.recognizeImage({ ...image, pdfLanguage: 'fra' })).text, 'fra');
   choice = 'eng';
   assert.equal((await engine.recognizeImage(image)).text, 'eng');
   assert.deepEqual(events, ['start eng', 'stop eng', 'start fra', 'stop fra', 'start deu']);

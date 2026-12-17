@@ -7,6 +7,9 @@
     "studio": "remotion studio src/index.jsx",
     "render": "node render.mjs"
   },
+  "overrides": {
+    "semver@7": "7.8.6"
+  },
   "dependencies": {
     "@remotion/cli": "4.0.549",
     "@remotion/fonts": "4.0.549",

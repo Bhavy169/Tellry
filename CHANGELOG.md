@@ -4,6 +4,12 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
+## 4.0.1 (unreleased)
+
+- Settings search puts an exact title first, including Reading speed.
+- Scanned PDFs keep the language selected when OCR starts, even if you change the setting during a scan.
+- Updated the version parser used to build the promotional video.
+
 ## 4.0.0 (16 December 2026)
 
 - **Find a setting.** Press / in Settings, search by name or topic and press Enter to jump there. Arrow keys move through results.

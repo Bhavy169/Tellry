@@ -27,13 +27,17 @@ const destinations = [
 
 export function searchSettings(query, sections) {
   const words = query.toLowerCase().trim().split(/\s+/);
-  return destinations.flatMap(([id, title, synonyms, selector]) => {
+  const exact = words.join(' ');
+  const matches = destinations.flatMap(([id, title, synonyms, selector]) => {
     const section = sections.find(item => item.id === id);
     if (!section) return [];
     const text = (title + ' ' + section.label + ' ' + synonyms).toLowerCase();
     if (!words.every(word => text.includes(word))) return [];
     return [{ id, title, section: section.label, selector }];
   });
+  const index = matches.findIndex(item => item.title.toLowerCase() === exact);
+  if (index > 0) matches.unshift(...matches.splice(index, 1));
+  return matches;
 }
 
 export function setUpSettingsSearch(doc, sections, open) {

@@ -263,6 +263,7 @@ export function setUpPdf(
   }
 
   async function runOcr() {
+    const pdfLanguage = readOcrLanguage();
     const target = ocrTarget;
     if (!target) return '';
     cancel();
@@ -284,6 +285,7 @@ export function setUpPdf(
       const sourceData = target.kind === 'file' ? new Uint8Array(await target.file.arrayBuffer()) : target.url;
       const base = typeof chrome?.runtime?.getURL === 'function' ? chrome.runtime.getURL('pdf/') : undefined;
       const result = await ocrPdfPages(sourceData, {
+        pdfLanguage,
         pages: target.emptyPageNumbers?.join(','),
         signal: controller.signal,
         base,
@@ -304,7 +306,7 @@ export function setUpPdf(
         document.dispatchEvent(new Event('tellry-replace-text'));
       }
       const doc = { title: target.title, blocks, truncated, url: target.shownUrl };
-      if (!target.native) doc.lang = ocrLocale(readOcrLanguage());
+      if (!target.native) doc.lang = ocrLocale(pdfLanguage);
       await show(doc, { source: target.source });
       if (ocrController !== controller) return 'replaced';
       panel.hidden = true;

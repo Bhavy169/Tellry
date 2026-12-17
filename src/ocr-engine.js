@@ -380,8 +380,8 @@ export function createOcrEngine({
     }
   }
 
-  async function recognizeImage({ dataUrl, crop, viewport, tabId, requestId } = {}) {
-    return runJob({ tabId, requestId }, (signal, language) => recognizeBitmap(dataUrl, { crop, viewport, signal, language }));
+  async function recognizeImage({ dataUrl, crop, viewport, tabId, requestId, pdfLanguage } = {}) {
+    return runJob({ tabId, requestId }, (signal, language) => recognizeBitmap(dataUrl, { crop, viewport, signal, language: pdfLanguage ?? language }));
   }
 
   return {

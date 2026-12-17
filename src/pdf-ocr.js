@@ -50,6 +50,7 @@ export async function ocrPdfPages(
     by = 'index',
     signal,
     base,
+    pdfLanguage,
     dpi = PDF_OCR_DPI,
     maxPages = MAX_OCR_PAGES,
     maxChars = MAX_READER_CHARS,
@@ -174,7 +175,7 @@ export async function ocrPdfPages(
             await aborted;
           }
           result = await Promise.race([
-            Promise.resolve(send({ type: 'ocr-page-image', dataUrl, requestId, page: pageNumber })),
+            Promise.resolve(send({ type: 'ocr-page-image', dataUrl, requestId, page: pageNumber, ...(pdfLanguage && { pdfLanguage }) })),
             aborted,
           ]);
         } finally {

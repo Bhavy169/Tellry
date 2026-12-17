@@ -986,7 +986,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (request.cancelled) throw new Error('OCR cancelled.');
       await ensureOffscreen();
       if (request.cancelled) throw new Error('OCR cancelled.');
-      return sendOffscreen({ cmd: 'ocr-image', dataUrl: msg.dataUrl, tabId, requestId: msg.requestId });
+      return sendOffscreen({ cmd: 'ocr-image', dataUrl: msg.dataUrl, tabId, requestId: msg.requestId,
+        ...(isNarroPage(sender) && msg.pdfLanguage && { pdfLanguage: msg.pdfLanguage }) });
     }).then(sendResponse, (error) => sendResponse({ error: error.message })).finally(() => ocrRequests.delete(key));
     return true;
   }

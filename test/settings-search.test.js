@@ -5,6 +5,7 @@ import { searchSettings } from '../src/settings-search.js';
 const sections = [{ id: 'reading', label: 'Reading' }, { id: 'listening', label: 'Listening' }];
 test('search combines terms across heading, section and keywords', () => {
   assert.equal(searchSettings('   PDF  language ', sections)[0].selector, '#ocr-language');
+  assert.equal(searchSettings(' Reading   SPEED ', sections)[0].title, 'Reading speed');
   assert.equal(searchSettings('reading research', sections)[0].selector, '#reading-profiles');
   assert.equal(searchSettings('LISTENING replacement', sections)[0].selector, '#section-listening-rule-find');
   assert.equal(searchSettings('sleep timer', sections)[0].selector, '#section-listening-sleep-fade');
