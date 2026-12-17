@@ -10,7 +10,7 @@ import { JSDOM } from 'jsdom';
 const bundle = (await build({ entryPoints: ['src/content.js'], bundle: true, write: false, format: 'iife', platform: 'browser', target: 'chrome116' })).outputFiles[0].text;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function page(engine) {
+function page(engine, preferences = {}) {
   const dom = new JSDOM('<!doctype html><html><head></head><body><article><p>The copper bridge crosses the river.</p><p>Wild swans return to the valley.</p></article></body></html>', { url: 'https://example.com/a', runScripts: 'outside-only', pretendToBeVisual: true });
   const { window } = dom;
   const listeners = new Set();
@@ -33,12 +33,13 @@ function page(engine) {
         return { ok: true };
       },
     },
-    storage: { local: { get: async (key) => (key === 'settings' ? { settings: { engine } } : {}), set: async () => {} }, onChanged: { addListener() {} } },
+    storage: { local: { get: async (key) => (key === 'settings' ? { settings: { engine, ...preferences.settings } } : preferences), set: async () => {} }, onChanged: { addListener() {} } },
   };
   window.eval(bundle);
   const message = (value) => { for (const listener of listeners) listener(value, {}, () => {}); };
   const speaks = () => messages.filter((m) => m.type === 'speak');
   return {
+    window, messages,
     close: () => dom.window.close(),
     control: (action) => message({ type: 'control', action }),
     event: (event, seq, extra) => message({ type: 'tts-event', event, seq, ...extra }),
@@ -47,6 +48,28 @@ function page(engine) {
     count: () => messages.length,
   };
 }
+
+test('remapped pause counts only playback and a long interruption restarts the sentence', async t => {
+  const p = page('kokoro', { settings: { rewindOnResume: true }, playbackKeys: { toggle: 'KeyP' }, listeningSince: 1 });
+  t.after(p.close);
+  let now = Date.now();
+  p.window.Date.now = () => now;
+  const key = code => p.window.document.body.dispatchEvent(new p.window.KeyboardEvent('keydown',
+    { code, altKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+  p.control('toggle');
+  await t.waitFor(() => assert.equal(p.speaks().length, 1));
+  now += 5000;
+  p.event('started', p.speaks()[0].seq);
+  now += 1250;
+  assert.equal(key('KeyR'), true);
+  assert.equal(key('KeyP'), false);
+  now += 12000;
+  assert.equal(key('KeyP'), false);
+  await t.waitFor(() => assert.equal(p.speaks().length, 2));
+  assert.equal(p.speaks()[1].text, p.speaks()[0].text);
+  const reports = p.messages.filter(m => m.type === 'listening-time');
+  assert.deepEqual(reports.map(m => m.end - m.start), [1250]);
+});
 
 test('a clip ending during the timed fade holds the next paragraph until Play', async (t) => {
   const p = page('kokoro');

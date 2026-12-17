@@ -50,3 +50,23 @@ export function shortcutKeys(shortcut, mac) {
     return { label: part, name: part };
   });
 }
+
+export const SHORTCUT_KEY = 'playbackKeys';
+export const playbackCodes = [
+  ...Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ', letter => 'Key' + letter),
+  'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'BracketLeft', 'BracketRight',
+];
+
+// Keep both modifiers compulsory so a page never loses ordinary typing/navigation.
+export function playbackKeys(saved) {
+  const used = new Set();
+  const result = [];
+  for (const item of PAGE_SHORTCUTS) {
+    const code = saved && Object.hasOwn(saved, item.action) ? saved[item.action] : item.code;
+    if (typeof code !== 'string') return null;
+    if (code && (!playbackCodes.includes(code) || used.has(code))) return null;
+    if (code) used.add(code);
+    result.push({ ...item, code, keys: code ? 'Alt+Shift+' + code.replace(/^(Key|Arrow)/, '') : '' });
+  }
+  return result;
+}

@@ -35,6 +35,24 @@ with no account and no server. It also supports Kindle Online Reader.
   </tr>
 </table>
 
+## Preview in the fork (4.5.1)
+
+These changes are in the source build. Check the installed version before following these steps.
+
+### Make an audiobook
+
+Open a document and choose **Save as audio** in the popup. Select **Make a numbered MP3 for each chapter**, enter the book title and author, and optionally pick a JPEG or PNG cover up to 2 MB. Choose a dedicated writable folder. A short document without chapters produces one track. Review the whole-book estimate, confirm any charges and press **Make audiobook**. Keep both tabs open.
+
+To resume, open the same source and choose the same folder, voice and metadata again. Tellry checks each track’s tags and length, skips matching tracks and stops on a conflicting nonempty file. It cannot detect every kind of audio corruption. A partly generated chapter starts over and the provider may bill it again. Choose **Switch languages locally** to use your Kitten Mini preferences for this export independently of playback.
+
+![Audiobook export with author, cover and a free quote](docs/audiobook.png)
+
+### Personalise listening
+
+In **Voices**, compare two Kokoro or Supertonic voices on the same English passage. The default voice stays unchanged. In **Reading**, opt into daily listening totals, check Library progress or enable smart rewind. After ten seconds paused, regular article reading restarts the sentence. After a minute it goes back one more. Use **Shortcuts & help** to remap the in-page playback keys. In Reader, save appearance settings with a document’s speech preferences.
+
+![Two in-browser voices in the comparison panel](docs/compare-voices.png)
+
 ## Features
 
 ### Voices
@@ -136,7 +154,7 @@ a small Piper voice needs about as much as Kokoro. Kokoro and Supertonic use Web
 - **Reader view.** Focus mode keeps the text and playback controls in view. Escape brings the toolbar back. When a document has no language tag, Tellry asks Chrome to identify the language from a short sample. A matching downloaded voice can be set as the default with one click.
 - **PDF layout.** For PDFs with text, review the column order and skip repeated margins, small-print footnotes, bracketed citations or a reference section. These are estimates. Use Restore original if text goes missing. Applying changes stops playback and rebuilds the text for this view. Scans and very large layouts may have no layout controls.
 
-- **Multilingual reading.** In Settings → Reading, enable switching and save a Kitten TTS 2 Mini voice and pronunciation dictionary per language. Tellry follows paragraph language tags, then checks the text locally and falls back to the document language for uncertain results. Unsupported languages use English. This mode overrides your usual playback voice and document voice, with no external speech fallback. Downloads can occur on first use unless Strict offline is enabled. Separate chat speakers, automatic replies and MP3 exports keep their usual behaviour.
+- **Multilingual reading.** In Settings → Reading, enable switching and save a Kitten TTS 2 Mini voice and pronunciation dictionary per language. Tellry follows paragraph language tags, then checks the text locally and falls back to the document language for uncertain results. Unsupported languages use English. This mode overrides your usual playback voice and document voice, with no external speech fallback. Downloads can occur on first use unless Strict offline is enabled. Separate chat speakers and automatic replies keep their usual behaviour. MP3 export has its own multilingual switch.
 - **Article content.** In Settings → Reading, tell Tellry to speak row and column labels for simple HTML tables, skip marked footnotes and references, or skip repeated headings after the first occurrence. You can also include code blocks and readable formula text. These choices affect automatic web article reading, Reader view imports and page exports. Chat and PDF controls remain separate.
 - **Long readings.** Tellry recognises standalone chapter labels as well as headings. Long text without headings is split into roughly ten-minute parts at paragraph breaks. The side panel estimates time left in the chapter and document. In Save as audio, choose one chapter for a fresh quote and a numbered MP3. You can enable a five-second rewind when reopening a saved reading. System voices resume at a sentence boundary.
 - **Document preferences.** In Reader view, save a voice, speed and pronunciation rules just for that document. These choices stay on this device and apply to playback in Reader view. Save as audio uses your regular voice and rules.

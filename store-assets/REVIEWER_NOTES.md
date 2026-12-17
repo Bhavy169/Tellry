@@ -1,4 +1,10 @@
-# Tellry 4.0.0 reviewer notes
+# Tellry 4.5.1 reviewer notes
+
+## Local feature checks
+
+- Under Voices, compare A and B with the same sample. Local models may download on first use. Under Reading, daily totals are optional and can be cleared separately from Library progress.
+- Open a short text with two headings in Reader. Choose Save as audio and select numbered chapters. Choose a dedicated folder and review the estimate. Local multilingual speech uses Kitten Mini. Run again with the same settings and folder to skip completed chapters.
+- Cover art and output stay local. Folder access comes from Chrome’s chooser. There is no new manifest permission. No sign-in or paid provider is required for these checks.
 
 Tellry reads text aloud. No account, API key or paid service is needed for the main test.
 

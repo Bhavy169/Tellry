@@ -12,6 +12,7 @@ import { READER_TRANSCRIPT_KEY, normalizeTranscript } from './transcript-store.j
 import { errorCode, freeVoiceFor } from './diagnostics.js';
 import { createPlacementStore, siteKey } from './player-placement.js';
 import { loadPosition, writePosition, migratePositions } from './positions.js';
+import { recordListening } from './daily-listening.js';
 import { migrateLibrary, progressWriter, libraryItems, libraryLink } from './library.js';
 import { geminiLibrary, geminiPersonalVoices, isCatalogVoice, GEMINI_LIBRARY_KEY, GEMINI_PERSONAL_KEY } from './gemini-voices.js';
 import { PREVIEW_TEXT, previewTier, previewDecision, previewPrefs, safeSampleUrl } from './previews.js';
@@ -821,6 +822,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       .then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
     return true;
   }
+  if (msg.type === 'listening-time') {
+    if (sender.id !== chrome.runtime.id || !sender.tab || sender.tab.incognito || sender.frameId !== 0) return;
+    Promise.resolve(recordListening(chrome.storage.local, msg))
+      .then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+    return true;
+  }
   if (msg.type === 'read-position') {
     if (!sender.tab || sender.tab.incognito || sender.frameId > 0 || typeof msg.key !== 'string' || !msg.key) return;
     // Only the requested sentence anchor ever crosses into the page.
@@ -1466,7 +1473,7 @@ async function sentencesFrom(msg) {
     throw refuse(noSiteAccess(error) ? 'needs-access' : 'unreadable', error.message);
   }
   if (page?.pdf) throw refuse('pdf', pdf);
-  const res = await chrome.tabs.sendMessage(msg.tabId, { type: 'reading-sentences' }).catch((error) => { throw refuse('unreadable', error.message); });
+  const res = await chrome.tabs.sendMessage(msg.tabId, { type: 'reading-sentences', ...(msg.multilingual && { multilingual: true }) }).catch((error) => { throw refuse('unreadable', error.message); });
   if (res?.error) throw Object.assign(new Error(res.error), { code: res.code });
   return res?.sentences ?? [];
 }

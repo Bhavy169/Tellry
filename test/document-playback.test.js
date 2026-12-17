@@ -25,4 +25,15 @@ test('only a regular Reader top frame can override worker playback, cache and pr
     }
   }
   assert.deepEqual((await chrome.storage.local.get('settings')).settings, settings);
+  const end = Date.now();
+  const report = { type: 'listening-time', start: end - 1000, end, since: end - 2000 };
+  await chrome.storage.local.set({ listeningSince: report.since });
+  for (const sender of [senders.options, { ...reader, frameId: 1 }, { ...reader, tab: { id: 7, incognito: true } },
+    { ...reader, id: 'another-extension' }]) {
+    await send(report, sender);
+  }
+  assert.deepEqual(await chrome.storage.local.get('dailyListening'), {});
+  await send(report, reader);
+  const { dailyListening } = await chrome.storage.local.get('dailyListening');
+  assert.equal(Object.values(dailyListening).reduce((a, b) => a + b), 1000);
 });

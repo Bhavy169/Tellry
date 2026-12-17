@@ -28,6 +28,11 @@ export function chapterRemaining(chapters, times, index, current, rate) {
   return Math.max(0, times[end] - current) / rate;
 }
 
+export function interruptionTarget(index, elapsed) {
+  if (elapsed < 10000 || !Number.isFinite(elapsed)) return null;
+  return Math.max(0, index - (elapsed >= 60000 ? 1 : 0));
+}
+
 export function resumeTarget(times, index, rate, sentenceOnly) {
   return positionAt(times, times[index], -5, rate, sentenceOnly);
 }

@@ -1,5 +1,7 @@
 # What this fork changes
 
+The 4.1–4.5.1 source builds add chapter navigation, document presets, multilingual speech and OCR, article filters, improved PDF layout and tagged audiobook export. See the [changelog](CHANGELOG.md) for the individual changes and the [guide](README.md#make-an-audiobook) for resume and cost details.
+
 Tellry is a fork of [swrdfish/Narro](https://github.com/swrdfish/Narro), the Chrome extension that
 reads web pages aloud. It starts from the original's 1.3.1 release (commit `037cca7`) and brings the
 cloud voices up to date: by late 2026, every model they offered was deprecated, and some had already

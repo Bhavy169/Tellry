@@ -11,6 +11,8 @@ for (const [from, to] of [
   ['icons/tellry.svg', 'tellry.svg'],
   ['icons/icon-32.png', 'icon-32.png'],
   ['icons/icon-128.png', 'icon-128.png'],
+  ['docs/audiobook.png', 'audiobook.png'],
+  ['docs/compare-voices.png', 'compare-voices.png'],
   ['docs/popup.png', 'popup.png'],
   ['docs/social-preview.png', 'social-preview.png'],
   ['docs/demo.mp4', 'demo.mp4'],

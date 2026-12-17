@@ -23,6 +23,7 @@ export function languageChoice(code, value) {
 
 export async function paragraphLanguage(sentences, index, fallback, api = globalThis.chrome?.i18n) {
   const first = sentences[index];
+  if (first.languageTag && first.languageTag !== 'und') return base(first.languageTag);
   const el = first.range?.startContainer?.parentElement || first.el;
   const hint = el?.closest?.('[lang]');
   if (hint && hint !== el.ownerDocument.documentElement && hint.lang && hint.lang !== 'und') return base(hint.lang);

@@ -28,7 +28,7 @@ export const KEEP_MS = 60 * 60 * 1000;
 const busy = () => ({ error: 'An export is already running.', code: 'busy' });
 const STOPPED = { error: 'The export stopped unexpectedly.', code: 'failed' };
 const unsaved = (clips, saved = 0) => ({
-  saved, clips: clips.slice(saved).map(({ text, newBlock = false }) => ({ text, newBlock: !!newBlock })),
+  saved, clips: clips.slice(saved).map(({ text, newBlock = false, choice }) => ({ text, newBlock: !!newBlock, ...(choice && { choice }) })),
 });
 
 /**
@@ -73,7 +73,7 @@ export function createExportRunner({
     outcome ??= await exportAudio({
       clips, sink, sampleRate, signal: controller.signal, decode,
       encoder: makeEncoder(),
-      getClip: (text, signal) => getClip(job, text, signal),
+      getClip: (text, signal, choice) => getClip(job, text, signal, choice),
       beforeClip: beforeClip && ((clip) => beforeClip(exportId, job, clip)),
       onProgress: (progress) => {
         Object.assign(state, { completedClips: progress.completedClips, seconds: progress.seconds });

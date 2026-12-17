@@ -32,6 +32,8 @@
 import { chunkLimits, readingClips } from './chunks.js';
 import { applySpeechRulesToChunk } from './speech-rules.js';
 import { quoteExport, checkQuote, quoteTerms } from './export-quote.js';
+import { bookClips, trackIdentity } from './book-clips.js';
+import { chatSettings } from './chat-prefs.js';
 import { exportReceipt } from './export-authority.js';
 
 export const EXPORT_QUOTE_KEY = 'exportQuote';
@@ -54,6 +56,7 @@ const exportError = (code, message, extra = {}) => Object.assign(new Error(messa
  */
 export function createExportHandler({
   getSettings, session, sentencesFrom, priceTable, toOffscreen,
+  languageStorage = globalThis.chrome?.storage?.local,
   hydrate = async (settings) => settings, alarms = null,
   prepareStart = async () => {}, sendStart = toOffscreen,
   now = () => Date.now(), newId = () => crypto.randomUUID(),
@@ -122,7 +125,9 @@ export function createExportHandler({
       if (now() >= kept.expiresAt) throw exportError('quote-expired', 'The quote has expired: get a new one.');
     };
     checkStart();
-    const settings = await getSettings();
+    const raw = await getSettings();
+    const multilingual = !!kept.clips[0]?.choice;
+    const settings = multilingual ? chatSettings(raw, {}) : raw;
     checkStart();
     const texts = kept.clips.map((clip) => clip.text);
     checkQuote(settings, texts, kept.contentId); // 'stale-quote': the voice changed; the quote stays
@@ -151,6 +156,7 @@ export function createExportHandler({
       const speech = await hydrate(settings);
       checkStart();
       receipt = await exportReceipt(speech, fresh, kept.id);
+      if (multilingual) receipt.multilingual = true;
       checkStart();
     } catch (error) {
       if (error?.code === 'locked' || error?.name === 'SecretsLockedError') {
@@ -178,8 +184,8 @@ export function createExportHandler({
     switch (msg.type) {
       case 'export-quote': {
         // Reading the page can take a while; only keeping the quote waits its turn.
-        const settings = await getSettings();
-        let clips;
+        let settings = await getSettings();
+        let clips, plan, identity;
         const chapters = [];
         if (Object.hasOwn(msg, 'remainderOf')) {
           if (typeof msg.remainderOf !== 'string' || !msg.remainderOf || msg.remainderOf.length > 128) {
@@ -190,7 +196,8 @@ export function createExportHandler({
           if (remaining?.exportId !== msg.remainderOf || !Array.isArray(remaining.clips) || !remaining.clips.length) {
             throw exportError('no-remainder', 'The unfinished part of this export is unavailable.');
           }
-          clips = remaining.clips.map(({ text, newBlock }, i) => ({ text, newBlock: i > 0 && !!newBlock }));
+          clips = remaining.clips.map(({ text, newBlock, choice }, i) => ({ text, newBlock: i > 0 && !!newBlock, ...(choice && { choice }) }));
+          if (clips[0]?.choice) settings = chatSettings(settings, {});
         } else {
           // Give the reader's rules the full context, then group and price only what will be
           // spoken. Start and remainder quotes already have these clips, so never reapply rules.
@@ -210,6 +217,28 @@ export function createExportHandler({
           const sentences = original.map((s) => ({ text: typeof s?.text === 'string' ? s.text : '', blockIndex: Number.isInteger(s?.blockIndex) ? s.blockIndex : 0,
               ...(typeof s?.speechLabel === 'string' && { speechLabel: s.speechLabel.slice(0, 182) }),
               trailingClosures: Number.isSafeInteger(s?.trailingClosures) ? s.trailingClosures : 0 }));
+          if (msg.batch || msg.track || msg.multilingual) {
+            if (msg.multilingual) {
+              settings = chatSettings(settings, {});
+              for (let i = 0; i < sentences.length; i++) {
+                for (const key of ['languageTag', 'pageLang']) {
+                  const tag = original[i][key];
+                  if (typeof tag === 'string') sentences[i][key] = tag.slice(0, 40);
+                }
+              }
+            }
+            const list = msg.batch && chapters.length > 1 ? chapters : [{ index: start, title: msg.chapter?.title || 'Chapter 1' }];
+            const tracks = await bookClips(sentences, list, settings, !!msg.multilingual, languageStorage, end);
+            const table = await priceTable();
+            const describe = async ({ clips, index, title }) => ({
+              index, title, ...await trackIdentity(settings, clips, priced(settings, clips.map(c => c.text), table)),
+            });
+            clips = tracks.flatMap(track => track.clips);
+            if (msg.batch) plan = await Promise.all(tracks.map(describe));
+            if (msg.track && tracks.length) identity = await describe(tracks[0]);
+            const quote = priced(settings, clips.map(c => c.text), table);
+            return { quote: await serially(() => offer(quote, clips)), chapters, plan, identity };
+          }
           const spoken = sentences.slice(start, end).map(({ blockIndex }, i) => ({
             text: applySpeechRulesToChunk(sentences, start + i, start + i, settings.speechRules), blockIndex,
           })).filter(({ text }) => text.trim());

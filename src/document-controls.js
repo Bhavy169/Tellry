@@ -9,7 +9,9 @@ const skips = ['skipUrls', 'skipCitations', 'skipParentheses'];
 const panel = byId('speech'), form = panel.querySelector('form');
 const rate = byId('rate'), select = byId('voice'), rules = byId('rules');
 const message = byId('message'), badge = byId('badge'), add = byId('add');
-let store, targets;
+let store, targets, style;
+const display = byId('display');
+display.onchange = () => style?.scope(display.checked);
 
 function ruleRow(rule = {}) {
   const row = document.createElement('fieldset');
@@ -50,6 +52,7 @@ function ruleRow(rule = {}) {
 add.onclick = () => ruleRow().elements.namedItem('find').focus();
 
 function fill(settings, choices) {
+  display.checked = !!choices.reader;
   targets = [];
   select.replaceChildren();
   function option(voice, label) {
@@ -79,12 +82,13 @@ function draft() {
     find: e.namedItem('find').value, replace: e.namedItem('replace').value,
     enabled: e.enabled.checked, wholeWord: e.wholeWord.checked, matchCase: e.matchCase.checked,
   }));
-  const choices = documentChoices({ voice: targets[select.value], rate: rate.valueAsNumber, speechRules });
+  const choices = documentChoices({ reader: display.checked && style?.current(), voice: targets[select.value], rate: rate.valueAsNumber, speechRules });
   if (choices?.speechRules.replacements.length !== speechRules.replacements.length) return null;
   return choices;
 }
 
 function activate(choices, settings, edit, label) {
+  style?.restore(choices?.reader, settings.display.reader);
   document.dispatchEvent(new CustomEvent('tellry-document-speech', { detail: { choices, edit } }));
   const fallback = choices && resolveDocumentSpeech(settings, choices).engine !== choices.voice.engine;
   badge.textContent = label;
@@ -109,6 +113,7 @@ async function change(action) {
     if (owner !== store) return;
     if (!choices) fill(settings, currentChoices(settings));
     if (action === 'current') {
+      style?.restore(null, settings.display.reader);
       message.textContent = 'Defaults loaded. Apply or save to use them.';
       return;
     }
@@ -131,7 +136,8 @@ document.addEventListener('tellry-document-rate', event => {
   message.textContent = 'Speed changed for this tab. Save to remember it.';
 });
 
-export async function showDocumentControls(doc, contentKey, tab) {
+export async function showDocumentControls(doc, contentKey, tab, styleControls) {
+  style = styleControls;
   panel.hidden = true;
   store = null;
   if (!tab || tab.incognito || chrome.extension?.inIncognitoContext) return;

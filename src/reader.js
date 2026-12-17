@@ -88,6 +88,21 @@ const PROBLEMS = {
 
 let reader = readerOf();
 let saveTimer = 0;
+let scoped = false;
+const styleControls = {
+  current: () => reader,
+  scope(enabled) {
+    scoped = enabled;
+    if (!enabled) getSettings().then(followDefault, () => {});
+  },
+  restore(value, fallback) {
+    scoped = !!value;
+    showReader(value || fallback);
+  },
+};
+function followDefault(settings) {
+  if (!scoped && !saveTimer) showReader(settings.display.reader);
+}
 
 function showReader(value) {
   reader = readerOf(value);
@@ -107,13 +122,14 @@ function showReader(value) {
 // A choice shows at once and is saved a moment later (a slider moves through many values).
 function choose(change) {
   showReader({ ...reader, ...change });
+  if (scoped) return;
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(save, 300);
+  const chosen = reader;
+  saveTimer = setTimeout(() => save(chosen), 300);
 }
 
-async function save() {
+async function save(chosen) {
   saveTimer = 0;
-  const chosen = reader;
   try {
     await updateSettings((settings) => { settings.display = { ...displayOf(settings.display), reader: chosen }; });
   } catch (error) {
@@ -141,14 +157,14 @@ $('#reader-options').addEventListener('keydown', (event) => {
 });
 
 showReader(reader);
-getSettings().then((settings) => showReader(settings.display.reader), () => {});
+getSettings().then(followDefault, () => {});
 // The reader view in Tellry's theme colour (its player follows it by itself, as on any page).
 followAccent({ surface: 'reader', getSettings });
 
 // Changed in another reader tab (or on the settings page): followed, unless a choice here is
 // still to be saved.
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes.settings && !saveTimer) getSettings().then((settings) => showReader(settings.display.reader), () => {});
+  if (area === 'local' && changes.settings && !saveTimer) getSettings().then(followDefault, () => {});
   if (area === 'session' && READER_STATE_KEY in changes) showState(changes[READER_STATE_KEY].newValue);
 });
 
@@ -203,7 +219,7 @@ async function show(doc, { source = '', heading = true } = {}) {
     localCopy = { doc, heading, id };
     copyState(items);
   }
-  await showDocumentControls(doc, contentKey, tab);
+  await showDocumentControls(doc, contentKey, tab, styleControls);
   // The text's language (for its voice, words and sentences), before anything reads it.
   if (language) document.documentElement.lang = language;
   else document.documentElement.removeAttribute('lang');

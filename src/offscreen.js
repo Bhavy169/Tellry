@@ -1,3 +1,4 @@
+import { chatSettings } from './chat-prefs.js';
 import { IN_BROWSER_ENGINES, requireRemoteSpeech } from './on-device.js';
 // Offscreen document: synthesizes and plays audio. Driven by the background service worker.
 import { synthesize, cacheKey, providerWordTimings, clipAlignment, cancelLocalSpeech, hideKey } from './engines.js';
@@ -701,7 +702,7 @@ function announce(message) {
   chrome.runtime.sendMessage({ target: 'export', ...message }).catch(() => {});
 }
 
-async function exportClip(receipt, text, signal) {
+async function exportClip(receipt, text, signal, choice) {
   async function permission(cacheOnly = false) {
     signal.throwIfAborted();
     const pendingUsage = cacheOnly ? [] : [...outbox.values()].filter((r) => r.kind !== 'heard');
@@ -709,7 +710,7 @@ async function exportClip(receipt, text, signal) {
     const answer = await untilAborted(pending, signal);
     signal.throwIfAborted();
     if (!answer?.speech) throw Object.assign(new Error('Export needs renewed authorisation.'), { code: answer?.code || 'unavailable' });
-    return answer.speech;
+    return receipt.multilingual ? chatSettings(answer.speech, choice || {}) : answer.speech;
   }
   if (cache.size) {
     const cachedSettings = await permission(true);
@@ -738,7 +739,7 @@ const exportRunner = createExportRunner({
   removeFile: removeExportFile,
   makeEncoder: () => workerEncoder(chrome.runtime.getURL('export-worker.js'), { sampleRate: EXPORT_SAMPLE_RATE, kbps: EXPORT_KBPS }),
   decode: (blob) => decodeToMono(blob, EXPORT_SAMPLE_RATE),
-  getClip: ({ receipt }, text, signal) => exportClip(receipt, text, signal),
+  getClip: ({ receipt }, text, signal, choice) => exportClip(receipt, text, signal, choice),
   announce,
   urls: { create: (file) => URL.createObjectURL(file), revoke: (url) => URL.revokeObjectURL(url) },
   sampleRate: EXPORT_SAMPLE_RATE,

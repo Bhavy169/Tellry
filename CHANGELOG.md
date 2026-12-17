@@ -4,6 +4,23 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
+## 4.5.1 (unreleased)
+
+- Add a long-document benchmark and browser checks for narrow settings pages, tagged chapter files and resuming without duplicate requests.
+- Keep speech rules consistent at chapter boundaries. Avoid retaining progress events for every completed audiobook track.
+
+## 4.5.0 (unreleased)
+
+- Smart rewind returns to a sentence boundary after a pause. Reassign in-page playback keys and compare two local voices on the same sample.
+- Optionally track daily listening time on this device and check progress across your Library.
+- Save Reader appearance alongside a document’s voice, speed and pronunciations.
+
+## 4.4.0 (unreleased)
+
+- Save a book as numbered MP3 chapters with title, author and optional cover art. Review a whole-book estimate before starting.
+- Resume into the same folder to skip matching completed chapters. An incomplete chapter starts again and can incur charges again.
+- Choose local multilingual voices separately for audio exports.
+
 ## 4.3.0 (unreleased)
 
 - Choose what to hear in web articles. Add table headings to spoken values, skip notes and repeated headings, or include code and mathematical text.
