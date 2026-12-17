@@ -1,3 +1,4 @@
+import { chatSettings } from './chat-prefs.js';
 import { budgetOn, withinBudget } from './spending.js';
 import { serverCost } from './local-profiles.js';
 import { serverRefusal } from './server-transport.js';
@@ -41,7 +42,8 @@ export async function authorizeClip(receipt, {
   getSettings, hydrate, priceTable, today = () => new Date(),
   forSynthesis = true, checkBudget, countUsage, pendingUsage = [],
 }) {
-  const settings = await getSettings();
+  const raw = await getSettings();
+  const settings = receipt.multilingual ? chatSettings(raw, {}) : raw;
   const blocked = serverRefusal(settings);
   if (blocked) throw failure(blocked.code, blocked.error);
   if (receipt.voice !== contentId(settings, []) || receipt.engine !== settings.engine) {

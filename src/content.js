@@ -19,11 +19,12 @@ import { createDocsHighlighter } from './google-docs-highlight.js';
 import { chunkBounds, chunkEnd, chunkLimits, chunkText, sentenceAtFraction, sentenceEndFraction, startsNewBlock } from './chunks.js';
 import { pageKey, positionEntry, findPosition, fingerprint } from './positions.js';
 import { usesFragmentRoute } from './page-identity.js';
-import { PAGE_SHORTCUTS } from './shortcuts.js';
+import { CONSENT } from './daily-listening.js';
+import { SHORTCUT_KEY, playbackKeys, PAGE_SHORTCUTS } from './shortcuts.js';
 import { charOffsets, paragraphIndexAt, paragraphStart, paragraphsOf, readingPosition } from './paragraphs.js';
 import { transcriptWindow, detectSource } from './transcript-store.js';
 import { chaptersOf } from './chapters.js';
-import { chapterPage, chapterRemaining, resumeTarget, listeningTimes, passages, playbackTime, timeJump } from './listening.js';
+import { chapterPage, chapterRemaining, interruptionTarget, resumeTarget, listeningTimes, passages, playbackTime, timeJump } from './listening.js';
 import {
   applySpeechRulesToChunk,
   applySpeechRulesToChunkMapped,
@@ -1412,6 +1413,7 @@ function main() {
     reportTranscript();
   }
 
+  let interruptedAt = null;
   function pause() {
     // A queued reader may still be waiting for the PDF or its bookmark. There
     // is no clip to pause yet. Resume will prepare the page again from scratch.
@@ -1434,6 +1436,7 @@ function main() {
     if (state.decision) return ui.showNotice({ ...state.decision.card, dismissible: false }); // answer first
     if (state.stale) return recover(); // the paused clip's text isn't on the page any more
     const seq = state.seq;
+    const elapsed = interruptedAt === null ? 0 : Date.now() - interruptedAt;
     setStatus('loading');
     holdLifeline();
     const settings = await getSettings().then(forThisPage).catch(() => null);
@@ -1442,6 +1445,10 @@ function main() {
     updateReadingSettings(settings);
     // A clip heard to the end (even just as Pause arrived) should not play again.
     if (state.endedSeq === seq) return play(state.chunk.end + 1, { first: false });
+    if (settings.rewindOnResume && !chat && !kindle && !state.selectionOnly && !state.ocrMode) {
+      const target = interruptionTarget(state.idx, elapsed);
+      if (target !== null) return play(target);
+    }
     // No clip was sent if Pause overtook a cache lookup. A failed voice also
     // leaves no reusable clip, even if the backup uses the same engine.
     if (state.chunk?.audioKey !== audioKey(state.languageRoute?.choice.lang || readingLang())) return play(state.idx);
@@ -1833,7 +1840,7 @@ function main() {
         if (resumed && i > 0 && settings.rewindOnResume && !library?.bookmark && !chat && !kindle) {
           const book = layout();
           const times = book.times ??= listeningTimes(book.sentences);
-          return { ...resumeTarget(times, i, state.rate, singleSentence()), resumed };
+          return { ...resumeTarget(times, i, state.rate, true), resumed };
         }
         return { index: i >= 0 ? i : fromSelection ? 0 : firstVisibleSentence(), resumed };
       }
@@ -2357,10 +2364,43 @@ function main() {
 
   // The player's shortcuts, only in the tab that's reading (playing, loading or paused). A tab whose
   // player still shows after reading moved to another tab, or stopped, leaves the keys to the page.
+  let bindings = PAGE_SHORTCUTS;
+  let since, started, heartbeat;
+  function track(playing) {
+    clearTimeout(heartbeat);
+    const end = Date.now();
+    if (started != null && end > started) send({ type: 'listening-time', since, start: started, end });
+    started = playing && since ? end : null;
+    if (started != null) heartbeat = setTimeout(() => track(state.status === 'playing'), 30000);
+  }
+  function localPreferences(values) {
+    if (SHORTCUT_KEY in values) bindings = playbackKeys(values[SHORTCUT_KEY]) || PAGE_SHORTCUTS;
+    if (!isIncognito() && CONSENT in values) {
+      since = values[CONSENT];
+      started = null;
+      track(state.status === 'playing' && state.endedSeq !== state.seq);
+    }
+  }
+  // A preference change can overtake the initial read.
+  const pendingPreferences = new Set([SHORTCUT_KEY, CONSENT]);
+  chrome.storage.local.get([...pendingPreferences]).then(values => {
+    for (const key of pendingPreferences) localPreferences({ [key]: values[key] });
+  }, () => {});
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local') return;
+    for (const key of [SHORTCUT_KEY, CONSENT]) {
+      if (changes[key]) {
+        pendingPreferences.delete(key);
+        localPreferences({ [key]: changes[key].newValue });
+      }
+    }
+  });
+  window.addEventListener('pagehide', () => track(false));
   const isReading = () => ui.visible && (state.preparing || state.status !== 'idle');
   document.addEventListener('keydown', (e) => {
     if (!isReading() || !e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey || e.repeat) return;
-    const shortcut = PAGE_SHORTCUTS.find((s) => s.code === e.code);
+    if (e.defaultPrevented || e.isComposing) return;
+    const shortcut = bindings.find((s) => s.code && s.code === e.code);
     if (!shortcut || isEditable(e.composedPath()[0])) return;
     e.preventDefault();
     e.stopPropagation();
@@ -2382,6 +2422,8 @@ function main() {
   }, { capture: true, passive: true });
 
   function setStatus(status, { report = true } = {}) {
+    if (since && status !== state.status) track(status === 'playing');
+    interruptedAt = status === 'paused' && state.status === 'playing' ? Date.now() : null;
     state.status = status;
     watchPage();
     // The word clock runs only while the voice is heard.
@@ -2506,6 +2548,7 @@ function main() {
         const chapters = new Map(chaptersOf(sentences).map(({ index, title }) => [index, title]));
         return { sentences: sentences.map(({ text, blockIndex, trailingClosures, speechLabel }, index) => ({
           ...(speechLabel && { speechLabel }),
+          ...(msg.multilingual && { languageTag: sentences[index].el?.closest?.('[lang]:not(html)')?.lang || '', pageLang: pageLang() }),
           ...(chapters.size > 1 && chapters.has(index) && { chapterTitle: chapters.get(index) }),
           text, blockIndex, ...(trailingClosures && { trailingClosures }),
         })), title: document.title };
@@ -2627,6 +2670,7 @@ function main() {
         ui.setBuffer(msg);
         break;
       case 'ended': {
+        if (started != null) track(false); // Exclude the silence between paragraphs.
         state.endedSeq = msg.seq; // also when paused: Play then reads on from the next clip
         if (state.status === 'paused') break;
         if (msg.pauseAtEnd) {

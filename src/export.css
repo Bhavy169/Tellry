@@ -4,6 +4,14 @@
 .export h2:focus { outline: none; }
 .export-none[hidden] { display: none; }
 
+#book-options { min-width: 0; margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
+#book-options legend { font-weight: 600; }
+#book-options label { display: block; margin: 6px 0; }
+#book-options .note { margin: 4px 0 10px; }
+#book-details input { display: block; width: 100%; min-width: 0; margin-top: 4px; }
+#book-details input[type="text"] { padding: 7px; background: var(--surface); color: inherit; font: inherit; border: 1px solid var(--border-strong); border-radius: 6px; }
+#book-report { overflow-wrap: anywhere; }
+
 /* The quote: what will be made, what it costs, and the agreement to pay it. */
 .export-quote {
   display: grid; gap: 10px; padding: 12px 14px;

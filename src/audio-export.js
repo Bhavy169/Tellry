@@ -70,7 +70,7 @@ export async function exportAudio({ clips, getClip, decode, encoder, sink, sampl
       if (signal?.aborted) throw cancelled();
       let blob;
       try {
-        blob = await getClip(text, signal);
+        blob = await getClip(text, signal, clips[i].choice);
       } catch (error) {
         if (signal?.aborted || error?.cancelled || error?.code === 'cancelled') throw cancelled();
         throw Object.assign(error, { code: error.code || 'synthesis', failedClip: i + 1 });

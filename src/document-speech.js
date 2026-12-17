@@ -1,3 +1,4 @@
+import { readerOf } from './reading-display.js';
 import { normaliseTarget, targetSettings, voiceTarget } from './voice-targets.js';
 import { IN_BROWSER_ENGINES, forSpeech } from './on-device.js';
 import { normalizeSpeechRules } from './speech-rules.js';
@@ -12,7 +13,7 @@ export function documentVoice(raw) {
 
 export function documentChoices(raw) {
   const playback = documentVoice(raw);
-  return playback && { ...playback, speechRules: normalizeSpeechRules(raw.speechRules) };
+  return playback && { ...playback, ...(raw.reader && { reader: readerOf(raw.reader) }), speechRules: normalizeSpeechRules(raw.speechRules) };
 }
 
 export function currentChoices(settings) {

@@ -98,7 +98,7 @@ const shippedEspeak = () => {
 };
 const { phonemize } = englishPhonemizer(shippedEspeak);
 
-for (const [model, weights] of languages ? [] : TARGETS) {
+for (const [model, weights] of languages ? [] : flags.includes('--mini') ? [['kitten-2-mini', 'int8']] : TARGETS) {
   const spec = KITTEN2_MODELS[model];
   console.log(`${spec.name} (${weights}) @ ${spec.revision.slice(0, 12)}`);
   try {

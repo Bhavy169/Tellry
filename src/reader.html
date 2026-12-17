@@ -143,11 +143,13 @@
   </aside>
   <aside id="document-speech" lang="en" dir="ltr" hidden>
     <details>
-      <summary>Voice, speed and pronunciation for this document <span id="document-badge"></span></summary>
+      <summary>Voice, speed, pronunciation and display for this document <span id="document-badge"></span></summary>
       <form autocomplete="off">
         <fieldset>
           <legend>Reading preferences</legend>
           <p>Apply for this tab, or save an encrypted copy in this Chrome profile for future readings. Changes stop playback. Your defaults stay the same.</p>
+          <label><input type="checkbox" id="document-display"> Use a separate text style for this document</label>
+          <p>Check first, then adjust Text in the toolbar. Apply or save here to include the style.</p>
           <button type="button" class="secondary" id="document-current">Load current defaults</button>
           <label>Voice <select id="document-voice"></select></label>
           <p>Cloud and server voices send text to their service. System voices may use the network. If that service or server is no longer selected, Tellry uses Kokoro instead.</p>

@@ -81,6 +81,21 @@ test('style instruction inputs match both portability limits and show legacy tex
   }
 });
 
+test('playback keys reject conflicts, persist locally and reset without changing reading settings', async () => {
+  const profile = await browserProfile({ settings: { engine: 'kokoro' } });
+  const page = await open(profile, '#shortcuts');
+  const selector = '#shortcuts select';
+  await until(() => page.$(selector)?.value === 'KeyR', 'default playback key');
+  const before = structuredClone(profile.local.data.get('settings'));
+  page.pick(selector, 'KeyS');
+  await until(() => page.$(selector).value === 'KeyR', 'conflict rejected');
+  page.pick(selector, 'KeyP');
+  await until(() => profile.local.data.get('playbackKeys')?.toggle === 'KeyP', 'saved binding');
+  page.$('#reset-shortcuts').click();
+  await until(() => !profile.local.data.has('playbackKeys') && page.$(selector).value === 'KeyR', 'reset');
+  assert.deepEqual(profile.local.data.get('settings'), before);
+});
+
 // --- Two pages, the popup, and changes made elsewhere ---------------------------------------------
 
 test('two tabs editing different fields at once: both edits land, and each tab shows the other\'s', async () => {

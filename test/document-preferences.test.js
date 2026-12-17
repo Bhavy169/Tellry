@@ -72,7 +72,10 @@ test('Reader controls apply temporarily, save, restore local text, forget and sk
   t.after(() => window.close());
   const { showDocumentControls } = await import('../src/document-controls.js');
   const doc = { title: 'Local text', blocks: [{ text: 'SQL' }] };
-  const open = async (incognito = false) => showDocumentControls(doc, await localDocId(doc), { incognito });
+  let scoped, restored;
+  const style = { scope(enabled) { scoped = enabled; }, current: () => ({ size: 140, extra: 'ignored' }),
+    restore(value) { restored = value; } };
+  const open = async (incognito = false) => showDocumentControls(doc, await localDocId(doc), { incognito }, style);
   const get = id => document.querySelector('#document-' + id);
   let applied;
   document.addEventListener('tellry-document-speech', e => { applied = e.detail.choices; });
@@ -92,14 +95,23 @@ test('Reader controls apply temporarily, save, restore local text, forget and sk
   assert.equal(applied.rate, 1.7);
   assert.equal(applied.voice.engine, 'piper');
   assert.deepEqual(local.data, {});
+  get('display').click();
+  assert.equal(scoped, true);
   await click('#document-speech [type=submit]');
+  restored = null;
   await open();
+  assert.equal(get('display').checked, true);
+  assert.equal(restored.size, 140);
+  assert.equal('extra' in restored, false);
+  assert.equal('reader' in documentVoice(applied), false);
   assert.equal(applied.speechRules.replacements[0].replace, 'sequel');
   assert.equal(applied.rate, 1.7);
   await open(true);
   assert.equal(get('speech').hidden, true);
   await open();
   await click('#document-forget');
+  assert.equal(restored, undefined);
+  assert.equal(get('display').checked, false);
   assert.equal(applied, null);
   assert.deepEqual(local.data, {});
 });

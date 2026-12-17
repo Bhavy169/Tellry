@@ -40,6 +40,7 @@ const LONG = Array.from({ length: 8 }, (_, i) => `Paragraph ${i + 1} of a long r
 const server = await startServer({
   '/rivers.html': { body: page('Rivers', RIVERS).body.replace(/<p>(.*?)<\/p>/g, (p, text) =>
     [RIVERS[0], RIVERS[2]].includes(text) ? '<h2>' + text + '</h2>' : p) },
+  '/book.html': page('The river path', ['Chapter one', 'A river runs through the forest.', 'Chapter two', 'Two friends cross the bridge.']),
   '/long.html': page('A long read', LONG),
   '/short.html': page('Short', ['A short page waits its turn.']),
   '/doc.pdf': { type: 'application/pdf', body: Buffer.from(makePdf([[[72, 700, 12, 'Field notes from a PDF.'], [72, 680, 12, 'It has a second sentence.']]])) },
@@ -349,6 +350,54 @@ try {
   await click(settings, button('Delete: Short'));
   await until(async () => !(await rows()).some((r) => r.name === 'Short'), 'Short deleted');
   console.log('A server marked Free at its address: quoted "Free" with nothing to agree to; Make the MP3 made it');
+
+  // The native folder picker needs a person. Use a real directory in the
+  // disposable profile and run all file, encoder and resume logic normally.
+  const bookPage = await browser.newPage();
+  await bookPage.goto(server.origin + '/book.html');
+  await saveFrom(await popupFor(await tabIdOf(settings, server.origin + '/book.html')));
+  await settings.evaluate(() => {
+    window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('Audiobooks', { create: true });
+  });
+  await click(settings, '#book-batch');
+  await settings.waitForSelector('#book-folder', { visible: true });
+  await click(settings, '#book-folder');
+  await settings.waitForFunction(() => !document.querySelector('#export-start').disabled);
+  await settings.type('#book-author', 'Sam Green');
+  if (process.env.TELLRY_BOOK_SHOT) {
+    await settings.setViewport({ width: 1300, height: 1080 });
+    await settings.evaluate(() => {
+      document.activeElement.blur();
+      document.querySelector('#export-quote').scrollIntoView({ block: 'center' });
+    });
+    await (await settings.$('#export-quote')).screenshot({ path: process.env.TELLRY_BOOK_SHOT });
+  }
+  const runBook = async () => {
+    await click(settings, '#export-start');
+    await settings.waitForFunction(() => !document.querySelector('#book-report').hidden &&
+      /^(Finished|Stopped)/.test(document.querySelector('#book-report').textContent) && !document.querySelector('#export-notice-action').hidden, { timeout: 30000 });
+    return settings.$eval('#book-report', el => el.textContent);
+  };
+  assert.match(await runBook(), /Saved 2 chapters/);
+  const names = await settings.evaluate(async () => {
+    const folder = await window.showDirectoryPicker();
+    const files = [];
+    for await (const [name, handle] of folder.entries()) {
+      const file = await handle.getFile();
+      const header = await file.slice(0, 300).text();
+      if (!header.startsWith('ID3') || !header.includes('Sam Green') || file.size < 1000) throw Error('Bad chapter file');
+      files.push(name);
+    }
+    return files.sort();
+  });
+  assert.deepEqual(names, ['01 - Chapter one.mp3', '02 - Chapter two.mp3']);
+  const afterBook = spokenTo(voice).length;
+  await click(settings, '#export-notice-action');
+  await settings.waitForFunction(() => !document.querySelector('#export-start').disabled);
+  assert.match(await runBook(), /skipped 2/);
+  assert.equal(spokenTo(voice).length, afterBook);
+  await click(settings, '#export-dismiss');
+  console.log('Two tagged MP3s saved. Resume skipped both with zero new requests.');
 
   // --- This month's spending limit reached: a server marked Paid is sent nothing, and the limit is a
   // press away. The month's spending ($2 over a $1 limit) is written into storage, as smoke-spending does.

@@ -226,3 +226,7 @@ h1 {
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
 }
+
+.preview-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 2rem; }
+.preview-pair img { display: block; width: 100%; height: auto; border-radius: 10px; }
+.preview-pair h3 { margin-top: 1.5rem; }

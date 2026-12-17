@@ -15,7 +15,9 @@ import {
   getSettings, getSettingsForOptions, isRealtimeModel, bringUpToDate, SUPERTONIC_LANGUAGES, updateSettings, settingsCopy,
   updateSettingsAndKeys,
 } from './settings.js';
-import { PAGE_SHORTCUTS, shortcutKeys } from './shortcuts.js';
+import { setupListeningTools } from './listening-tools.js';
+import { withLock } from './locks.js';
+import { SHORTCUT_KEY, playbackCodes, playbackKeys, shortcutKeys } from './shortcuts.js';
 import { enhanceSelects } from './select.js';
 import { setUpLanguages } from './language-controls.js';
 import { setUpOcrLanguage } from './ocr-language.js';
@@ -1123,7 +1125,66 @@ async function renderShortcuts() {
     item.append(dt, dd);
     list.append(item);
   };
-  for (const { label, keys } of PAGE_SHORTCUTS) row(label, keyCaps(shortcutKeys(keys, mac)));
+  const storage = chrome.storage.local;
+  const status = $('#shortcut-status');
+  const selects = new Map();
+  function displayKeys(saved) {
+    for (const { action, code } of playbackKeys(saved) || playbackKeys()) selects.get(action).value = code;
+  }
+  for (const { label, action } of playbackKeys()) {
+    const select = document.createElement('select');
+    selects.set(action, select);
+    select.disabled = true;
+    select.setAttribute('aria-label', label);
+    select.add(new Option('Disabled', ''));
+    for (const key of playbackCodes) {
+      const name = 'Alt+Shift+' + key.replace(/^(Key|Arrow)/, '');
+      select.add(new Option(shortcutKeys(name, mac).map(k => k.label).join(mac ? '' : '+'), key));
+    }
+    select.onchange = async () => {
+      const value = select.value;
+      try {
+        await withLock(SHORTCUT_KEY, async () => {
+          const saved = (await storage.get(SHORTCUT_KEY))[SHORTCUT_KEY];
+          const bindings = playbackKeys(saved) || playbackKeys();
+          const next = Object.fromEntries(bindings.map(b => [b.action, b.action === action ? value : b.code]));
+          if (!playbackKeys(next)) {
+            displayKeys(saved);
+            status.textContent = 'Already assigned. Disable the other shortcut first.';
+            return;
+          }
+          await storage.set({ [SHORTCUT_KEY]: next });
+          displayKeys(next);
+          status.textContent = 'Shortcut saved on this device.';
+        });
+      } catch {
+        await refresh();
+        status.textContent = 'Could not save shortcuts.';
+      }
+    };
+    row(label, [select]);
+  }
+  async function refresh() {
+    try {
+      displayKeys((await storage.get(SHORTCUT_KEY))[SHORTCUT_KEY]);
+      for (const select of selects.values()) select.disabled = false;
+    } catch {
+      status.textContent = 'Could not load shortcuts.';
+    }
+  }
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes[SHORTCUT_KEY]) displayKeys(changes[SHORTCUT_KEY].newValue);
+  });
+  await refresh();
+  $('#reset-shortcuts').onclick = async () => {
+    try {
+      await withLock(SHORTCUT_KEY, () => storage.remove(SHORTCUT_KEY));
+      displayKeys();
+      status.textContent = 'Default shortcuts restored.';
+    } catch {
+      status.textContent = 'Could not reset shortcuts.';
+    }
+  };
   row('Jump to a sentence', keyCaps([...shortcutKeys('Alt', mac), { label: 'Click', name: 'Mouse click' }]));
   // Chrome's shortcuts work everywhere, so they're only listed once someone has set one.
   for (const [name, label] of CHROME_SHORTCUTS) {
@@ -1513,7 +1574,11 @@ async function init() {
     renderSavedKeys();
     scheduleSave();
   });
-  newDay = watchForNewDay(followDate, { shownFor });
+  const refreshListening = setupListeningTools(document, chrome);
+  newDay = watchForNewDay(day => {
+    followDate(day);
+    refreshListening();
+  }, { shownFor });
 
   setUpNowReading($('#now'), { compact: true, onError: (text) => setStatus(text, true) });
   renderShortcuts();

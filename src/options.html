@@ -237,6 +237,13 @@
           </div>
         </div>
 
+        <div class="group" id="compare-voices">
+          <h3>Compare voices</h3>
+          <p class="note">Play the same sample with two in-browser voices. Models may download on first use. Your reading voice stays the same.</p>
+          <blockquote id="compare-passage"></blockquote>
+          <button class="btn small" type="button" id="compare-stop">Stop sample</button>
+          <p role="status" id="compare-status"></p>
+        </div>
         <div class="group" id="voice-previews">
           <h3>Voice previews</h3>
           <p class="note">Choose when voices play a short sample automatically while browsing the voice picker.</p>
@@ -280,8 +287,18 @@
           <label class="switch-row"><span>Remember where I stopped<span class="sub" id="history-info">Store up to 200 recent titles, links and positions on this device. Turning this off pauses automatic history. Items you save in Library keep their own progress.</span></span><input type="checkbox" role="switch" id="remember-reading" aria-describedby="history-info" disabled></label>
           <div><button type="button" class="btn small" id="clear-history">Clear listening history…</button>
             <p class="note" role="status" id="history-status"></p></div>
-          <label class="switch-row">Go back about 5 seconds when reopening a saved reading <input type="checkbox" role="switch" data-key="rewindOnResume"></label>
+          <label class="switch-row">Smart rewind after interruptions. Restart the sentence after a 10-second pause, or the previous sentence after a minute. Reopen saved readings about 5 seconds back at a sentence boundary. <input type="checkbox" role="switch" data-key="rewindOnResume"></label>
           <label class="switch-row">Scroll to follow the reading <input type="checkbox" role="switch" data-key="autoScroll"></label>
+        </div>
+        <div class="group">
+          <h3>Listening statistics</h3>
+          <label class="switch-row">Keep daily listening time on this device<input type="checkbox" id="track-time" disabled></label>
+          <p class="note">Up to 30 listening days, excluding private tabs. Only dates and time played are saved. Turning this off pauses collection. Usage and saved Library progress are separate.</p>
+          <div id="daily-time"></div>
+          <button type="button" class="btn small" id="clear-time">Clear daily totals</button>
+          <button type="button" class="btn small" id="show-progress">Show Library progress</button>
+          <div id="book-progress" role="status"></div>
+          <p id="time-status" role="status"></p>
         </div>
         <div class="group">
           <h3>Article content</h3>
@@ -433,6 +450,20 @@
             <label id="export-scope" hidden>Save
               <select id="export-chapter" data-native></select>
             </label>
+            <fieldset id="book-options" hidden>
+              <legend>Audio options</legend>
+              <label><input id="book-local" type="checkbox"> Switch languages locally with Kitten Mini</label>
+              <p class="note">Uses your language voices and dictionaries. Voice files may download on first use.</p>
+              <label><input id="book-batch" type="checkbox"> Make a numbered MP3 for each chapter</label>
+              <div id="book-details" hidden>
+                <label>Book title<input id="book-title" type="text" maxlength="160"></label>
+                <label>Author<input id="book-author" type="text" maxlength="160"></label>
+                <label>Cover (optional, JPEG or PNG up to 2 MB)<input id="book-art" type="file" accept="image/jpeg,image/png"></label>
+                <button id="book-folder" class="secondary" type="button">Choose folder…</button>
+                <p class="note">Keep this tab and the source open. To resume, choose the same folder and metadata. Matching finished chapters are skipped. Interrupted chapters start over and may cost money again. The estimate covers the whole book.</p>
+              </div>
+            </fieldset>
+            <p id="book-report" role="status" hidden></p>
             <p class="note export-wait" id="export-wait" hidden></p>
             <dl class="export-facts" id="export-facts" hidden></dl>
             <p class="export-problem" id="export-problem" hidden></p>
@@ -565,6 +596,9 @@
         </header>
         <div class="group">
           <!-- The player's keys (shortcuts.js), then any Chrome shortcuts the person has set. -->
+          <p class="note">Choose a physical key with Alt + Shift (Option + Shift on Mac), or disable individual shortcuts.</p>
+          <button class="btn small" type="button" id="reset-shortcuts">Reset playback shortcuts</button>
+          <p role="status" id="shortcut-status"></p>
           <dl class="shortcuts" id="shortcuts"></dl>
           <p><button type="button" class="link-button" id="change-shortcuts">Set a shortcut that works on any page</button></p>
         </div>
