@@ -31,6 +31,10 @@ try {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.setViewport({ width: 1280, height: 980 });
+  if (process.env.TELLRY_SLOW_CPU === '1') {
+    await page.emulateCPUThrottling(4);
+    console.log('Settings with 4x CPU slowdown');
+  }
   const before = performance.now();
   await page.goto('chrome-extension://' + extension.id + '/options.html#voices');
   await page.waitForSelector('#compare-voices select', { visible: true });

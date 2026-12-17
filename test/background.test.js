@@ -784,3 +784,28 @@ test('Incognito privacy, paused-tab navigation cleanup, pick-mode transcript pro
     await send({ type: 'sleep-timer-clear' }, { id: fake.chrome.runtime.id, url: fake.chrome.runtime.getURL('popup.html') });
   }
 });
+
+test('audio in another tab pauses only when opted in and still audible', async t => {
+  const session = fake.chrome.storage.session;
+  const sent = [];
+  let audible = true;
+  t.mock.method(fake.chrome.tabs, 'get', async () => ({ audible }));
+  t.mock.method(fake.chrome.tabs, 'sendMessage', async (id, msg) => sent.push([id, msg]));
+  await session.set({ readerState: { tabId: 42, status: 'playing' } });
+  async function play(id, extra = {}) {
+    for (const fn of fake.chrome.tabs.onUpdated.listeners) fn(id, { audible: true }, { id, ...extra });
+    await new Promise(resolve => setTimeout(resolve, 15));
+  }
+  await local.set({ settings: { pauseForAudio: false } });
+  await play(41);
+  await local.set({ settings: { pauseForAudio: true } });
+  await play(42);
+  await play(41, { incognito: true });
+  await play(41, { mutedInfo: { muted: true } });
+  audible = false;
+  await play(41);
+  audible = true;
+  await play(41);
+  assert.deepEqual(sent, [[42, { type: 'control', action: 'pause', reason: 'other-audio' }]]);
+  await session.remove('readerState');
+});

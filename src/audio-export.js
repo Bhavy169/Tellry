@@ -26,7 +26,8 @@ export function untilAborted(promise, signal) {
 
 /**
  * Speaks `clips` ([{ text, newBlock }]) into one MP3, written to `sink` as it's made: no clip's audio
- * or encoding is kept once it's written, so memory doesn't grow with the length of the export.
+ * or encoding stays in memory once written. An audiobook checkpoint stores the
+ * decoded samples on disk before adding the block pause or transferring to the worker.
  *
  * For each clip in turn:
  *   beforeClip({ index, total, text, newBlock }): may this clip be asked for? It's called
@@ -50,7 +51,7 @@ export function untilAborted(promise, signal) {
  * playable MP3 of those clips (`partial`). With none written, the file is discarded and partial is
  * null. sink is { write(bytes), close() → { file, bytes }, discard() }.
  */
-export async function exportAudio({ clips, getClip, decode, encoder, sink, sampleRate, signal, onProgress, beforeClip }) {
+export async function exportAudio({ clips, getClip, decode, encoder, sink, sampleRate, signal, onProgress, beforeClip, checkpoint }) {
   const total = clips.length;
   let completed = 0;
   let samples = 0;
@@ -68,21 +69,26 @@ export async function exportAudio({ clips, getClip, decode, encoder, sink, sampl
         throw failure(error?.code || 'refused', error?.message || `Clip ${i + 1} of ${total} wasn't allowed.`, { failedClip: i + 1, detail: error?.detail });
       }
       if (signal?.aborted) throw cancelled();
-      let blob;
-      try {
-        blob = await getClip(text, signal, clips[i].choice);
-      } catch (error) {
-        if (signal?.aborted || error?.cancelled || error?.code === 'cancelled') throw cancelled();
-        throw Object.assign(error, { code: error.code || 'synthesis', failedClip: i + 1 });
+      let pcm = await checkpoint?.load(i);
+      if (signal?.aborted) throw cancelled();
+      if (!pcm) {
+        const started = Date.now();
+        let blob;
+        try {
+          blob = await getClip(text, signal, clips[i].choice, checkpoint && (() => checkpoint.mark(i)));
+        } catch (error) {
+          if (signal?.aborted || error?.cancelled || error?.code === 'cancelled') throw cancelled();
+          throw Object.assign(error, { code: error.code || 'synthesis', failedClip: i + 1 });
+        }
+        try {
+          pcm = await decode(blob);
+        } catch (error) {
+          throw failure('decode', `Clip ${i + 1} of ${total} couldn't be decoded (${error.message}).`, { failedClip: i + 1 });
+        }
+        blob = null;
+        if (!pcm?.length) throw failure('decode', `Clip ${i + 1} of ${total} has no audio.`, { failedClip: i + 1 });
+        await checkpoint?.save(i, pcm, Math.max(0, Date.now() - started));
       }
-      let pcm;
-      try {
-        pcm = await decode(blob);
-      } catch (error) {
-        throw failure('decode', `Clip ${i + 1} of ${total} couldn't be decoded (${error.message}).`, { failedClip: i + 1 });
-      }
-      blob = null;
-      if (!pcm?.length) throw failure('decode', `Clip ${i + 1} of ${total} has no audio.`, { failedClip: i + 1 });
       // The pause before a new block and the clip go to the encoder together, so a clip is either
       // all in the file or not at all. Lengths are counted first: the worker takes the buffer.
       const gap = i > 0 && newBlock ? Math.round(sampleRate * BLOCK_PAUSE) : 0;

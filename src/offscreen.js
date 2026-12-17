@@ -13,6 +13,7 @@ import { withinBudget, budgetSettings } from './spending.js';
 import { estimateWordTimings, speechSpan } from './word-timing.js';
 import { decodeToMono, workerEncoder, untilAborted, EXPORT_SAMPLE_RATE, EXPORT_KBPS } from './audio-export.js';
 import { createExportRunner } from './export-runner.js';
+import { bookCheckpoints } from './book-checkpoints.js';
 import { exportDirectory, createExportFile, removeExportFile, clearExportFiles } from './export-file.js';
 
 // Clips kept so going back (or reading on after a jump) replays them instead of synthesizing
@@ -92,10 +93,10 @@ function emit(tabId, seq, event, extra = {}) {
 
 // Media keys (and Chrome's media controls) act on this document's audio. Left to Chrome they'd
 // pause it behind the reader's back, so hand them to the reading tab like its own buttons.
-const MEDIA_ACTIONS = { play: 'toggle', pause: 'toggle', stop: 'stop', previoustrack: 'prev', nexttrack: 'next' };
+const MEDIA_ACTIONS = { play: 'media-play', pause: 'pause', stop: 'stop', previoustrack: 'prev', nexttrack: 'next' };
 for (const [key, action] of Object.entries(MEDIA_ACTIONS)) {
   navigator.mediaSession?.setActionHandler(key, () => {
-    if (current) chrome.runtime.sendMessage({ type: 'remote-control', action });
+    if (current) chrome.runtime.sendMessage({ type: 'remote-control', action, readingTab: current.tabId });
   });
 }
 
@@ -619,7 +620,7 @@ async function keepPreview(key, blob) {
 // Resolves { ok, kept? } once the preview starts, or { error, code }: 'reading', 'cancelled',
 // 'playback', a synthesis error's code, or with `keptOnly` (settings without a key), 'not-kept' when
 // the preview hasn't been made before.
-async function playPreview({ settings, sampleUrl, persist, keptOnly = false }) {
+async function playPreview({ settings, sampleUrl, persist, keptOnly = false, pronunciation }) {
   if (current && !current.paused && !current.failed && !audio.ended) return { error: 'Reading is playing.', code: 'reading' };
   stopPreview();
   const mine = { controller: new AbortController() };
@@ -636,9 +637,9 @@ async function playPreview({ settings, sampleUrl, persist, keptOnly = false }) {
     if (preview !== mine) return cancelled;
     previewAudio.src = sample;
   } else {
-    const text = previewText(settings); // in the voice's language, for Kitten TTS 2
+    const text = (settings.engine === 'kitten' && pronunciation) || previewText(settings); // in the voice's language, for Kitten TTS 2
     const key = previewKey(settings, text);
-    let blob = freePreviews.get(key) || (persist ? await keptPreview(key).catch(() => null) : null);
+    let blob = !pronunciation && (freePreviews.get(key) || (persist ? await keptPreview(key).catch(() => null) : null));
     if (preview !== mine) return cancelled;
     kept = !!blob;
     if (!blob && keptOnly) {
@@ -655,7 +656,7 @@ async function playPreview({ settings, sampleUrl, persist, keptOnly = false }) {
         return { error: error.message, code: error.cancelled ? 'cancelled' : error.code, detail: error.detail };
       }
       if (persist) await keepPreview(key, blob).catch(() => {});
-      else {
+      else if (!pronunciation) {
         freePreviews.delete(key);
         freePreviews.set(key, blob);
         while (freePreviews.size > 20) freePreviews.delete(freePreviews.keys().next().value);
@@ -702,7 +703,7 @@ function announce(message) {
   chrome.runtime.sendMessage({ target: 'export', ...message }).catch(() => {});
 }
 
-async function exportClip(receipt, text, signal, choice) {
+async function exportClip(receipt, text, signal, choice, mark) {
   async function permission(cacheOnly = false) {
     signal.throwIfAborted();
     const pendingUsage = cacheOnly ? [] : [...outbox.values()].filter((r) => r.kind !== 'heard');
@@ -724,6 +725,12 @@ async function exportClip(receipt, text, signal, choice) {
     }
   }
   const settings = await permission();
+  // Cache hits and refusals incur no new charge. Commit the marker before
+  // sending anything that may be billed, including an unpriced request.
+  if (mark && receipt.billing !== 'none') {
+    await mark();
+    signal.throwIfAborted();
+  }
   try {
     return await synthesizeCounted((voice, passage, options) =>
       synthesize(voice, passage, { ...options, singleAttempt: true }), settings, text,
@@ -734,12 +741,13 @@ async function exportClip(receipt, text, signal, choice) {
 }
 
 const exportRunner = createExportRunner({
+  checkpoints: bookCheckpoints(),
   folder: exportFolder,
   createSink: createExportFile,
   removeFile: removeExportFile,
   makeEncoder: () => workerEncoder(chrome.runtime.getURL('export-worker.js'), { sampleRate: EXPORT_SAMPLE_RATE, kbps: EXPORT_KBPS }),
   decode: (blob) => decodeToMono(blob, EXPORT_SAMPLE_RATE),
-  getClip: ({ receipt }, text, signal, choice) => exportClip(receipt, text, signal, choice),
+  getClip: ({ receipt }, text, signal, choice, mark) => exportClip(receipt, text, signal, choice, mark),
   announce,
   urls: { create: (file) => URL.createObjectURL(file), revoke: (url) => URL.revokeObjectURL(url) },
   sampleRate: EXPORT_SAMPLE_RATE,

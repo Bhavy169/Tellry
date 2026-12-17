@@ -1,4 +1,4 @@
-# Tellry 4.5.1 — Chrome Web Store submission guide
+# Tellry 4.6.0 — Chrome Web Store submission guide
 
 Draft for the next release. Verify the final ZIP and current dashboard declarations before submitting. Review the optional local daily totals, per-document appearance and audiobook folder workflow alongside the updated privacy page. The folder is chosen by the user. Files saved there outlive the extension.
 
@@ -82,7 +82,7 @@ We recommend **No**. The ZIP contains the executable code, including WebAssembly
 
 **Data disclosure**
 
-Review these five recommended categories against the package and [Chrome’s disclosure guidance](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq). Include data handled only on the device.
+Review these six recommended categories against the package and [Chrome’s disclosure guidance](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq). Include data handled only on the device.
 
 - **Website content** covers page and document text, selections, images captured for local OCR, recognised text and optional offline copies of imported text.
 - **Personal communications** covers chats, emails and other messages a user asks Tellry to read, including via OCR.
@@ -94,13 +94,13 @@ In-browser speech and OCR run locally. Cloud voices, online system voices and cu
 
 Chrome sync is off by default. It can send preferences to Google, with saved server details and usage counts each optional. Keys require a separate, passphrase-encrypted upload. Reading positions, queue entries, transcripts and documents stay out of sync. Tellry has no analytics and does not sell data or use it for advertising.
 
-Compare the dashboard’s current **User activity** definition with listening counts and optional usage sync. Document the decision before submission. Saved titles, URLs, progress, collections, bookmarks and notes stay local. Reader keeps extracted document text in IndexedDB only after confirmation. Optional Library backups use a separate password by default. Plain JSON requires confirmation. Both exclude offline text and API keys. Check the dashboard categories against these features and verify the public policy describes both retention and deletion before uploading.
+Keep **User activity** selected for listening totals, optional usage sync and optional pause on tab audio. Verify it alongside the other five categories. Encrypted unfinished audiobook clips are local website content and are excluded from backups and sync. Saved titles, URLs, progress, collections, bookmarks and notes stay local. Reader keeps extracted document text in IndexedDB only after confirmation. Optional Library backups use a separate password by default. Plain JSON requires confirmation. Both exclude offline text and API keys. Check the dashboard categories against these features and verify the public policy describes both retention and deletion before uploading.
 
 ## Manual submission checklist
 
 Publishing a GitHub release does not upload or submit anything to the Chrome Web Store.
 
-1. Download the matching ZIP and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/jayjay181818/Tellry/releases). Compare the ZIP’s SHA-256 and run `gh attestation verify tellry-4.5.1.zip --repo jayjay181818/Tellry` for this version. Use the verified ZIP unchanged.
+1. Download the matching ZIP and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/jayjay181818/Tellry/releases). Compare the ZIP’s SHA-256 and run `gh attestation verify tellry-4.6.0.zip --repo jayjay181818/Tellry` for this version. Use the verified ZIP unchanged.
 2. Check that the [public privacy policy](https://jayjay181818.github.io/Tellry/privacy.html) reflects the package. Review the listing, screenshots, permission justifications, disclosures and certifications together.
 3. Upload the verified ZIP as a draft, include the [reviewer notes](REVIEWER_NOTES.md) and submit for review manually.
 

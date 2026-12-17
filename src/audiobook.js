@@ -1,3 +1,7 @@
+import { BLOCK_PAUSE, EXPORT_KBPS } from './audio-export.js';
+import { CHARS_PER_MINUTE } from './export-quote.js';
+import { sameProgress, sampleBytesPerSecond } from './book-checkpoints.js';
+
 // ID3v2.4. Keep the audio file on disk, even while adding the tags.
 const utf8 = value => new TextEncoder().encode(value);
 const size = n => Uint8Array.of(n >> 21 & 127, n >> 14 & 127, n >> 7 & 127, n & 127);
@@ -47,34 +51,89 @@ export async function artwork(file) {
   return file;
 }
 
-// The folder is chosen afresh on every run. A completed track is its own
-// checkpoint. A different file at that path must never be overwritten.
-export async function makeBook({ folder, metadata, plan, source, client, signal, report }) {
+async function inFolder(folder, metadata, track, n, total) {
+  const name = trackName(track, n, total);
+  const file = await existing(folder, name);
+  if (await complete(file, metadata, track, n, total)) return true;
+  if (file?.size) throw new Error(name + ' already exists and does not match. Choose another folder or move it first.');
+  return false;
+}
+
+// Folder handles and metadata never leave this page. Price the missing clips
+// only, but allow for re-encoding a whole chapter and repeating the cover.
+export async function reviewBook(plan, quote, folder, metadata) {
+  const skipped = new Set(), uncertain = [];
+  let saved = 0, clips = 0, characters = 0, billed = 0, output = 0, temporary = 0;
+  let recordedMs = 0, recordedSeconds = 0, stored = 0;
+  let usd = { low: 0, likely: 0, high: 0 };
+  for (const [i, track] of plan.entries()) {
+    if (folder && await inFolder(folder, metadata, track, i + 1, plan.length)) {
+      skipped.add(i);
+      continue;
+    }
+    const { progress, remaining } = track;
+    if (progress.damaged) throw new Error('Saved progress for chapter ' + (i + 1) +
+      ' is damaged. Choose a folder with the finished chapter or check any charges before deleting that chapter’s progress.');
+    if (progress.pending) uncertain.push(`chapter ${i + 1}, clip ${progress.saved + 1}`);
+    saved += progress.saved;
+    clips += progress.total - progress.saved;
+    characters += remaining.characters;
+    billed += remaining.billed;
+    if (!remaining.usd) usd = null;
+    if (usd) for (const key of Object.keys(usd)) usd[key] += remaining.usd[key];
+    const seconds = progress.bytes / sampleBytesPerSecond;
+    recordedMs += progress.ms;
+    recordedSeconds += seconds;
+    stored += progress.bytes;
+    const newSeconds = remaining.characters * 60 / CHARS_PER_MINUTE;
+    const mp3 = Math.ceil((seconds + newSeconds + progress.total * BLOCK_PAUSE) * EXPORT_KBPS * 125) + 1024;
+    output += mp3 + tags(metadata, track, i + 1, plan.length, mp3).size;
+    temporary = Math.max(temporary, mp3 + newSeconds * sampleBytesPerSecond);
+  }
+  const measured = recordedSeconds > 0 && recordedMs > 0;
+  const seconds = characters * 60 / CHARS_PER_MINUTE * (measured ? recordedMs / 1000 / recordedSeconds : 1);
+  const cost = clips ? { ...quote.cost, usd } : { kind: 'free', usd, basis: 'free', rate: null };
+  return { skipped, uncertain, saved, stored, measured, seconds, output, temporary,
+    quote: { ...quote, cost, clips, characters: quote.engine === 'elevenlabs' ? billed : characters } };
+}
+
+// Recheck each decision after approval. A missing file or checkpoint may
+// increase the approved cost, so never fall back to synthesizing it.
+export async function makeBook({ folder, metadata, plan, source, client, signal, report, review, retry = false }) {
   const check = () => signal.throwIfAborted();
   const total = plan.length;
-  let skipped = 0;
+  let skipped = 0, cleanupPending = false;
+  async function commit(track) {
+    if (track.progress && !(await client.commit(track.progress))?.ok) cleanupPending = true;
+  }
   for (let i = 0; i < total; i++) {
     check();
     const track = plan[i], n = i + 1;
     const name = trackName(track, n, total);
-    const file = await existing(folder, name);
-    if (await complete(file, metadata, track, n, total)) { skipped++; continue; }
-    if (file?.size) throw new Error(name + ' already exists and does not match. Choose another folder or move it first.');
+    if (await inFolder(folder, metadata, track, n, total)) {
+      if (track.progress && track.progress.saved === track.progress.total) await commit(track);
+      skipped++;
+      continue;
+    }
+    if (review?.skipped.has(i)) throw new Error('A finished chapter was removed. Check a new quote.');
+    if (track.progress?.pending && !retry) throw new Error('A request may have been charged. Confirm before retrying.');
     report('Checking chapter ' + n + ' of ' + total + '…');
     check();
     const { quote, identity, message } = await client.quote({
       tabId: source.tabId, track: true, multilingual: source.multilingual,
       ...(source.hasChapters && { chapter: { index: track.index, title: track.title } }),
     });
-    if (!quote?.supported || identity?.fingerprint !== track.fingerprint || identity.terms !== track.terms || signal.aborted) {
+    if (!quote?.supported || identity?.fingerprint !== track.fingerprint || identity.terms !== track.terms ||
+        !sameProgress(identity.progress, track.progress) || signal.aborted) {
       if (quote?.id) await client.dismiss(quote);
       check();
-      throw new Error(message || 'Text, voice or price changed. Review a new quote before continuing.');
+      throw new Error(message || 'Text, voice, price or saved progress changed. Review a new quote before continuing.');
     }
     const cancel = () => client.cancel(quote.id);
     signal.addEventListener('abort', cancel, { once: true });
     try {
-      const started = await client.start(quote);
+      const started = await client.start(quote, retry && track.progress?.pending);
+      if (started.quote?.id) await client.dismiss(started.quote);
       if (!started.ok) throw new Error(started.message || 'Could not start chapter ' + n + '. Check your voice and quote again.');
       let result;
       do {
@@ -100,12 +159,13 @@ export async function makeBook({ folder, metadata, plan, source, client, signal,
         check();
         await writer.close();
       } catch (e) { await writer.abort().catch(() => {}); throw e; }
+      if (!await complete(await handle.getFile(), metadata, track, n, total)) throw new Error('Could not verify the saved chapter.');
+      await commit(track);
     } finally {
       signal.removeEventListener('abort', cancel);
-      // The chapter is either saved or will be made from scratch next time.
-      // Drop the temporary result without masking the original failure.
-      await client.release(quote.id).catch(() => {});
+      // Release the disposable MP3 separately from resumable audio.
+      if (!(await client.release(quote.id).catch(() => null))?.ok) cleanupPending = true;
     }
   }
-  return { saved: total - skipped, skipped };
+  return { saved: total - skipped, skipped, cleanupPending };
 }

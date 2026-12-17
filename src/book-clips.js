@@ -1,6 +1,6 @@
 import { chunkLimits, readingClips } from './chunks.js';
 import { applySpeechRulesToChunk } from './speech-rules.js';
-import { languageReader } from './language-reading.js';
+import { languageReader, languageRules } from './language-reading.js';
 import { quoteTerms } from './export-quote.js';
 import { speechFields } from './settings.js';
 
@@ -35,8 +35,7 @@ export async function bookClips(sentences, chapters, settings, multilingual, sto
         choice = lang.choice;
       }
       const rules = settings.speechRules;
-      const text = applySpeechRulesToChunk(sentences, i, i, lang?.rules.length
-        ? { ...rules, replacements: [...lang.rules, ...(rules?.replacements ?? [])] } : rules);
+      const text = applySpeechRulesToChunk(sentences, i, i, languageRules(lang, s.text, rules));
       if (text.trim()) group.push({ text, blockIndex: s.blockIndex });
     }
     flush();

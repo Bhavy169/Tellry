@@ -1,0 +1,183 @@
+// Separate from the disposable MP3 directory. One atomic OPFS replacement per
+// decoded clip, before encoding it. No source text, keys, URLs or folder handles.
+// An interrupted paid request leaves its marker in place until explicitly retried.
+import { EXPORT_SAMPLE_RATE } from './audio-export.js';
+import { idbValue } from './idb-kv.js';
+
+export const BOOK_TTL = 7 * 86400_000;
+const DIR = 'tellry-audiobook-v1';
+const HEADER = 256;
+const invalid = () => Object.assign(new Error('Audiobook progress is damaged. Check any charges before clearing it.'), { code: 'checkpoint-invalid' });
+const changed = () => Object.assign(new Error('Saved audiobook progress changed. Review a new quote.'), { code: 'checkpoint-changed' });
+const cipher = (key, index, iv) => ({
+  name: 'AES-GCM', iv: Uint8Array.from(iv),
+  additionalData: new TextEncoder().encode(JSON.stringify([DIR, key, index])),
+});
+
+async function directory(parent, name, create = false) {
+  try { return await parent.getDirectoryHandle(name, { create }); }
+  catch (e) { if (!create && e.name === 'NotFoundError') return null; throw e; }
+}
+
+async function write(folder, index, fields, samples) {
+  const header = JSON.stringify(fields);
+  if (header.length > HEADER) throw invalid();
+  const handle = await folder.getFileHandle(String(index), { create: true });
+  const writer = await handle.createWritable();
+  try {
+    await writer.write(header.padEnd(HEADER));
+    if (samples) await writer.write(samples);
+    await writer.close();
+  } catch (error) {
+    await writer.abort().catch(() => {});
+    throw error;
+  }
+}
+
+async function read(folder, index, key) {
+  const file = await (await folder.getFileHandle(String(index))).getFile();
+  // Interrupted creation of a marker precedes dispatch. Treat even this as uncertain.
+  if (!file.size) return { pending: 'empty-' + file.lastModified };
+  let header;
+  try { header = JSON.parse(await file.slice(0, HEADER).text()); }
+  catch { throw invalid(); }
+  if (header?.key !== key || header.index !== index) throw invalid();
+  if (typeof header.pending === 'string' && header.pending && file.size === HEADER) return header;
+  const { iv, ms, bytes } = header;
+  if (!Array.isArray(iv) || iv.length !== 12 || !Number.isFinite(ms) || ms < 0 ||
+      !(bytes > 0) || bytes % 4 || file.size !== HEADER + bytes + 16) throw invalid();
+  return { file, iv, ms, bytes };
+}
+
+async function scan(folder, key, total) {
+  const state = { key, total, saved: 0, pending: null, bytes: 0, ms: 0 };
+  if (!folder) return state;
+  const names = new Set();
+  for await (const name of folder.keys()) names.add(name);
+  if (names.size > total) throw invalid();
+  for (let i = 0; i < names.size; i++) {
+    if (!names.has(String(i)) || state.pending) throw invalid();
+    const record = await read(folder, i, key);
+    if (record.pending) state.pending = record.pending;
+    else {
+      state.saved++;
+      state.bytes += record.bytes;
+      state.ms += record.ms;
+    }
+  }
+  return state;
+}
+
+export function sameProgress(a, b) {
+  return a?.key === b?.key && a?.saved === b?.saved && a?.total === b?.total && a?.pending === b?.pending;
+}
+
+export function bookCheckpoints({ storage = navigator.storage, locks = navigator.locks,
+  device = idbValue('audiobook-key-v1'), now = Date.now } = {}) {
+  const root = async create => directory(await storage.getDirectory(), DIR, create);
+  const locked = fn => locks.request(DIR, { ifAvailable: true }, lock => {
+    if (!lock) throw Object.assign(new Error('Audiobook storage is busy. Try again shortly.'), { code: 'busy' });
+    return fn();
+  });
+  function validate(key, total) {
+    if (typeof key !== 'string' || !/^[a-f0-9]{64}-\d+$/.test(key) || !Number.isSafeInteger(total) || total <= 0) throw invalid();
+  }
+  return {
+    async inspect(key, total) {
+      validate(key, total);
+      const parent = await root(false);
+      return scan(parent && await directory(parent, key), key, total);
+    },
+
+    // The lock spans replay, provider requests and writes. Recheck the quote's
+    // snapshot here so deletion or another export can never enlarge a purchase.
+    run(expected, task) {
+      return locked(async () => {
+        const { key, total } = expected;
+        validate(key, total);
+        const folder = await directory(await root(true), key, true);
+        const state = await scan(folder, key, total);
+        if (!sameProgress(state, expected)) throw changed();
+        // The exclusive lock also serializes key creation across documents.
+        // Check persistence before the first request. Never replace a missing
+        // key to regenerate audio we cannot decrypt.
+        let deviceKey = await device.get();
+        if (!deviceKey && !state.saved) {
+          await device.set(await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']));
+          deviceKey = await device.get();
+        }
+        if (!deviceKey) throw invalid();
+        return task({
+          async load(index) {
+            if (index === state.saved) return null;
+            if (index > state.saved) throw invalid();
+            const { file, iv } = await read(folder, index, key);
+            if (!file) throw invalid();
+            const bytes = await file.slice(HEADER).arrayBuffer();
+            try { return new Float32Array(await crypto.subtle.decrypt(cipher(key, index, iv), deviceKey, bytes)); }
+            catch { throw invalid(); }
+          },
+          async mark(index) {
+            if (index !== state.saved) throw changed();
+            await write(folder, index, { key, index, pending: crypto.randomUUID() });
+          },
+          async save(index, samples, ms) {
+            if (index !== state.saved || !(samples instanceof Float32Array) || !samples.length) throw invalid();
+            const iv = Array.from(crypto.getRandomValues(new Uint8Array(12)));
+            const encrypted = await crypto.subtle.encrypt(cipher(key, index, iv), deviceKey, samples);
+            await write(folder, index, { key, index, iv, bytes: samples.byteLength, ms }, encrypted);
+            state.saved++;
+          },
+        });
+      });
+    },
+
+    removeChapter(expected) {
+      return locked(async () => {
+        const { key, total } = expected;
+        validate(key, total);
+        const parent = await root(false);
+        const folder = parent && await directory(parent, key);
+        if (!folder) return;
+        let current;
+        try { current = await scan(folder, key, total); }
+        catch (error) {
+          if (!expected.damaged || error.code !== 'checkpoint-invalid') throw error;
+        }
+        if (current && !sameProgress(current, expected)) throw changed();
+        await parent.removeEntry(key, { recursive: true });
+      });
+    },
+
+    // Called only after the final tagged chapter has been verified in the
+    // chosen folder. Never delete another attempt's unfinished work.
+    commit(key, total) {
+      return locked(async () => {
+        const state = await this.inspect(key, total);
+        if (state.saved !== total) return;
+        await (await root(false)).removeEntry(key, { recursive: true });
+      });
+    },
+    // Return the next expiry so idle profiles need no periodic wake-ups.
+    clear(all = false) {
+      return locked(async () => {
+        const parent = await root(false);
+        if (!parent) return;
+        const remove = [];
+        let next;
+        for await (const [name, folder] of parent.entries()) {
+          let last = 0;
+          if (!all && folder.kind === 'directory') {
+            for await (const file of folder.values()) last = Math.max(last, (await file.getFile()).lastModified);
+          }
+          if (!last || last + BOOK_TTL <= now()) remove.push(name);
+          else next = Math.min(next ?? Infinity, last + BOOK_TTL);
+        }
+        for (const name of remove) await parent.removeEntry(name, { recursive: true });
+        return next;
+      });
+    },
+  };
+}
+
+export const sampleBytesPerSecond = EXPORT_SAMPLE_RATE * Float32Array.BYTES_PER_ELEMENT;

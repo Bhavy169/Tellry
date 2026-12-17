@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { languageChoice, languages, paragraphLanguage, languageReader } from '../src/language-reading.js';
+import { applySpeechRules } from '../src/speech-rules.js';
+import { languageRules, languageChoice, languages, paragraphLanguage, languageReader } from '../src/language-reading.js';
 import { kitten2Voices } from '../src/kitten2.js';
 import { chatSettings } from '../src/chat-prefs.js';
 
@@ -32,4 +33,32 @@ test('local detection has bounded input and requires a reliable dominant languag
   const read = await languageReader({ get: async () => ({}) });
   assert.equal((await read([{ text: '庭は美しい。' }], 0, 'en')).choice.lang, 'ja');
   assert.equal((await read([{ text: '안녕하세요' }], 0, 'en')).choice.lang, 'ko');
+});
+
+test('languages change inside one paragraph, preserving saved voices on return', async () => {
+  const read = await languageReader({ get: async () => ({ 'languageReading:ja': { voice: 'haruto' } }) });
+  const sentences = ['Hello.', 'こんにちは。', '안녕하세요.', 'Hello again.'].map(text => ({ text, blockIndex: 0 }));
+  const results = await Promise.all(sentences.map((_, i) => read(sentences, i, 'en')));
+  assert.deepEqual(results.map(r => r.choice.voice), ['eleanor', 'haruto', 'seoyeon', 'eleanor']);
+  assert.equal(results[0], results[3]);
+  assert.equal(await read(sentences, 1, 'en'), results[1]);
+});
+
+test('sentence detection precedes paragraph context for untagged prose', async () => {
+  const sentences = ['The first example is a sentence written in English.', 'Voici une phrase en français pour cet exemple.'].map(text => ({ text, blockIndex: 0 }));
+  const api = { detectLanguage: async text => ({ isReliable: true, languages: [{ language: text.startsWith('Voici') ? 'fr' : 'en', percentage: 99 }] }) };
+  assert.equal(await paragraphLanguage(sentences, 1, 'en', api), 'fr');
+});
+
+test('English expansions are optional, preserve invalid dates and honour a name dictionary', () => {
+  const route = { rules: [{ find: 'Ng', replace: 'Ing' }], expand: true };
+  const text = 'Dr. Ng read 1,200 PDF files on 2026-12-17. 2026-02-30.';
+  assert.equal(applySpeechRules(text, languageRules(route, text)), 'Doctor Ing read 1200 P D F files on December 17, 2026. 2026-02-30.');
+  assert.equal(applySpeechRules('PDF', languageRules({ rules: [] }, 'PDF')), 'PDF');
+});
+
+test('English expansions retain context even after earlier substitutions move their offsets', () => {
+  const text = 'Open PDF or /PDF. Dr. Smith lives on Park Dr.';
+  const route = { expand: true, rules: [{ find: 'Smith', replace: 'Smythe' }] };
+  assert.equal(applySpeechRules(text, languageRules(route, text)), 'Open P D F or /PDF. Doctor Smythe lives on Park Dr.');
 });

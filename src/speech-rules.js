@@ -32,6 +32,10 @@ function escapeLiteral(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// Transient language expansions apply only at their original source offsets.
+// A symbol keeps this out of settings, backups and imported rules.
+export const matchOffsets = Symbol('matchOffsets');
+
 function cleanId(value, fallbackIndex) {
   if (typeof value === 'string' && value.length >= 1 && value.length <= MAX_ID_LENGTH && !CONTROL.test(value)) {
     return value;
@@ -50,6 +54,7 @@ export function normalizeReplacement(raw, index = 0) {
   if (typeof replace !== 'string' || replace.length > MAX_RULE_TEXT || CONTROL.test(replace)) return null;
   return {
     id: cleanId(raw.id, index),
+    ...(raw[matchOffsets] && { [matchOffsets]: raw[matchOffsets] }),
     find: raw.find,
     replace,
     matchCase: raw.matchCase === true,
@@ -245,6 +250,7 @@ function applyReplacementMapped(state, rule, limit) {
   const edits = [];
   let size = state.text.length;
   for (const m of state.text.matchAll(pattern)) {
+    if (rule[matchOffsets] && !rule[matchOffsets].has(state.startMap[m.index])) continue;
     size += rule.replace.length - m[0].length;
     if (size > limit) return null;
     edits.push({ start: m.index, end: m.index + m[0].length, replace: rule.replace });

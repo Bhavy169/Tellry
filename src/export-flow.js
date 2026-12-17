@@ -4,7 +4,11 @@
 //
 //   export-quote { tabId } or { sentences }: the clips that would be spoken and what they'd cost
 //   export-quote { remainderOf }: a fresh quote for the unfinished clips of an interrupted export
-//   export-start { quoteId }: hands the quoted clips to the offscreen document (audio-export.js)
+//   export-quote { tabId, batch: true }: plan with each track's progress and remaining price
+//   export-quote { tabId, track: true, chapter? }: revalidate one track and issue a startable quote
+//   export-start { quoteId, retry? }: retry must match progress.pending for an uncertain request
+//   export-book-commit { key, total }: discard clips after verifying the final tagged chapter
+//   export-book-clear: delete all saved audiobook clips and pending markers
 //   export-dismiss { quoteId }: forgets a quote that won't be used
 //   export-cancel / export-status / export-release { exportId }: passed on to it
 //
@@ -35,6 +39,7 @@ import { quoteExport, checkQuote, quoteTerms } from './export-quote.js';
 import { bookClips, trackIdentity } from './book-clips.js';
 import { chatSettings } from './chat-prefs.js';
 import { exportReceipt } from './export-authority.js';
+import { sameProgress } from './book-checkpoints.js';
 
 export const EXPORT_QUOTE_KEY = 'exportQuote';
 export const EXPORT_QUOTE_ALARM = 'narro-export-quote';
@@ -47,7 +52,8 @@ const exportError = (code, message, extra = {}) => Object.assign(new Error(messa
  * getSettings(): the current settings, without API keys where they're kept apart (Tellry 1.6).
  * session: chrome.storage.session. sentencesFrom(msg): the reading list a quote is for.
  * priceTable(): models.json "cost". toOffscreen(msg, options): sends to the offscreen document.
- * prepareStart(): opens the audio document. sendStart(msg): dispatches immediately once ready.
+ * prepareStart(progress): schedules audiobook cleanup and opens the audio document.
+ * sendStart(msg): dispatches immediately once ready.
  * hydrate(settings): the settings with the API key of their engine, looked up when an accepted
  *   export starts and at no other time (Tellry 1.6: secrets.js withEngineKey; it throws an error
  *   with code 'locked' while the keys are locked). Without it the settings are used as they are.
@@ -55,7 +61,7 @@ const exportError = (code, message, extra = {}) => Object.assign(new Error(messa
  *   the prices in force) and a quote id; for the tests.
  */
 export function createExportHandler({
-  getSettings, session, sentencesFrom, priceTable, toOffscreen,
+  getSettings, session, sentencesFrom, priceTable, toOffscreen, checkpoints,
   languageStorage = globalThis.chrome?.storage?.local,
   hydrate = async (settings) => settings, alarms = null,
   prepareStart = async () => {}, sendStart = toOffscreen,
@@ -97,12 +103,12 @@ export function createExportHandler({
 
   // Keeps a quote for `clips` under a new id, and returns it with that id and its expiry. A quote
   // that can't be exported isn't kept, and the one kept before it goes.
-  async function offer(quote, clips) {
+  async function offer(quote, clips, book = {}) {
     if (!quote.supported) {
       await keep(null);
       return { ...quote, id: null, expiresAt: null };
     }
-    const record = { id: newId(), contentId: quote.contentId, terms: quoteTerms(quote), clips, expiresAt: now() + QUOTE_TTL_MS };
+    const record = { id: newId(), contentId: quote.contentId, terms: quoteTerms(quote), clips, expiresAt: now() + QUOTE_TTL_MS, ...book };
     await keep(record);
     return { ...quote, id: record.id, expiresAt: record.expiresAt };
   }
@@ -114,11 +120,19 @@ export function createExportHandler({
     return true;
   }
 
-  async function start(quoteId, attempt) {
+  async function start(quoteId, attempt, retry) {
     const { kept, expired } = await current();
     if (!kept || typeof quoteId !== 'string' || kept.id !== quoteId) {
       if (expired && expired === quoteId) throw exportError('quote-expired', 'The quote has expired: get a new one.');
       throw exportError('no-quote', 'An export needs an accepted cost quote first.');
+    }
+    if (kept.batch) throw exportError('no-quote', 'Start each audiobook chapter with its own quote.');
+    const { progress } = kept;
+    if (progress?.pending && retry !== progress.pending) {
+      throw exportError('charge-uncertain', 'The last request may have been charged. Confirm before retrying it.');
+    }
+    if (progress && !sameProgress(progress, await checkpoints.inspect(progress.key, kept.clips.length))) {
+      throw exportError('checkpoint-changed', 'Saved audiobook progress changed. Review a new quote.');
     }
     const checkStart = () => {
       if (attempt.cancelled) throw exportError('cancelled', 'The export was cancelled.');
@@ -137,7 +151,7 @@ export function createExportHandler({
     const fresh = priced(settings, texts, table);
     const revised = async (changed) => {
       checkStart();
-      const quote = await offer(changed, kept.clips);
+      const quote = await offer(changed, kept.clips, progress ? { progress } : {});
       if (attempt.cancelled) {
         await keep(null);
         throw exportError('cancelled', 'The export was cancelled.');
@@ -149,14 +163,18 @@ export function createExportHandler({
     };
     if (quoteTerms(fresh) !== kept.terms) return revised(fresh);
     checkStart();
-    await prepareStart();
+    await prepareStart(progress);
     checkStart();
-    let receipt;
+    let receipt = null;
     try {
-      const speech = await hydrate(settings);
-      checkStart();
-      receipt = await exportReceipt(speech, fresh, kept.id);
-      if (multilingual) receipt.multilingual = true;
+      // Encoding a fully checkpointed chapter needs no provider access, even
+      // if a session-only key disappeared at restart.
+      if (progress?.saved !== kept.clips.length) {
+        const speech = await hydrate(settings);
+        checkStart();
+        receipt = await exportReceipt(speech, fresh, kept.id);
+        if (multilingual) receipt.multilingual = true;
+      }
       checkStart();
     } catch (error) {
       if (error?.code === 'locked' || error?.name === 'SecretsLockedError') {
@@ -173,7 +191,7 @@ export function createExportHandler({
       const latest = priced(settings, texts, table);
       if (quoteTerms(latest) !== kept.terms) return revised(latest);
     }
-    const reply = await sendStart({ cmd: 'export-start', exportId: kept.id, clips: kept.clips, receipt });
+    const reply = await sendStart({ cmd: 'export-start', exportId: kept.id, clips: kept.clips, receipt, ...(progress && { progress }) });
     // Only this explicit refusal guarantees that the player did no work. An unknown delivery
     // result must leave the quote consumed, even if the response was lost.
     if (reply?.code === 'busy' && !attempt.cancelled && now() < kept.expiresAt) await keep(kept);
@@ -230,14 +248,34 @@ export function createExportHandler({
             const list = msg.batch && chapters.length > 1 ? chapters : [{ index: start, title: msg.chapter?.title || 'Chapter 1' }];
             const tracks = await bookClips(sentences, list, settings, !!msg.multilingual, languageStorage, end);
             const table = await priceTable();
-            const describe = async ({ clips, index, title }) => ({
-              index, title, ...await trackIdentity(settings, clips, priced(settings, clips.map(c => c.text), table)),
-            });
+            const describe = async ({ clips, index, title }) => {
+              const texts = clips.map(c => c.text);
+              const full = priced(settings, texts, table);
+              const track = { index, title, ...await trackIdentity(settings, clips, full) };
+              if (!checkpoints || !full.supported) return track;
+              // Separate repeated chapters without depending on how many sentences
+              // precede them. Batch and individual chapter quotes use the same ordinal.
+              const ordinal = Math.max(0, chapters.findIndex(chapter => chapter.index === index));
+              const key = track.fingerprint + '-' + ordinal;
+              let progress;
+              try { progress = await checkpoints.inspect(key, clips.length); }
+              catch (error) {
+                if (!msg.batch || error.code !== 'checkpoint-invalid') throw error;
+                // A verified finished MP3 takes precedence over damaged temporary data.
+                return { ...track, progress: { key, total: clips.length, damaged: true } };
+              }
+              const missing = texts.slice(progress.saved);
+              const rest = missing.length ? priced(settings, missing, table) : null;
+              return { ...track, progress,
+                remaining: { characters: rest?.characters ?? 0, billed: rest?.billedCharacters ?? 0,
+                  usd: rest ? rest.usd : { low: 0, likely: 0, high: 0 } } };
+            };
             clips = tracks.flatMap(track => track.clips);
             if (msg.batch) plan = await Promise.all(tracks.map(describe));
             if (msg.track && tracks.length) identity = await describe(tracks[0]);
             const quote = priced(settings, clips.map(c => c.text), table);
-            return { quote: await serially(() => offer(quote, clips)), chapters, plan, identity };
+            const book = msg.batch ? { batch: true } : identity?.progress ? { progress: identity.progress } : {};
+            return { quote: await serially(() => offer(quote, clips, book)), chapters, plan, identity };
           }
           const spoken = sentences.slice(start, end).map(({ blockIndex }, i) => ({
             text: applySpeechRulesToChunk(sentences, start + i, start + i, settings.speechRules), blockIndex,
@@ -257,7 +295,7 @@ export function createExportHandler({
         try {
           return await serially(async () => {
             try {
-              return await start(id, attempt);
+              return await start(id, attempt, msg.retry);
             } catch (error) {
               if (error.code === 'quote-expired') await forget(id);
               throw error;
@@ -267,6 +305,13 @@ export function createExportHandler({
           pendingStarts.delete(id);
         }
       }
+      case 'export-book-commit':
+        await checkpoints.commit(msg.key, msg.total);
+        return { ok: true };
+      case 'export-book-clear':
+        if (Object.hasOwn(msg, 'progress')) await checkpoints.removeChapter(msg.progress);
+        else await checkpoints.clear(true);
+        return { ok: true };
       case 'export-dismiss':
         if (pendingStarts.has(msg.quoteId)) pendingStarts.get(msg.quoteId).cancelled = true;
         return { dismissed: await serially(() => forget(msg.quoteId)) };

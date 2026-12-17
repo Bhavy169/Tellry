@@ -36,14 +36,14 @@ const unsaved = (clips, saved = 0) => ({
  * createSink(folder, exportId) → the sink for exportAudio (export-file.js createExportFile).
  * removeFile(folder, name): deletes a finished export's file.
  * makeEncoder() → a new MP3 encoder (workerEncoder). decode(blob) → samples at sampleRate.
- * getClip(job, text, signal) → a clip's audio, asked for in one attempt. `job`: the start message,
- *   as it came (offscreen.js: its receipt, for the check before each clip).
+ * getClip(job, text, signal, choice, mark) → one attempt. Await mark(), when supplied, before
+ *   a potentially billed request. Replay uses no provider, budget or usage calls.
  * beforeClip(exportId, job, { index, total, text, newBlock }): optional, a check before each clip,
  *   ahead of getClip; rejecting stops the export with the rejection's code.
  * announce(message). urls: { create(file) → url, revoke(url) }. setTimer/clearTimer: for KEEP_MS.
  */
 export function createExportRunner({
-  folder, createSink, removeFile, makeEncoder, decode, getClip, beforeClip, announce, urls, sampleRate,
+  folder, createSink, removeFile, makeEncoder, decode, getClip, beforeClip, announce, urls, sampleRate, checkpoints,
   keepMs = KEEP_MS, setTimer = setTimeout, clearTimer = clearTimeout,
 }) {
   let running = null; // { exportId, controller, completedClips, totalClips, seconds }
@@ -54,7 +54,7 @@ export function createExportRunner({
     finished.set(exportId, { status, url, name, timer, remaining });
   }
 
-  async function run(state, clips, job, released) {
+  async function run(state, clips, job, released, checkpoint) {
     const { exportId, controller } = state;
     let sink;
     let outcome;
@@ -71,9 +71,12 @@ export function createExportRunner({
       };
     }
     outcome ??= await exportAudio({
-      clips, sink, sampleRate, signal: controller.signal, decode,
+      clips, sink, sampleRate, signal: controller.signal, decode, checkpoint,
       encoder: makeEncoder(),
-      getClip: (text, signal, choice) => getClip(job, text, signal, choice),
+      getClip: (text, signal, choice, mark) => {
+        if (checkpoint && !job.receipt) throw new Error('No new speech was approved for this chapter.');
+        return getClip(job, text, signal, choice, mark);
+      },
       beforeClip: beforeClip && ((clip) => beforeClip(exportId, job, clip)),
       onProgress: (progress) => {
         Object.assign(state, { completedClips: progress.completedClips, seconds: progress.seconds });
@@ -103,7 +106,7 @@ export function createExportRunner({
     // The rest is everything not in the partial file: with no file (none finished, or it couldn't be
     // written), that's every clip, even ones that were made.
     const saved = partial ? outcome.completedClips : 0;
-    keep(exportId, { failed: true, ...status }, url, state.name, unsaved(clips, saved));
+    keep(exportId, { failed: true, ...status }, url, state.name, checkpoint ? null : unsaved(clips, saved));
     announce({ type: 'export-failed', ...status });
   }
 
@@ -116,14 +119,18 @@ export function createExportRunner({
     const { exportId, clips } = message ?? {};
     if (typeof exportId !== 'string' || !exportId || !Array.isArray(clips)) return { error: 'Nothing to export.', code: 'invalid' };
     const released = release(exportId); // an old result under the same id
-    const state = { exportId, controller: new AbortController(), completedClips: 0, totalClips: clips.length, seconds: 0 };
+    const state = { exportId, controller: new AbortController(), completedClips: 0, totalClips: clips.length, seconds: 0, book: !!message.progress };
     running = state;
     announce({ type: 'export-progress', exportId, done: 0, total: clips.length, completedClips: 0, totalClips: clips.length, seconds: 0 });
-    const done = run(state, clips, message, released)
+    const execute = async () => message.progress
+      ? checkpoints.run(message.progress, checkpoint => run(state, clips, message, released, checkpoint))
+      : run(state, clips, message, released);
+    const done = execute()
       .catch((error) => {
         // Not expected: exportAudio resolves every outcome. Reported, and kept like any other.
         const status = { exportId, ...STOPPED, detail: error?.message || String(error), failedClip: null, completedClips: state.completedClips, totalClips: state.totalClips, seconds: state.seconds, partial: null };
-        if (!finished.has(exportId)) keep(exportId, { failed: true, ...status }, null, state.name, unsaved(clips));
+        if (message.progress) Object.assign(status, { code: error.code || 'storage', error: error.message || STOPPED.error });
+        if (!finished.has(exportId)) keep(exportId, { failed: true, ...status }, null, state.name, message.progress ? null : unsaved(clips));
         announce({ type: 'export-failed', ...status });
       })
       .finally(() => {
@@ -184,6 +191,12 @@ export function createExportRunner({
 
   /** Revokes a finished export's URL and deletes its file. Resolves { released, error? }. */
   async function release(exportId) {
+    // The page may release a cancelled chapter while its last checkpoint or
+    // encoder flush is still in flight. Remove the disposable MP3 once closed.
+    if (running?.book && running.exportId === exportId) {
+      running.controller.abort();
+      await running.done;
+    }
     const pending = deleting.get(exportId);
     if (pending?.task) return pending.task;
     const entry = finished.get(exportId);

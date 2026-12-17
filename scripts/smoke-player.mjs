@@ -16,7 +16,7 @@ import { startMockServer } from './mock-speech-server.mjs';
 const executablePath = process.env.CHROME_FOR_TESTING;
 if (!executablePath) throw new Error('Set CHROME_FOR_TESTING to the Chrome for Testing executable.');
 const extensionPath = resolve(process.argv[2] || 'dist');
-const shots = process.argv[3] ? resolve(process.argv[3]) : null;
+const shots = process.argv[3] && !process.argv[3].startsWith('--') ? resolve(process.argv[3]) : null;
 if (shots) mkdirSync(shots, { recursive: true });
 
 // Things the bug report must never carry: in the page's address, its text, the server's address and words.
@@ -49,7 +49,8 @@ let browser;
 try {
   browser = await puppeteer.launch({
     executablePath, headless: true, pipe: true, enableExtensions: true, defaultViewport: { width: 1280, height: 800 },
-    args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio', '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
+    ignoreDefaultArgs: process.argv.includes('--other-audio') ? ['--mute-audio'] : [],
+    args: ['--autoplay-policy=no-user-gesture-required', process.argv.includes('--other-audio') ? '--disable-audio-output' : '--mute-audio', '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
   });
   const id = await browser.installExtension(extensionPath);
   const extension = (await browser.extensions()).get(id);
@@ -65,7 +66,7 @@ try {
   await control.goto(`chrome-extension://${id}/manifest.json`);
   const popupUrl = await control.evaluate(() => chrome.runtime.getURL(chrome.runtime.getManifest().action.default_popup));
   const useServer = (baseUrl) => control.evaluate((url) => chrome.storage.local.set({
-    settings: { engine: 'localServer', localServer: { baseUrl: url, model: 'kokoro', voice: 'af_heart' } },
+    settings: { pauseForAudio: true, engine: 'localServer', localServer: { baseUrl: url, model: 'kokoro', voice: 'af_heart' } },
   }), baseUrl);
   await useServer(open.url);
   const readerState = () => control.evaluate(async () => (await chrome.storage.session.get('readerState')).readerState ?? null);
@@ -152,7 +153,25 @@ try {
   assert.equal(parts.filter(([tab]) => tab === 0).length, 1, 'one Tab stop');
   assert.equal(parts[0][1], 'Paragraph 1 of 61');
   assert.ok(parts.some(([, label]) => /^Paragraphs \d+ to \d+ of 61$/.test(label)), 'some parts hold two paragraphs');
-  assert.deepEqual(await remote({ action: 'toggle' }), { ok: true }); // pause, so the bar holds still
+  if (process.argv.includes('--other-audio')) {
+    const other = await browser.newPage();
+    await other.goto(page.url());
+    await other.evaluate(async () => {
+      const ctx = new AudioContext();
+      await ctx.resume();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      gain.gain.value = 0.05;
+      osc.connect(gain).connect(ctx.destination);
+      osc.start();
+    });
+    await until(async () => (await readerState())?.status === 'paused', 'automatic pause from another tab');
+    await other.close();
+    await page.bringToFront();
+    console.log('PASS: another tab became audible and paused the reading.');
+  } else {
+    assert.deepEqual(await remote({ action: 'toggle' }), { ok: true }); // pause, so the bar holds still
+  }
   await until(async () => (await readerState())?.status === 'paused', 'paused');
   // Tab from the page reaches the player's controls in order; the bar is one stop.
   await inPlayer('.pseg[tabindex="0"]', function () { this.focus(); });
