@@ -73,7 +73,7 @@ function piece(item) {
 const median = (values) => {
   if (!values.length) return 0;
   const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)];
+  return sorted[Math.floor((sorted.length - 1) / 2)];
 };
 
 function horizontalText(item) {
@@ -98,12 +98,15 @@ function readingSections(items) {
   const sections = [];
   let start = 0;
   let pairs = [];
+  let pending = null;
   function flush() {
+    pending = null;
     // Keep short paragraph endings with their neighbours. A list of labels
     // or table cells is not sufficient evidence of newspaper-style columns.
     if (!pairs.length) return;
-    const proseRows = pairs.filter(row => row.prose).length;
-    if (proseRows >= 3 && proseRows >= pairs.length * 0.75) {
+    const paired = pairs.filter(row => row.left.length && row.right.length);
+    const proseRows = paired.filter(row => row.prose).length;
+    if (proseRows >= 3 && proseRows >= paired.length * 0.75 && paired.length >= pairs.length * 0.7) {
       if (pairs[0].from > start) sections.push(items.slice(start, pairs[0].from));
       sections.push(pairs.flatMap(row => row.left), pairs.flatMap(row => row.right));
       start = pairs.at(-1).to;
@@ -133,17 +136,31 @@ function readingSections(items) {
       }
       end = p.x + p.width;
     }
+    const firstRow = pairs[0];
+    const gap = (pending || pairs.at(-1))?.y - y;
+    const adjacent = gap >= height * 0.6 && gap <= height * 2.5;
+    // Bridge a single missing cell only between matching pairs. A spanning
+    // line, larger heading or unconfirmed trailing line stays outside the run.
+    if (!ambiguous && split < 0 && firstRow && !pending && adjacent &&
+        Math.abs(height - firstRow.height) <= height * 0.1) {
+      const left = Math.abs(x - firstRow.x) <= height && end <= firstRow.rightX - height * 1.5;
+      const right = Math.abs(x - firstRow.rightX) <= height;
+      if (left || right) {
+        pending = { y, left: left ? items.slice(from, i) : [], right: right ? items.slice(from, i) : [] };
+        continue;
+      }
+    }
     if (ambiguous || split < 0) {
       flush();
       continue;
     }
     const left = items.slice(from, split);
     const right = items.slice(split, i);
-    const firstRow = pairs[0];
-    const gap = pairs.at(-1)?.y - y;
     if (firstRow && (Math.abs(x - firstRow.x) > height || Math.abs(rightX - firstRow.rightX) > height ||
-      gap < height * 0.6 || gap > height * 2.5)) flush();
-    pairs.push({ from, to: i, x, rightX, y, left, right, prose: hasProse(left) && hasProse(right) });
+      !adjacent)) flush();
+    if (pending) pairs.push(pending);
+    pending = null;
+    pairs.push({ from, to: i, x, rightX, y, height, left, right, prose: hasProse(left) && hasProse(right) });
   }
   flush();
   if (!sections.length) return [items];
@@ -187,7 +204,11 @@ const PAGE_NUMBER = /^(page\s+)?\d{1,4}(\s+(of|\/)\s+\d{1,4})?$|^[-–—]\s*\d{
  * only page numbers are left out.
  */
 export function pageBlocks(items) {
-  return readingSections(items || []).flatMap(items => blocksFromLines(sectionLines(items)));
+  return pageSections(items).flatMap(lines => blocksFromLines(lines));
+}
+
+export function pageSections(items) {
+  return readingSections(items || []).map(sectionLines);
 }
 
 // Keep line geometry, never PDF bytes, so Reader view can change order locally.
@@ -209,6 +230,36 @@ export function pdfLayout(items, bounds) {
   };
 }
 
+// Match a short line in the same margin on several pages. Normalise page
+// counters only at the edges, so dates and chapter numbers inside titles stay distinct.
+function marginKey({ text, y }, { y0, y1 }) {
+  if (text.length > 120) return '';
+  const pos = (y - y0) / (y1 - y0);
+  const side = pos > 0.9 ? 'top' : pos < 0.09 ? 'bottom' : '';
+  if (!side) return '';
+  return side + text.toLowerCase().replace(/^\d+\s+|\s+\d+$/g, '').trim();
+}
+
+export function recurringMargins(layouts) {
+  const counts = new Map();
+  for (const { layout } of layouts) {
+    const keys = new Set();
+    for (const lines of layout.auto || [layout.source]) {
+      for (const line of lines) keys.add(marginKey(line, layout));
+    }
+    for (const key of keys) if (key) counts.set(key, 1 + (counts.get(key) || 0));
+  }
+  return new Set([...counts].filter(([, n]) => n >= 3 && n >= layouts.length * 0.4).map(([key]) => key));
+}
+
+// Protect pages whose only readable text recurs, but allow a whole header section to disappear.
+export function withoutMargins(sections, layout, hidden) {
+  if (!hidden.size) return sections;
+  const body = sections.map(lines => lines.filter(line => !hidden.has(marginKey(line, layout))));
+  return body.some(lines => lines.some(line => !PAGE_NUMBER.test(line.text) && /[\p{L}\p{N}]/u.test(line.text)))
+    ? body : sections;
+}
+
 export function blocksFromLines(input, { pageNumbers = false } = {}) {
   const lines = pageNumbers ? input : input.filter((line) => !PAGE_NUMBER.test(line.text));
   if (!lines.length) return [];
@@ -217,15 +268,22 @@ export function blocksFromLines(input, { pageNumbers = false } = {}) {
     const gap = lines[i - 1].y - lines[i].y;
     if (gap > 0) gaps.push(gap);
   }
-  const usual = median(gaps) || lines[0].height * 1.2;
+  // On sparse pages a paragraph break may be the only measurable gap.
+  const size = median(lines.map(line => line.height));
+  const usual = Math.min(median(gaps) || size * 1.2, size * 1.8);
   const blocks = [];
   let text = '';
   for (let i = 0; i < lines.length; i++) {
     const { text: lineText } = lines[i];
     if (i > 0) {
-      const gap = lines[i - 1].y - lines[i].y;
+      const previous = lines[i - 1];
+      const current = lines[i];
+      const gap = previous.y - current.y;
+      const larger = previous.height > current.height ? previous : current;
+      const heading = larger.height >= 1.25 * Math.min(previous.height, current.height) &&
+        larger.text.length <= 100 && !/[.!?,;]$/.test(larger.text);
       // Further apart than usual, or going back up the page (a new column): a new paragraph.
-      if (gap > usual * 1.5 || gap < -lines[i].height) {
+      if (heading || gap > usual * 1.5 || gap < -current.height) {
         blocks.push(text);
         text = '';
       }
@@ -239,7 +297,9 @@ export function blocksFromLines(input, { pageNumbers = false } = {}) {
 // Joins a line onto the paragraph so far: "exam-" + "ple" makes "example", otherwise a space.
 function joinLine(text, line) {
   if (!text) return line;
-  if (/\p{L}-$/u.test(text) && /^\p{Ll}/u.test(line)) return text.slice(0, -1) + line;
+  if (/\p{L}[-\u00ad]$/u.test(text) && /^\p{Ll}/u.test(line)) return text.slice(0, -1) + line;
+  if (/^[,.;:!?%)\]}]/.test(line) || /[([{]$/.test(text) ||
+      (/\p{L}[-\u2010\u2011]$/u.test(text) && /^\p{L}/u.test(line))) return text + line;
   return `${text} ${line}`;
 }
 

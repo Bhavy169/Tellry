@@ -41,3 +41,15 @@ test('forced columns work on short pairs and preserve scanned page gaps', async 
   assert.deepEqual(arranged.emptyPageNumbers, [2]);
   assert.equal(text(arrangePdf(layouts, PDF_ORIGINAL)), 'One. Three. Two. Four.');
 });
+
+test('Reader can hide standalone margin sections without blanking a header-only page', async () => {
+  const header = [48, 760, 11, 'Weekly Journal'];
+  const columns = [0, 1, 2].flatMap(i => [
+    [48, 680 - i * 15, 12, 'Left column prose.'], [320, 680 - i * 15, 12, 'Right column prose.'],
+  ]);
+  const layouts = await read([[header, ...columns], [header, ...columns], [header]]);
+  const result = arrangePdf(layouts);
+  assert.deepEqual(result.sentences.filter(s => s.text.includes('Journal')).map(s => s.page), [3]);
+  assert.deepEqual(result.emptyPageNumbers, []);
+  assert.equal(text(arrangePdf(layouts, PDF_ORIGINAL)).match(/Weekly Journal/g).length, 3);
+});

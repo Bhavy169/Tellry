@@ -1,4 +1,5 @@
 // One local key per exact host. Never put these choices in settings, sync or backups.
+import { languageChoice } from './language-reading.js';
 import { MESSAGE_HOSTS } from './message-hosts.js';
 import { KOKORO_VOICES } from './settings.js';
 import { forSpeech } from './on-device.js';
@@ -35,6 +36,13 @@ export async function readChatPrefs(host) {
 export function chatSettings(settings, voice) {
   if (!voice) return settings;
   const local = forSpeech({ ...settings, onDeviceOnly: true, fallbacks: [] });
+  // Multilingual playback uses the same local-only channel. Rebuild the
+  // target from known names here too, including in the service worker.
+  if (typeof voice === 'object') {
+    const choice = languageChoice(voice.lang, voice);
+    return { ...local, engine: 'kitten', kitten: { model: 'kitten-2-mini', language: choice.lang,
+      voice: choice.voice, weights: settings.kitten?.weights === 'int4' ? 'int4' : 'int8' } };
+  }
   if (!Object.hasOwn(KOKORO_VOICES, voice)) return local;
   return { ...local, engine: 'kokoro', kokoro: { ...settings.kokoro, voice } };
 }

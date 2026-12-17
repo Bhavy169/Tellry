@@ -7,6 +7,7 @@ import { chatKey, chatSettings, readChatPrefs } from './chat-prefs.js';
 import { chatScope, followReplies, speaker } from './smart-chat.js';
 import { anchored, relocate } from './rebind.js';
 import { readerBlocks } from './reader-doc.js';
+import { languageReader } from './language-reading.js';
 import { documentVoice, resolveDocumentSpeech } from './document-speech.js';
 import { getSettings, GEMINI_VOICES, KITTEN_VOICES, KOKORO_VOICES, OPENAI_VOICES, SUPERTONIC_VOICES } from './settings.js';
 import { voiceIdentity } from './voice-targets.js';
@@ -102,7 +103,18 @@ function main() {
   const forThisPage = (raw) => documentSpeech
     ? resolveDocumentSpeech(raw, documentSpeech) : resolveSettingsForHost(raw, pageHost);
   const spokenChunk = (sentences, start, end) => applySpeechRulesToChunk(sentences, start, end, state.settings?.speechRules);
-  const spokenChunkMapped = (sentences, start, end) => applySpeechRulesToChunkMapped(sentences, start, end, state.settings?.speechRules);
+  const spokenChunkMapped = (sentences, start, end) => {
+    const rules = state.settings?.speechRules;
+    const dictionary = state.languageRoute?.rules;
+    return applySpeechRulesToChunkMapped(sentences, start, end, dictionary?.length
+      ? { ...rules, replacements: [...dictionary, ...(rules?.replacements ?? [])] } : rules);
+  };
+  async function prepareLanguages(settings, signal) {
+    const reader = settings.switchLanguages ? await languageReader(chrome.storage.local) : null;
+    signal.throwIfAborted();
+    state.languageReader = reader;
+    state.languageRoute = null;
+  }
   function syncSleepTimer() {
     send({ type: 'sleep-timer-status' }).then((res) => {
       if (res?.ok) {
@@ -596,7 +608,7 @@ function main() {
   // The page's own text (reading-scope.js: a chat's messages, or the article), as the reading list.
   // On a chat, only the end of its last message is checked for a sentence still being written.
   function pageSentences(settings, prefs, mode) {
-    const scope = mode ? chatScope(document, chat, prefs, mode) : automaticText(document, location, prefs);
+    const scope = mode ? chatScope(document, chat, prefs, mode) : automaticText(document, location, prefs, settings);
     if (scope.error) throw Object.assign(new Error(scope.error), { code: 'no-text' });
     const dropped = [];
     const sentences = sentencesOf(scope.blocks, {
@@ -789,6 +801,7 @@ function main() {
 
   // The voice reading: a backup's once one has taken over (its engine and speech settings, no key).
   function chatVoice(index) {
+    if (state.languageRoute) return state.languageRoute.choice;
     const scope = state.scope;
     if (!scope?.chat || state.ocrMode) return null;
     const root = state.sentences[index]?.root;
@@ -876,6 +889,16 @@ function main() {
       if (state.stale) return;
     }
     if (i < 0 || i >= state.sentences.length) return finish();
+    state.languageRoute = null;
+    if (state.languageReader && !chatVoice(i)) {
+      const token = ++state.seq;
+      state.idx = i;
+      state.chunk = null;
+      setStatus('loading');
+      const route = await state.languageReader(state.sentences, i, readingLang());
+      if (state.seq !== token || state.status !== 'loading' || expireThread() || expireSelection()) return;
+      state.languageRoute = route;
+    }
     const selectedVoice = chatVoice(i);
     state.chatSettings = selectedVoice ? chatSettings(state.settings, selectedVoice) : null;
     // Jumps and Play after a paused clip can also cross the return boundary.
@@ -890,6 +913,9 @@ function main() {
       let cursor = direction < 0 ? i - 1 : end + 1;
       while (cursor >= 0 && cursor < state.sentences.length) {
         if (state.sentences[cursor].blockIndex !== state.sentences[i].blockIndex) goBackAt('paragraph');
+        if (state.languageReader && state.sentences[cursor].blockIndex !== state.sentences[i].blockIndex) {
+          return play(cursor, { first, direction, expectedFreeEngine });
+        }
         const nextEnd = chunkEnd(state.sentences, cursor, { first: quick, single: singleSentence(), limits: limits() });
         const candidate = spokenChunkMapped(state.sentences, cursor, nextEnd);
         if (candidate.text) {
@@ -968,7 +994,7 @@ function main() {
     const prefetch = localChat ? [] : chunksFrom(state.sentences, end + 1, PREFETCH_CHUNKS, state.quick);
     const main = state.toMain;
     state.toMain = false;
-    const lang = readingLang();
+    const lang = state.languageRoute?.choice.lang || readingLang();
     state.chunk.audioKey = audioKey(lang);
     const res = await send({ type: 'speak', seq, text: spoken, prefetch, startAt, main, lang,
       ...(localChat && { localChat }),
@@ -1139,9 +1165,7 @@ function main() {
   // of the reading list then point at nothing, or at other text. The sentences being read are found
   // again (rebind.js) and their marks put back; if their text changed or left the page, or can't be
   // told apart from other text, the reading pauses there (contentChanged), and Play reads the page as
-  // it is now. On a chat site the page is watched while reading; elsewhere only while paused (when
-  // the voice doesn't report), and otherwise the voice's reports and each clip check the marks,
-  // which costs nothing while the page stands still.
+  // it is now. Watch for redraws even during gaps in voice progress events.
 
   const CHECK_DELAY_MS = 100; // the page's changes in a burst (a reply streaming in) are checked once
   // A message taken off the page may be drawn again at once (some redraws take it away first): it's
@@ -1163,7 +1187,7 @@ function main() {
   function watchPage() {
     watchDocs();
     const want = isRanged() && !!state.scope && typeof MutationObserver === 'function'
-      && (state.scope.site ? state.status !== 'idle' : state.status === 'paused');
+      && state.status !== 'idle';
     if (want && !observer) {
       observer = new MutationObserver(() => {
         pageChanged = true;
@@ -1227,7 +1251,9 @@ function main() {
       return;
     }
     const found = rebindRange(from, to);
-    if (found === 'absent' && !absence?.over) {
+    const detached = !state.scope.chat && found === 'changed' &&
+      state.sentences.slice(from, to + 1).some(s => s.anchor?.sc?.isConnected === false);
+    if ((found === 'absent' || detached) && !absence?.over) {
       if (!absence) {
         const wait = { over: false };
         wait.timer = setTimeout(() => {
@@ -1288,7 +1314,7 @@ function main() {
     const read = (blocks, options) => sentencesOf(blocks, { lang: pageLang(), skipIncompleteLast: false, ...options });
     if (roots) return read(extractBlocks(roots, scope.options), scope.options);
     if (scope.selection) return read(extractBlocks(scope.root?.isConnected ? scope.root : document.body, scope.options), scope.options);
-    const text = automaticText(document, location, scope.prefs);
+    const text = automaticText(document, location, scope.prefs, state.settings);
     return read(text.blocks, text.options);
   }
 
@@ -1418,7 +1444,7 @@ function main() {
     if (state.endedSeq === seq) return play(state.chunk.end + 1, { first: false });
     // No clip was sent if Pause overtook a cache lookup. A failed voice also
     // leaves no reusable clip, even if the backup uses the same engine.
-    if (state.chunk?.audioKey !== audioKey(readingLang())) return play(state.idx);
+    if (state.chunk?.audioKey !== audioKey(state.languageRoute?.choice.lang || readingLang())) return play(state.idx);
     const localChat = chatVoice(state.idx);
     const res = await send({ type: 'resume', seq, ...(localChat && { localChat }) });
     if (!res?.resumed && seq === state.seq && state.status === 'loading') play(state.idx);
@@ -1447,7 +1473,7 @@ function main() {
       if (!sentences.length) return { error: 'No readable text found. Check the OCR language in Settings or try a larger font.', code: 'no-text' };
       // Have the voice ready for the new page by the time the current sentence ends.
       // Until the first speak with main=true, the worker still routes prefetch to the backup.
-      if (!state.toMain && !returnsAt('page')) {
+      if (!state.languageReader && !state.toMain && !returnsAt('page')) {
         send({ type: 'prefetch', texts: chunksFrom(sentences, 0, 2), lang: readingLang() });
       }
       return { sentences };
@@ -1699,7 +1725,7 @@ function main() {
     }
     if (isPdf()) return { code: 'pdf', url: location.href };
     const prefs = chat ? await preferences() : null;
-    const { blocks, truncated } = readerBlocks(automaticText(document, location, prefs).blocks);
+    const { blocks, truncated } = readerBlocks(automaticText(document, location, prefs, await getSettings()).blocks);
     if (!blocks.length) return { code: 'no-text' };
     return { url: location.href, title: document.title, lang: document.documentElement.lang || '', blocks, truncated };
   }
@@ -1741,6 +1767,7 @@ function main() {
       controller.signal.throwIfAborted();
       if (chatMode === 'auto' && (!prefs?.auto || document.hidden)) return false;
       if (expireThread()) return false;
+      await prepareLanguages(settings, controller.signal);
       state.settings = settings;
       state.rate = state.settings.rate;
       if (!isReaderPage) syncSleepTimer();
@@ -1875,7 +1902,7 @@ function main() {
     let startedPlayback = false;
     try {
       state.settings = forThisPage(await getSettings());
-      controller.signal.throwIfAborted();
+      await prepareLanguages(state.settings, controller.signal);
       state.rate = state.settings.rate;
       syncSleepTimer();
       const wasVisible = ui.visible;
@@ -2072,6 +2099,9 @@ function main() {
     state.fallback = null; // the next reading starts with the main voice (unless one is kept)
     state.fallbackScope = null;
     state.chatSettings = null;
+    // Retry and replay can reuse the existing sentences without prepare().
+    // Retain their local-only routing until the next reading replaces it.
+    state.languageRoute = null;
     voidDecision();
     ui.clearNotice(); // a note about a backup was about this reading
     if (!kindle || state.status !== 'idle') send({ type: 'stop' });
@@ -2474,7 +2504,8 @@ function main() {
           sentences = pageSentences(settings, chat ? await preferences() : null).sentences;
         }
         const chapters = new Map(chaptersOf(sentences).map(({ index, title }) => [index, title]));
-        return { sentences: sentences.map(({ text, blockIndex, trailingClosures }, index) => ({
+        return { sentences: sentences.map(({ text, blockIndex, trailingClosures, speechLabel }, index) => ({
+          ...(speechLabel && { speechLabel }),
           ...(chapters.size > 1 && chapters.has(index) && { chapterTitle: chapters.get(index) }),
           text, blockIndex, ...(trailingClosures && { trailingClosures }),
         })), title: document.title };

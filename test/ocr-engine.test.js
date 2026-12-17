@@ -213,7 +213,7 @@ test('Settings saves only a bundled OCR code and falls back to English for inval
   const select = window.document.querySelector('select');
   const status = window.document.querySelector('p');
   setUpOcrLanguage(select, status);
-  assert.deepEqual(Array.from(select.options, option => option.value), ['eng', 'fra', 'deu', 'spa']);
+  assert.deepEqual(Array.from(select.options, option => option.value), ['eng', 'fra', 'deu', 'spa', 'ita', 'por', 'nld', 'jpn']);
   assert.equal(select.value, 'eng');
   select.value = 'fra';
   select.dispatchEvent(new window.Event('change'));

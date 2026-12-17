@@ -1,6 +1,6 @@
 {
   "name": "tellry",
-  "version": "4.1.0",
+  "version": "4.3.0",
   "description": "Chrome extension that reads web pages aloud with AI voices, in the cloud or entirely in your browser.",
   "license": "MIT AND GPL-3.0-or-later",
   "keywords": [
@@ -40,6 +40,10 @@
     "@tesseract.js-data/deu": "1.0.0",
     "@tesseract.js-data/eng": "1.0.0",
     "@tesseract.js-data/fra": "1.0.0",
+    "@tesseract.js-data/ita": "1.0.0",
+    "@tesseract.js-data/jpn": "1.0.0",
+    "@tesseract.js-data/nld": "1.0.0",
+    "@tesseract.js-data/por": "1.0.0",
     "@tesseract.js-data/spa": "1.0.0",
     "kokoro-js": "^1.2.1",
     "pdfjs-dist": "^6.5.438",

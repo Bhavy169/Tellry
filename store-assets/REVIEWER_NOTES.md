@@ -14,7 +14,7 @@ Tellry reads text aloud. No account, API key or paid service is needed for the m
 
 ## Optional features
 
-- Press / in Settings and search for OCR. Change the language to match a sample image and try reading a screen region. English, French, German and Spanish OCR data files ship with the extension.
+- Press / in Settings and search for OCR. Change the language to match a sample image and try reading a screen region. The eight OCR language files ship with the extension.
 - In Reading, apply Study and choose Undo. In Listening, add a pronunciation and check the text preview. In Reader view, choose Focus mode, then press Escape. A text PDF also offers layout controls when its layout fits in memory.
 
 - In **Settings → Voices**, Chrome system voices marked **online** can send text to their provider. Cloud voices use the reviewer’s own key and may incur charges. Custom speech servers require HTTPS except on localhost or loopback. No credentials are supplied or needed for the steps above.

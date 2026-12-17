@@ -2,7 +2,7 @@
 // is loaded into the page and no script in the PDF runs. Built as its own module and loaded only
 // when a PDF is read (see offscreen.js).
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist/build/pdf.mjs';
-import { blocksFromLines, pageBlocks, pdfLayout, parsePageRange, pdfSentences } from './pdf-text.js';
+import { blocksFromLines, pageBlocks, pageSections, pdfLayout, parsePageRange, pdfSentences, recurringMargins, withoutMargins } from './pdf-text.js';
 import { serverTransport } from './server-transport.js';
 
 export const MAX_PDF_BYTES = 100 * 1024 * 1024;
@@ -22,13 +22,17 @@ export function configurePdf(base) {
 /**
  * The text of a PDF (`data`: its bytes) as a reading list.
  * `pages`: a range such as "2-5" (parsePageRange), by page place or, with by: 'label', page label.
+ * skipRepeatedHeaders omits recurring top and bottom lines in plain extraction. Reader layouts
+ * retain originals for the reversible margins control.
  * Resolves { numPages, labels, pages: [{ page, label, blocks }], sentences: [{ text, blockIndex, page }],
  * emptyPageNumbers, emptyPages, mostlyImages }. Empty pages may be scans or genuinely blank.
  * Fails with an error whose `code` is 'password' (the PDF needs one), 'invalid' (not a readable
  * PDF), 'range' (no such pages), 'no-text' (the pages are images, such as a scan, with no text to
  * read), 'too-large' or 'cancelled'.
  */
-export async function extractPdfText(data, { pages: range = '', by = 'index', lang = 'en', signal, base, readerLayout = false } = {}) {
+export async function extractPdfText(data, {
+  pages: range = '', by = 'index', lang = 'en', signal, base, readerLayout = false, skipRepeatedHeaders = false,
+} = {}) {
   if (signal?.aborted) throw pdfError('cancelled', 'Reading the PDF was cancelled.');
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
   if (bytes.byteLength > MAX_PDF_BYTES) throw pdfError('too-large', `The PDF is over ${MAX_PDF_BYTES / 1024 / 1024} MB.`);
@@ -63,6 +67,7 @@ export async function extractPdfText(data, { pages: range = '', by = 'index', la
       throw pdfError('range', error.message);
     }
     const pages = [];
+    const suppress = skipRepeatedHeaders === true && wanted.length >= 3;
     let layoutBytes = 0;
     for (const number of wanted) {
       if (signal?.aborted) throw pdfError('cancelled', 'Reading the PDF was cancelled.');
@@ -77,15 +82,32 @@ export async function extractPdfText(data, { pages: range = '', by = 'index', la
         if (layoutBytes > 24 * 1024 * 1024) {
           readerLayout = false;
           for (const p of pages) {
-            p.blocks = (p.layout.auto || [p.layout.source]).flatMap(lines => blocksFromLines(lines));
-            delete p.layout;
+            const { y0, y1, auto, source } = p.layout;
+            if (suppress) p.layout = { y0, y1, auto: auto || [source] };
+            else {
+              p.blocks = (auto || [source]).flatMap(lines => blocksFromLines(lines));
+              delete p.layout;
+            }
           }
         } else pages.push({ page: number, label, layout });
       }
-      if (!readerLayout) pages.push({ page: number, label, blocks: pageBlocks(content.items) });
+      if (!readerLayout) {
+        if (suppress) {
+          const [, y0, , y1] = page.view;
+          pages.push({ page: number, label, layout: { y0, y1, auto: pageSections(content.items) } });
+        } else pages.push({ page: number, label, blocks: pageBlocks(content.items) });
+      }
       page.cleanup();
     }
     if (readerLayout) return { numPages: pdf.numPages, layouts: pages };
+    if (suppress) {
+      const hidden = recurringMargins(pages);
+      for (const p of pages) {
+        const sections = withoutMargins(p.layout.auto, p.layout, hidden);
+        p.blocks = sections.flatMap(lines => blocksFromLines(lines));
+        delete p.layout;
+      }
+    }
     const sentences = pdfSentences(pages, { lang });
     if (!sentences.length) {
       throw pdfError('no-text', wanted.length === pdf.numPages

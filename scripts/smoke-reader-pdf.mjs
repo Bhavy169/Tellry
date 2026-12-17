@@ -216,7 +216,9 @@ try {
     [state.title, state.source, state.search, state.picker, state.another, state.original, state.loading, state.read],
     ['River notes · Tellry reader view', 'River notes.pdf', `?pdf-file=${encodeURIComponent('River notes.pdf')}`, false, true, false, false, true],
   );
-  assert.deepEqual(state.tags, ['page 1', 'P', 'page 2', 'P']);
+  assert.deepEqual(state.tags, ['page 1', 'P', 'P', 'page 2', 'P']);
+  assert.deepEqual(await picker.$$eval('#reader-article p', nodes => nodes.slice(0, 2).map(p => p.textContent)),
+    ['Rivers of the North', 'The river bends twice before the mill. Nobody remembers who built it.']);
   assert.equal(await picker.$eval('#reader-keep', el => el.hidden || el.disabled), false, 'local PDF can be kept offline');
   assert.equal(state.marks.length, 2);
   assert.ok(state.marks.every((content) => /Page/.test(content)), `page marks drawn: ${state.marks}`);

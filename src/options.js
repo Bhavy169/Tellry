@@ -17,6 +17,7 @@ import {
 } from './settings.js';
 import { PAGE_SHORTCUTS, shortcutKeys } from './shortcuts.js';
 import { enhanceSelects } from './select.js';
+import { setUpLanguages } from './language-controls.js';
 import { setUpOcrLanguage } from './ocr-language.js';
 import { setUpReadingProfiles } from './reading-profiles.js';
 import { setUpSettingsSearch } from './settings-search.js';
@@ -1432,6 +1433,7 @@ async function init() {
   setUpUpdateNotice();
 
   // Styled dropdowns over the native selects; they follow the options and values set below.
+  setUpLanguages($('#language-settings'));
   setUpOcrLanguage($('#ocr-language'), $('#ocr-language-status'));
   enhanceSelects(document);
   settings = await getSettingsForOptions();

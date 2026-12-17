@@ -350,7 +350,7 @@ export async function extractDocument(input, options = {}) {
   if (format === 'pdf') {
     if (!bytes) throw formatError('invalid', 'Expected binary data for PDF.');
     const extractPdf = options.pdfExtractor || defaultExtractPdf;
-    const result = await extractPdf(bytes, { signal, base: options.pdfBase });
+    const result = await extractPdf(bytes, { signal, base: options.pdfBase, skipRepeatedHeaders: options.skipRepeatedHeaders === true });
     const { blocks, truncated } = pdfBlocks(result, { maxChars, maxBlocks });
     if (!blocks.length) {
       throw formatError('no-text', 'This PDF has no readable text. It may need offline OCR.');

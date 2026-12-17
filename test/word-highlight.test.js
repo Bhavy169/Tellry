@@ -387,6 +387,45 @@ test('Gmail navigation cancels a pending clip before its cache lookup returns', 
   assert.ok(page.messages.some(m => m.type === 'stop'));
 });
 
+test('a playing article rebinds after a temporary redraw without waiting for a voice event', async t => {
+  const page = fixture(OPENAI);
+  t.after(() => page.window.close());
+  page.control('start');
+  await until(() => page.spoken().length, 'first clip');
+  page.event({ event: 'started', seq: page.spoken()[0].seq });
+  const doc = page.window.document;
+  const paragraph = doc.querySelector('p');
+  const copy = paragraph.cloneNode(true);
+  paragraph.remove();
+  await wait(175);
+  doc.body.prepend(copy);
+  await until(() => page.shown('ai-reader-sentence') === SENTENCES[0], 'rebound after redraw');
+  assert.equal(page.spoken().length, 1);
+  assert.ok(!page.messages.some(m => m.type === 'pause'));
+  copy.textContent = 'Different content.';
+  await until(() => page.messages.some(m => m.type === 'pause'), 'pause on changed text');
+});
+
+test('language changes stay local across two paragraphs with separate pronunciations', async t => {
+  const page = fixture({ ...OPENAI, switchLanguages: true }, { body: '<p lang="fr">Bonjour API.</p><p lang="de">Hallo API.</p>' });
+  t.after(() => page.window.close());
+  const get = page.window.chrome.storage.local.get;
+  page.window.chrome.storage.local.get = async key => Array.isArray(key)
+    ? { 'languageReading:fr': { voice: 'louis', rules: [{ find: 'API', replace: 'interface' }] } } : get(key);
+  page.control('start');
+  await until(() => page.spoken().length === 1, 'French');
+  const first = page.spoken()[0];
+  assert.equal(first.localChat.voice, 'louis');
+  assert.equal(first.text, 'Bonjour interface.');
+  assert.equal(first.prefetch.length, 0);
+  page.event({ event: 'ended', seq: first.seq });
+  await until(() => page.spoken().length === 2, 'German');
+  assert.equal(page.spoken()[1].lang, 'de');
+  assert.equal(page.spoken()[1].localChat.voice, 'lena');
+  assert.equal(page.spoken()[1].text, 'Hallo API.');
+  assert.ok(!page.messages.some(msg => msg.type === 'cached' || msg.type === 'prefetch'));
+});
+
 test('rewind on resume applies to library progress without moving explicit bookmarks', async t => {
   const anchor = positionEntry(SENTENCES.map(text => ({ text })), 3);
   for (const [rewindOnResume, bookmark, first] of [[true, false, 0], [true, true, 3], [false, false, 3]]) {

@@ -214,7 +214,7 @@ export function setUpPdf(
     ocrTarget = chosenFile
       ? { kind: 'file', file: chosenFile, title, shownUrl, source }
       : { kind: 'url', url: address, title, shownUrl, source };
-    const result = await send({ type: 'pdf-read', url: address, requestId: id, readerLayout: true }).catch((error) => ({ error: error.message }));
+    const result = await send({ type: 'pdf-read', url: address, requestId: id, readerLayout: true, skipRepeatedHeaders: PDF_DEFAULTS.margins }).catch((error) => ({ error: error.message }));
     if (requestId !== id) return 'replaced';
     if (!result || result.error) {
       problem(result ?? {});

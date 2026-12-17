@@ -284,11 +284,35 @@
           <label class="switch-row">Scroll to follow the reading <input type="checkbox" role="switch" data-key="autoScroll"></label>
         </div>
         <div class="group">
+          <h3>Article content</h3>
+          <label class="switch-row">Say row and column headings with table values <input type="checkbox" role="switch" data-key="tableLabels"></label>
+          <label class="switch-row">Skip footnotes and references <input type="checkbox" role="switch" data-key="skipNotes"></label>
+          <label class="switch-row">Skip repeated headings <input type="checkbox" role="switch" data-key="skipRepeatedHeaders"></label>
+          <label class="switch-row">Read code blocks <input type="checkbox" role="switch" data-key="readCodeBlocks"></label>
+          <label class="switch-row">Read mathematical expressions as text <input type="checkbox" role="switch" data-key="readMath"></label>
+          <p class="note">Applies to web articles from your next reading. Tables need marked headings. For PDFs, use the layout controls in Reader view.</p>
+        </div>
+        <div class="group">
+          <h3>Multilingual reading</h3>
+          <label class="switch-row">Switch voices by paragraph <input type="checkbox" role="switch" data-key="switchLanguages"></label>
+          <p class="note">When on, playback uses Kitten TTS 2 Mini on this device instead of your regular or document voice. Models download on first use unless Strict offline is on. Unsupported languages use English. Automatic chats, separate chat speakers and MP3 exports keep their own voices.</p>
+          <details id="language-settings">
+            <summary>Voices and pronunciation by language</summary>
+            <label class="field"><span>Language</span><select id="language-code" data-native></select></label>
+            <label class="field"><span>Voice</span><select id="language-voice" data-native></select></label>
+            <label class="field" for="language-dictionary">Pronunciation dictionary</label>
+            <textarea id="language-dictionary" rows="4" placeholder="One word = pronunciation per line" aria-describedby="language-help"></textarea>
+            <p class="note" id="language-help">Use one entry per line, like Dr = Doctor. Leave the right side empty to skip a word. Save each language before switching. Choices stay on this device and apply from your next reading.</p>
+            <button type="button" class="btn small" id="language-save">Save language</button>
+            <p id="language-status" class="note" role="status"></p>
+          </details>
+        </div>
+        <div class="group">
           <h3>Offline text recognition (OCR)</h3>
           <label class="field"><span>Text language</span>
             <select id="ocr-language" aria-describedby="ocr-language-note"></select>
           </label>
-          <p class="note" id="ocr-language-note">Choose the language on the page for scanned PDFs, images, screen regions and Kindle. This won’t change your voice. Images stay on this device. All four languages come with Tellry (7.1 MB total).</p>
+          <p class="note" id="ocr-language-note">Choose the language on the page for scanned PDFs, images, screen regions and Kindle. This won’t change your voice. Images stay on this device. All eight languages come with Tellry.</p>
           <p class="note" id="ocr-language-status" role="status"></p>
         </div>
         <div class="group">

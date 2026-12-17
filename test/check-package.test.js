@@ -86,7 +86,7 @@ test('scans built files for lost source boundaries, legacy code and extra eSpeak
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest));
   mkdirSync(join(dir, 'ocr'));
   copyOcrCores(join(dir, 'ocr'));
-  for (const code of ['eng', 'fra', 'deu', 'spa']) {
+  for (const code of ['eng', 'fra', 'deu', 'spa', 'ita', 'por', 'nld', 'jpn']) {
     const file = `${code}.traineddata.gz`;
     const model = readFileSync(`node_modules/@tesseract.js-data/${code}/4.0.0_best_int/${file}`);
     writeFileSync(join(dir, 'ocr', file), model);

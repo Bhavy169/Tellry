@@ -325,3 +325,39 @@ test('a body with no length under the limit is read whole; a cancel or a dropped
     slow.close();
   }
 });
+
+test('a missing column line between prose pairs stays on its own side of a spanning heading', () => {
+  const run = top => columns.flatMap(([left, right], i) => [
+    item(left, 48, top - i * 30), item(right, 320, top - i * 30),
+    ...(i === 0 ? [item('Left continuation.', 48, top - 15)] : []),
+  ]);
+  const expected = [columns[0][0], 'Left continuation.', columns[1][0], columns[2][0], ...columns.map(row => row[1])];
+  assert.deepEqual(pageLines([...run(700), item('Next section', 48, 620, { size: 18 }), ...run(600)])
+    .map(line => line.text), [...expected, 'Next section', ...expected]);
+});
+
+test('heading size and sparse spacing split blocks, wrapped punctuation and soft hyphens join', () => {
+  assert.deepEqual(pageBlocks([
+    item('Introduction.', 48, 700), item('Field notes', 48, 682, { size: 17 }),
+    item('A soft exam\u00ad', 48, 664), item('ple (', 48, 650),
+    item('with a note', 48, 636), item(').', 48, 622),
+  ]), ['Introduction.', 'Field notes', 'A soft example (with a note).']);
+  assert.deepEqual(pageBlocks([item('First.', 48, 700), item('Second.', 48, 640)]), ['First.', 'Second.']);
+});
+
+test('plain extraction skips recurring margins only on explicit opt-in and enough selected pages', async () => {
+  const read = options => extractPdfText(makePdf([1, 2, 3].map(n => [
+    [48, 760, 11, 'Journal ' + n], ...rowsOfText, [48, 460, 12, 'Journal 1'], [48, 35, 10, 'Publisher'],
+  ])), options);
+  for (const options of [undefined, { skipRepeatedHeaders: false }, { skipRepeatedHeaders: 'true' },
+    { skipRepeatedHeaders: true, pages: '1-2' }]) {
+    assert.equal((await read(options)).pages[0].blocks.at(-1), 'Publisher');
+  }
+  const result = await read({ skipRepeatedHeaders: true });
+  for (const page of result.pages) {
+    assert.deepEqual(page.blocks, [...[0, 1].map(side => columns.map(row => row[side]).join(' ')), 'Journal 1']);
+    assert.ok(!page.layout);
+  }
+  assert.deepEqual(result.emptyPageNumbers, []);
+  assert.ok(!result.sentences.some(s => s.text.includes('Publisher')));
+});
