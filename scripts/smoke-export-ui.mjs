@@ -38,7 +38,8 @@ const page = (title, paragraphs) => ({ body: `<!doctype html><html lang="en"><he
 const RIVERS = ['The river bends twice.', 'The mill stands on the second bend.', 'Its wheel has not turned for years.', 'Children still throw sticks from the bridge.', 'The sticks reach the sea in a week.'];
 const LONG = Array.from({ length: 8 }, (_, i) => `Paragraph ${i + 1} of a long read, one sentence long.`);
 const server = await startServer({
-  '/rivers.html': page('Rivers', RIVERS),
+  '/rivers.html': { body: page('Rivers', RIVERS).body.replace(/<p>(.*?)<\/p>/g, (p, text) =>
+    [RIVERS[0], RIVERS[2]].includes(text) ? '<h2>' + text + '</h2>' : p) },
   '/long.html': page('A long read', LONG),
   '/short.html': page('Short', ['A short page waits its turn.']),
   '/doc.pdf': { type: 'application/pdf', body: Buffer.from(makePdf([[[72, 700, 12, 'Field notes from a PDF.'], [72, 680, 12, 'It has a second sentence.']]])) },
@@ -182,6 +183,15 @@ try {
   assert.deepEqual(spokenTo(voice), [], 'a quote asks the voice for nothing');
   await click(settings, '#export-agree');
   assert.equal((await view()).start, 'Make the MP3');
+  await settings.select('#export-chapter', '2');
+  const chapter = await quoted();
+  assert.ok(chapter.name.startsWith('02 – ' + RIVERS[2]));
+  assert.match(chapter.text, /in 3 parts/);
+  assert.equal(chapter.start, 'Make the MP3 (disabled)');
+  await settings.select('#export-chapter', '');
+  assert.deepEqual(await quoted(), quote, 'returning to the whole document resets consent too');
+  assert.deepEqual(spokenTo(voice), []);
+  await click(settings, '#export-agree');
   console.log(`Quoted "Rivers" (5 parts, a price Tellry doesn't know, agreed to) from ${tabWay}`);
 
   // --- Made with the voice failing at the third part: the two before it saved -----------------------

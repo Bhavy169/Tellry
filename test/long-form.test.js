@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { listeningTimes, playbackTime, listeningClock, passages, chapterPage, timeJump } from '../src/listening.js';
+import { chapterRemaining, resumeTarget, listeningTimes, playbackTime, listeningClock, passages, chapterPage, timeJump } from '../src/listening.js';
+
+test('chapter estimates and rewind account for playback speed and document boundaries', () => {
+  const times = [0, 10, 20, 30, 40];
+  const chapters = [{ index: 0 }, { index: 2 }];
+  assert.equal(chapterRemaining(chapters, times, 1, 12, 2), 4);
+  assert.equal(chapterRemaining(chapters, times, 2, 20, 1), 20);
+  assert.equal(chapterRemaining([], times, 1, 12, 1), null);
+  assert.deepEqual(resumeTarget(times, 2, 1, false), { index: 1, fraction: 0.5 });
+  assert.deepEqual(resumeTarget(times, 2, 1, true), { index: 1, fraction: 0 });
+  assert.deepEqual(resumeTarget(times, 1, 3, false), { index: 0, fraction: 0 });
+});
 import { libraryId, libraryItems, libraryLink, editLibrary, libraryProgress } from '../src/library.js';
 import { normalizeTranscript, transcriptWindow, MAX_TRANSCRIPT_BYTES } from '../src/transcript-store.js';
 import { fingerprint } from '../src/positions.js';

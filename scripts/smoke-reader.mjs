@@ -178,11 +178,24 @@ try {
   assert.equal(await reader.$eval('#reader-options', (el) => el.open), false);
   console.log('Text controls:', JSON.stringify(await stored()), styled.size, styled.leading);
 
+  // Save a document-specific pronunciation, then exercise it from a second Reader.
+  await reader.click('#document-speech summary');
+  await reader.click('#document-add');
+  await reader.type('#document-rules input[name=find]', 'Fluss');
+  await reader.type('#document-rules input[name=replace]', 'Strom');
+  await reader.$eval('#document-rate', input => { input.value = '1.3'; });
+  await reader.click('#document-speech button.primary');
+  await reader.waitForFunction(() => document.querySelector('#document-badge').textContent.includes('Saved'));
+  if (process.env.TELLRY_DOCUMENT_SHOT) {
+    await (await reader.$('#document-speech')).screenshot({ path: process.env.TELLRY_DOCUMENT_SHOT });
+  }
   // Another reader tab of the same document follows the settings.
   const twin = await browser.newPage();
   await twin.goto(reader.url());
   await twin.waitForFunction(() => document.querySelector('#reader-article')?.childElementCount > 0);
   assert.match(await twin.$eval('#reader-article', (el) => getComputedStyle(el).fontFamily), /^Charter/);
+  assert.equal(await twin.$eval('#document-rate', el => el.value), '1.3');
+  assert.equal(await twin.$eval('#document-rules input[name=replace]', el => el.value), 'Strom');
   await twin.close();
 
   // --- Reading it aloud --------------------------------------------------------------------------
@@ -205,11 +218,12 @@ try {
   await reader.click('#reader-read');
   await until(async () => (await sentence(reader)) === 'Der Fluss', 'the heading highlighted');
   await until(() => server.speech.length > before, 'the first clip asked for');
-  assert.equal(server.speech[before], 'Der Fluss');
+  assert.equal(server.speech[before], 'Der Strom');
   await until(async () => (await reader.$eval('#reader-read', (el) => el.textContent)) === 'Pause', 'the button says Pause');
   await until(async () => (await sent('speak')).length >= 2, 'a second clip');
   const readerTab = (await readerState())?.tabId;
   assert.ok(Number.isInteger(readerTab), 'the reader page is the tab reading');
+  assert.equal((await sent('speak'))[0].documentVoice.rate, 1.3);
   console.log('Reading aloud: first clips', JSON.stringify(server.speech.slice(before, before + 3)));
 
   // --- Another tab reads: the reader page must not take that tab's events for its own -------------
@@ -278,7 +292,7 @@ try {
   const selFrom = (await sent('speak')).length;
   await popup.click('#read');
   const selected = await until(async () => (await sent('speak')).slice(selFrom)[0]?.text, 'the selection read');
-  assert.match(selected, /^Der Fluss machte zwei Biegungen/);
+  assert.match(selected, /^Der Strom machte zwei Biegungen/);
   await popup.close().catch(() => {});
   await settingsPage.evaluate((tab) => chrome.tabs.sendMessage(tab, { type: 'control', action: 'stop' }), readerTab);
   console.log('Popup on the reader page: Read selection read', JSON.stringify(selected));

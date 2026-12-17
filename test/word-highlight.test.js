@@ -387,6 +387,17 @@ test('Gmail navigation cancels a pending clip before its cache lookup returns', 
   assert.ok(page.messages.some(m => m.type === 'stop'));
 });
 
+test('rewind on resume applies to library progress without moving explicit bookmarks', async t => {
+  const anchor = positionEntry(SENTENCES.map(text => ({ text })), 3);
+  for (const [rewindOnResume, bookmark, first] of [[true, false, 0], [true, true, 3], [false, false, 3]]) {
+    const page = fixture({ ...OPENAI, rewindOnResume });
+    t.after(() => page.window.close());
+    await page.deliver({ type: 'control', action: 'library', expectedUrl: page.window.location.href, anchor, bookmark });
+    await until(() => page.spoken().length, 'library playback');
+    assert.ok(page.spoken()[0].text.startsWith(SENTENCES[first]));
+  }
+});
+
 test('queue pause while PDF text is loading cancels the pending start until Play', async (t) => {
   const page = fixture(OPENAI, { url: 'chrome-extension://narro/reader.html?pdf=book', loading: true });
   t.after(() => page.window.close());

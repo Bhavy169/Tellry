@@ -8,6 +8,7 @@ const destinations = [
   ['reading', 'Reading profiles', 'presets audiobook research study speed reading', '#reading-profiles'],
   ['reading', 'Reading speed', 'rate faster slower', '[data-key="rate"]'],
   ['reading', 'Reading history', 'remember progress clear recent', '#remember-reading'],
+  ['reading', 'Rewind on resume', 'back five seconds saved reading', '[data-key="rewindOnResume"]'],
   ['reading', 'Scroll to follow', 'automatic scroll', '[data-key="autoScroll"]'],
   ['reading', 'Offline text recognition', 'ocr scan pdf kindle image language english french german spanish', '#ocr-language'],
   ['listening', 'Pronunciation dictionary', 'substitution word replacement import export rules', '#section-listening-rule-find'],

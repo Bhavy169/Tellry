@@ -188,6 +188,9 @@ export async function setUpExport({
     node.append(...children.filter((child) => child != null && child !== false));
     return node;
   };
+  const scope = $('#export-scope');
+  const picker = $('#export-chapter');
+  let chapters = [];
   const heading = $('#export-title');
   const card = $('#export-quote');
   const list = $('#export-files');
@@ -213,6 +216,10 @@ export async function setUpExport({
   const nameOf = (entry) => entry.title || 'Untitled page';
   const quoteName = () => {
     const name = quote?.title || source?.title || 'This page';
+    if (source?.chapter && chapters.length) {
+      const number = chapters.findIndex(item => item.index === source.chapter.index) + 1;
+      return String(number).padStart(2, '0') + ' – ' + source.chapter.title + ' – ' + name;
+    }
     return source?.remainderOf ? `${name}: the rest (part ${source.part})` : name;
   };
   const free = () => quote?.cost.kind === 'free';
@@ -224,6 +231,8 @@ export async function setUpExport({
     if (expiry) timers.clear(expiry);
     expiry = null;
     source = null;
+    chapters = [];
+    picker.replaceChildren();
     quote = null;
     phase = 'idle';
     failure = null;
@@ -280,6 +289,10 @@ export async function setUpExport({
       return;
     }
     if (reply.code !== 'private-export') source = { ...src, title: src.title || title };
+    chapters = reply.chapters ?? [];
+    picker.replaceChildren(el('option', { textContent: 'Entire document', value: '' }),
+      ...chapters.map(({ title, index }, i) => el('option', { textContent: (i + 1) + '. ' + title, value: String(index) })));
+    picker.value = src.chapter ? String(src.chapter.index) : '';
     if (reply.quote) {
       quote = { ...reply.quote, title: cleanTitle(reply.quote.title) };
       phase = 'quoted';
@@ -344,7 +357,7 @@ export async function setUpExport({
     // The quote id is the job id. Persist it before sending Start so even a page that closes
     // during dispatch can find the result. Don't ask for status on our own storage notification.
     const entry = {
-      id: accepted.id, title: source.title || accepted.title || '', part: source.part ?? 1,
+      id: accepted.id, title: source.chapter ? quoteName() : source.title || accepted.title || '', part: source.part ?? 1,
       remainderOf: source.remainderOf ?? null, startedAt: now(),
     };
     // A provisional entry mustn't evict a real file if this Start is refused.
@@ -623,6 +636,8 @@ export async function setUpExport({
     if (!source) return;
     $('#export-name').textContent = quoteName();
     const waiting = phase === 'quoting';
+    scope.hidden = waiting || !quote || chapters.length < 2;
+    picker.disabled = phase !== 'quoted';
     $('#export-wait').textContent = waiting ? 'Working out how long it is and what it costs…' : '';
     $('#export-wait').hidden = !waiting;
     const shown = quote && !waiting;
@@ -692,6 +707,12 @@ export async function setUpExport({
 
   // --- Wiring ---------------------------------------------------------------------------------------
 
+  picker.addEventListener('change', async () => {
+    if (phase !== 'quoted' || !source) return;
+    const chapter = chapters.find(item => String(item.index) === picker.value);
+    await requestQuote({ ...source, chapter });
+    if (!scope.hidden) picker.focus();
+  });
   $('#export-agree').addEventListener('change', (event) => {
     agreed = event.target.checked;
     render();

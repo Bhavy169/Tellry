@@ -4,6 +4,14 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
+## 4.1.0 (unreleased)
+
+- Find chapters from headings and standalone chapter labels. Long readings without headings get numbered parts at paragraph breaks.
+- See estimated time left in the current chapter and the whole reading in the side panel.
+- Choose a single chapter in Save as audio for its own quote and numbered MP3.
+- Optionally rewind about five seconds when returning to a saved reading.
+- Remember a voice, speed and pronunciation rules for an individual document in Reader view.
+
 ## 4.0.1 (unreleased)
 
 - Settings search puts an exact title first, including Reading speed.

@@ -180,6 +180,7 @@ export function createExportHandler({
         // Reading the page can take a while; only keeping the quote waits its turn.
         const settings = await getSettings();
         let clips;
+        const chapters = [];
         if (Object.hasOwn(msg, 'remainderOf')) {
           if (typeof msg.remainderOf !== 'string' || !msg.remainderOf || msg.remainderOf.length > 128) {
             throw exportError('no-remainder', 'The unfinished part of this export is unavailable.');
@@ -193,17 +194,28 @@ export function createExportHandler({
         } else {
           // Give the reader's rules the full context, then group and price only what will be
           // spoken. Start and remainder quotes already have these clips, so never reapply rules.
-          const sentences = (await sentencesFrom(msg))
-            .filter((s) => typeof s?.text === 'string' && s.text.trim())
-            .map((s) => ({ text: s.text, blockIndex: Number.isInteger(s.blockIndex) ? s.blockIndex : 0,
-              trailingClosures: Number.isSafeInteger(s.trailingClosures) ? s.trailingClosures : 0 }));
-          const spoken = sentences.map(({ blockIndex }, i) => ({
-            text: applySpeechRulesToChunk(sentences, i, i, settings.speechRules), blockIndex,
+          const original = await sentencesFrom(msg);
+          original.forEach((sentence, index) => {
+            if (typeof sentence?.chapterTitle === 'string' && sentence.chapterTitle.trim()) {
+              chapters.push({ index, title: sentence.chapterTitle.slice(0, 120) });
+            }
+          });
+          let start = 0, end = original.length;
+          if (Object.hasOwn(msg, 'chapter')) {
+            const selected = chapters.findIndex(item => item.index === msg.chapter?.index && item.title === msg.chapter?.title);
+            if (selected < 0) throw exportError('chapter-changed', 'The chapters changed. Open Save as audio again.');
+            start = chapters[selected].index;
+            end = chapters[selected + 1]?.index ?? end;
+          }
+          const sentences = original.map((s) => ({ text: typeof s?.text === 'string' ? s.text : '', blockIndex: Number.isInteger(s?.blockIndex) ? s.blockIndex : 0,
+              trailingClosures: Number.isSafeInteger(s?.trailingClosures) ? s.trailingClosures : 0 }));
+          const spoken = sentences.slice(start, end).map(({ blockIndex }, i) => ({
+            text: applySpeechRulesToChunk(sentences, start + i, start + i, settings.speechRules), blockIndex,
           })).filter(({ text }) => text.trim());
           clips = readingClips(spoken, chunkLimits(settings)).map(({ text, newBlock }) => ({ text, newBlock }));
         }
         const quote = priced(settings, clips.map((clip) => clip.text), await priceTable());
-        return { quote: await serially(() => offer(quote, clips)) };
+        return { quote: await serially(() => offer(quote, clips)), ...(chapters.length > 1 && { chapters }) };
       }
       case 'export-start': {
         const id = msg.quoteId;

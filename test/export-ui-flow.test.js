@@ -20,6 +20,7 @@ const PAGES = {
   1: ['The river bends twice.', 'The mill stands on the second bend.', 'Its wheel has not turned for years.', 'Children still throw sticks from the bridge.', 'The sticks reach the sea in a week.'],
   2: ['A long page is made slowly.', 'One clip at a time.', 'And another after it.'],
   3: ['A short page waits its turn.'],
+  5: ['Arrival', 'The train pulled in.', 'Home', 'The journey ended.'],
   4: ['https://example.invalid/', 'API [1] works.', '[3]', 'API again.'],
 };
 
@@ -95,7 +96,9 @@ function world({ removeFile = async () => {} } = {}) {
   let ids = 0;
   const handleExport = createExportHandler({
     getSettings: async () => structuredClone(settings), session: storage, priceTable: async () => ({}),
-    sentencesFrom: async (msg) => PAGES[msg.tabId].map((text, blockIndex) => ({ text, blockIndex })),
+    sentencesFrom: async (msg) => PAGES[msg.tabId].map((text, blockIndex) => ({
+      text, blockIndex, ...(msg.tabId === 5 && blockIndex % 2 === 0 && { chapterTitle: text }),
+    })),
     toOffscreen: offscreen, newId: () => `export-${++ids}`,
   });
   // chrome.runtime as Tellry's pages see it: export-… messages go to the background, as background.js
@@ -341,6 +344,25 @@ test('skipped clips never reach synthesis and quoting the rest never transforms 
   w.voice.failing = () => false;
   await tab.press('#export-start');
   assert.deepEqual(w.voice.asked, ['A P I works.', 'A P I again.', 'A P I again.']);
+});
+
+test('chapter choice replaces the full quote and saves only the selected chapter under its name', async () => {
+  const w = world();
+  const tab = await openTab(w);
+  await tab.requestQuote({ tabId: 5, title: 'Journey' });
+  const original = w.session.exportQuote.id;
+  const picker = tab.$('#export-chapter');
+  assert.equal(picker.options.length, 3);
+  picker.value = '2';
+  picker.dispatchEvent(new tab.window.Event('change'));
+  await settle();
+  assert.notEqual(w.session.exportQuote.id, original);
+  assert.deepEqual(w.voice.asked, []);
+  assert.deepEqual(w.session.exportQuote.clips.map(c => c.text), PAGES[5].slice(2));
+  await tab.press('#export-start');
+  assert.deepEqual(w.voice.asked, PAGES[5].slice(2));
+  assert.match(tab.rows()[0].name, /02 – Home – Journey/);
+  tab.window.close();
 });
 
 test('a failed Delete offers another deletion without offering the revoked file or its discarded remainder', async () => {
