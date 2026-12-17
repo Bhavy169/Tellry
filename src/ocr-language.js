@@ -6,6 +6,10 @@ export const OCR_LANGUAGES = Object.freeze({
   fra: 'French (Français)',
   deu: 'German (Deutsch)',
   spa: 'Spanish (Español)',
+  ita: 'Italian (Italiano)',
+  por: 'Portuguese (Português)',
+  nld: 'Dutch (Nederlands)',
+  jpn: 'Japanese (日本語)',
 });
 
 export function ocrLanguage(value) {
@@ -13,7 +17,7 @@ export function ocrLanguage(value) {
 }
 
 export function ocrLocale(value) {
-  return { eng: 'en', fra: 'fr', deu: 'de', spa: 'es' }[ocrLanguage(value)];
+  return { eng: 'en', fra: 'fr', deu: 'de', spa: 'es', ita: 'it', por: 'pt', nld: 'nl', jpn: 'ja' }[ocrLanguage(value)];
 }
 
 export function readOcrLanguage(win = globalThis) {

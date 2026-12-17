@@ -136,6 +136,7 @@ a small Piper voice needs about as much as Kokoro. Kokoro and Supertonic use Web
 - **Reader view.** Focus mode keeps the text and playback controls in view. Escape brings the toolbar back. When a document has no language tag, Tellry asks Chrome to identify the language from a short sample. A matching downloaded voice can be set as the default with one click.
 - **PDF layout.** For PDFs with text, review the column order and skip repeated margins, small-print footnotes, bracketed citations or a reference section. These are estimates. Use Restore original if text goes missing. Applying changes stops playback and rebuilds the text for this view. Scans and very large layouts may have no layout controls.
 
+- **Multilingual reading.** In Settings → Reading, enable switching and save a Kitten TTS 2 Mini voice and pronunciation dictionary per language. Tellry follows paragraph language tags, then checks the text locally and falls back to the document language for uncertain results. Unsupported languages use English. This mode overrides your usual playback voice and document voice, with no external speech fallback. Downloads can occur on first use unless Strict offline is enabled. Separate chat speakers, automatic replies and MP3 exports keep their usual behaviour.
 - **Long readings.** Tellry recognises standalone chapter labels as well as headings. Long text without headings is split into roughly ten-minute parts at paragraph breaks. The side panel estimates time left in the chapter and document. In Save as audio, choose one chapter for a fresh quote and a numbered MP3. You can enable a five-second rewind when reopening a saved reading. System voices resume at a sentence boundary.
 - **Document preferences.** In Reader view, save a voice, speed and pronunciation rules just for that document. These choices stay on this device and apply to playback in Reader view. Save as audio uses your regular voice and rules.
 - **Side panel.** Open it from the popup or right-click menu. Click a sentence, find a phrase anywhere in the loaded reading or jump to a heading, EPUB chapter or PDF page. The transcript follows playback through long books. Time left and 10, 15 or 30 second jumps are estimates at your current speed. System voices jump to sentence boundaries.
@@ -196,7 +197,7 @@ a small Piper voice needs about as much as Kokoro. Kokoro and Supertonic use Web
 
 ## Install
 
-Tellry 4.1.0 requires Chrome 147 or newer.
+Tellry 4.2.0 requires Chrome 147 or newer.
 
 Install [Tellry from the Chrome Web Store](https://chromewebstore.google.com/detail/oldghehkhfmajhkcldgidjecopckgjdl)
 or load it as an unpacked extension using the steps below. Either download a release, which needs nothing else, or build it yourself. The voices
@@ -322,7 +323,7 @@ Kindle Cloud Reader shows book pages as images rather than text, so on `read.ama
 - At the end of a page, Tellry presses Kindle's **Next page** button and keeps reading. It can turn the page slightly early, while the page's last sentence is still playing, so there's no pause. Both behaviours can be switched off in the settings.
 - A sentence split across a page turn or a column break is spoken once, in full.
 - Reading continues if the Kindle tab is hidden behind another window. If Kindle doesn't draw the next page while hidden, Tellry waits until the tab is visible again.
-- Choose English, French, German or Spanish under Settings → Reading → Offline text recognition. All four languages are included. Decorative fonts, very small text and illustrations reduce accuracy.
+- Choose English, French, German, Spanish, Italian, Portuguese, Dutch or Japanese under Settings → Reading → Offline text recognition. All eight languages are included. Decorative fonts, very small text and illustrations reduce accuracy.
 
 > Tellry is an independent project. It isn't affiliated with or endorsed by Amazon. Kindle is a
 > trademark of Amazon.com, Inc. Tellry only reads pages you have open yourself, but automated use of

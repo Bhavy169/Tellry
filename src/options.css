@@ -1,6 +1,10 @@
 /* The settings page (options.html), in a tab: a sidebar of sections and the section shown. Shared
    colours and controls are in ui.css. Below 860px the sidebar becomes a row of tabs across the top. */
 body { background: var(--canvas); }
+#language-settings summary { cursor: pointer; font-weight: 600; }
+#language-settings :is(.field, button) { margin-top: 10px; }
+#language-dictionary { display: block; width: 100%; margin: 6px 0; resize: vertical; }
+#language-status:not(:empty) { margin-top: 6px; }
 .skip {
   position: absolute; left: 12px; top: -60px; z-index: 50; padding: 8px 12px; border-radius: 8px;
   background: var(--primary-bg); color: var(--primary-fg); font-weight: 600; text-decoration: none;

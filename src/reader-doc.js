@@ -44,7 +44,9 @@ export function readerBlocks(blocks) {
       break;
     }
     chars += text.length;
-    out.push({ kind: blockKind(block.el), text });
+    const marked = block.el?.closest?.('[lang]');
+    const lang = marked && marked !== marked.ownerDocument.documentElement && langOf(marked.lang);
+    out.push({ kind: blockKind(block.el), text, ...(lang && { lang }) });
   }
   return { blocks: out, truncated };
 }
@@ -80,6 +82,7 @@ export function readerDocOf(value) {
     }
     chars += text.length;
     const kept = { kind: KINDS.has(block.kind) ? block.kind : 'p', text };
+    if (langOf(block.lang)) kept.lang = block.lang;
     if (Number.isInteger(block.page) && block.page > 0) kept.page = block.page; // a PDF's page
     if (Number.isSafeInteger(block.chapter) && block.chapter > 0) kept.chapter = block.chapter;
     blocks.push(kept);
@@ -169,6 +172,7 @@ export function renderDoc(doc, article, { heading = true } = {}) {
     // and the first block of a chapter may be skipped by the sentence extractor.
     if (block.chapter) chapter = block.chapter;
     const el = element(block.kind === 'quote' ? 'p' : block.kind, block.text);
+    if (langOf(block.lang)) el.lang = block.lang;
     if (page) el.dataset.tellryPage = String(page);
     if (chapter) el.dataset.tellryChapter = String(chapter);
     if (block.kind === 'li') {

@@ -91,6 +91,16 @@ try {
   const fits = page => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
   assert.ok(await fits(settings), 'the narrow settings page fits');
   await photo(settings, 'narrow');
+  await settings.click('#language-settings summary');
+  await settings.select('#language-code', 'fr');
+  await settings.waitForFunction(() => !document.querySelector('#language-voice').disabled);
+  await settings.select('#language-voice', 'louis');
+  await settings.type('#language-dictionary', 'API = interface');
+  await settings.click('#language-save');
+  await settings.waitForFunction(() => document.querySelector('#language-status').textContent.includes('French preferences saved'));
+  assert.ok(await fits(settings), 'multilingual controls fit');
+  await settings.evaluate(() => document.querySelector('#language-settings').scrollIntoView({block:'center'}));
+  await photo(settings, 'languages');
   await settings.click('#find-setting');
   await settings.type('#settings-search input', 'reading');
   await photo(settings, 'search');
@@ -112,6 +122,10 @@ try {
     ['fra', 'fr', 'Le jardin est magnifique.'],
     ['deu', 'de', 'Der Garten ist wunderschön.'],
     ['spa', 'es', 'El jardín es muy bonito.'],
+    ['ita', 'it', 'Il giardino è bellissimo.'],
+    ['por', 'pt', 'O jardim é muito bonito.'],
+    ['nld', 'nl', 'De tuin is prachtig.'],
+    ['jpn', 'ja', '日本語の文章です。'],
     ['eng', 'en', 'The garden is beautiful.'],
   ]) {
     await settings.select('#ocr-language', code);
@@ -128,7 +142,8 @@ try {
       return chrome.runtime.sendMessage({ type: 'ocr-page-image', dataUrl: canvas.toDataURL(), requestId: crypto.randomUUID() });
     }, sentence);
     assert.equal(result.lang, lang, result.error);
-    assert.ok(result.text.toLowerCase().includes(sentence.split(' ')[1].toLowerCase()), result.text);
+    assert.ok(code === 'jpn' ? result.text.replace(/\s+/g, '').includes('日本語') :
+      result.text.toLowerCase().includes(sentence.split(' ')[1].toLowerCase()), result.text);
     console.log('Recognised ' + lang + ' sample with packaged OCR.');
   }
 } finally {
