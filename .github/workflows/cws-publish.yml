@@ -4,7 +4,8 @@ name: Chrome Web Store
 # Store via Chrome Web Store API v2 (scripts/cws-publish.mjs).
 #
 # Manual only. Status never downloads or uploads a package. All other modes require
-# the exact tag of an attested GitHub Release.
+# the exact tag of an attested GitHub Release. After a publish or staged submission, the hourly
+# review check (cws-review-monitor.yml) is switched on to report Google's decision.
 #
 # Required repository secrets (Settings -> Secrets and variables -> Actions):
 #   CWS_PUBLISHER_ID          Publisher ID (UUID from Chrome Web Store Developer Dashboard)
@@ -115,3 +116,21 @@ jobs:
               echo "- **Release:** \`$RELEASE_TAG\` (\`$ZIP_PATH\`)"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # A new submission is waiting for review: turn the hourly review check back on
+  # (cws-review-monitor.yml turns itself off after reporting a decision). No store secrets here.
+  start-review-check:
+    needs: publish
+    if: inputs.mode == 'publish' || inputs.mode == 'staged'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start hourly review checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh workflow enable cws-review-monitor.yml
+          echo "- Hourly review checks are on until Google decides." >> "$GITHUB_STEP_SUMMARY"

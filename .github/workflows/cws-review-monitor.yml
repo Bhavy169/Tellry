@@ -1,0 +1,82 @@
+name: Chrome Web Store review check
+
+# Checks a pending Chrome Web Store review every hour and opens a GitHub issue, assigned to the
+# repository owner, when Google approves, rejects or cancels it. While the review is pending it
+# stays quiet. After reporting a decision it turns itself off; the Chrome Web Store workflow turns
+# it back on after each new submission.
+#
+# Read-only: it calls fetchStatus and nothing else (scripts/cws-review-monitor.mjs). It never
+# downloads a package, uploads, submits, publishes or cancels. A failed status read fails the run
+# and is never taken as a decision.
+#
+# Uses the same repository secrets as cws-publish.yml.
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Report what would happen without opening issues or stopping the hourly check'
+        required: false
+        default: true
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: chrome-web-store-review-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Read review status
+        id: status
+        env:
+          CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
+          CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
+          CWS_SERVICE_ACCOUNT_JSON: ${{ secrets.CWS_SERVICE_ACCOUNT_JSON }}
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+        run: node scripts/cws-review-monitor.mjs check --out "$RUNNER_TEMP/notices.json"
+
+      # No store credentials from here on.
+      - name: Report a decision
+        if: steps.status.outputs.notices != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          args=(report --in "$RUNNER_TEMP/notices.json")
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          node scripts/cws-review-monitor.mjs "${args[@]}"
+
+      - name: Stop hourly checks until the next submission
+        if: steps.status.outputs.stop == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
+        # The issue is already filed and is never filed twice, so a failure here only means the
+        # check keeps running quietly.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh workflow disable cws-review-monitor.yml
+          echo "- Hourly checks stopped. They restart after the next store submission." >> "$GITHUB_STEP_SUMMARY"
