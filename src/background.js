@@ -38,6 +38,7 @@ import { protectedQueue } from './reading-crypto.js';
 import { migrateCopies } from './library-copies.js';
 import { idbValue } from './idb-kv.js';
 import { createExportHandler, EXPORT_QUOTE_ALARM } from './export-flow.js';
+import { bookCheckpoints, BOOK_TTL } from './book-checkpoints.js';
 import { authorizeClip, exportCredentials } from './export-authority.js';
 import { READER_DOC_PREFIX, READER_DOCS_KEY, MAX_READER_DOCS, isReaderDocId, readerDocId, readerDocOf } from './reader-doc.js';
 import { isPdfUrl } from './pdf-text.js';
@@ -417,13 +418,23 @@ function clearReaderState(tabId) {
   });
 }
 
+async function pauseForOtherAudio(tabId) {
+  const { readerState } = await chrome.storage.session.get(READER_STATE_KEY);
+  if (!readerState || readerState.tabId === tabId || !['playing', 'loading'].includes(readerState.status)) return;
+  if ((await getSettings()).pauseForAudio !== true) return;
+  const tab = await chrome.tabs.get(tabId);
+  if (tab.audible && !tab.mutedInfo?.muted && !tab.incognito) {
+    await chrome.tabs.sendMessage(readerState.tabId, { type: 'control', action: 'pause', reason: 'other-audio' });
+  }
+}
+
 // From Tellry's popup, side panel or settings page, or the offscreen player's media keys: a control
 // for whichever tab is reading. Only known actions are passed on; a jump to a paragraph or sentence
 // only to one the reading tab reported having (the tab checks it again against what it's reading now).
 async function remoteControl(msg) {
   if (!REMOTE_ACTIONS.includes(msg.action)) return { error: 'Unknown control.' };
   const { [READER_STATE_KEY]: state } = await chrome.storage.session.get(READER_STATE_KEY);
-  if (!state) return { error: 'Nothing is being read.' };
+  if (!state || (msg.readingTab != null && state.tabId !== msg.readingTab)) return { error: 'Nothing is being read.' };
   const control = { type: 'control', action: msg.action };
   if (msg.action === 'seek-paragraph') {
     const paragraphIndex = seekTarget(state, msg.paragraphIndex);
@@ -1153,7 +1164,11 @@ async function playPreview(msg) {
     return sendOffscreen({ cmd: 'preview', ...fields });
   }
   const settings = await getSettings();
-  const voice = msg.target ? targetSettings(settings, msg.target) : settings;
+  const custom = msg.pronunciation;
+  if (custom !== undefined && (!custom || typeof custom.text !== 'string' || !custom.text.trim() ||
+      custom.text.length > 400 || msg.trigger !== 'explicit')) return { error: 'Check the pronunciation sample.' };
+  const voice = custom ? chatSettings(settings, { lang: custom.lang, voice: custom.voice })
+    : msg.target ? targetSettings(settings, msg.target) : settings;
   if (settings.onDeviceOnly && !IN_BROWSER_ENGINES.has(voice?.engine)) {
     return { allowed: false, code: 'on-device-only', error: DEVICE_MESSAGE };
   }
@@ -1173,6 +1188,7 @@ async function playPreview(msg) {
   if (version !== previewVersion) return cancelled;
   await haltPreview();
   if (version !== previewVersion) return cancelled;
+  if (custom) return dispatch({ settings: voice, pronunciation: custom.text, persist: false });
   if (voice.engine === 'system') {
     // Not while the computer's voice holds a paused reading either: chrome.tts.speak would end it.
     if (state && settings.engine === 'system') return { allowed: true, tier, code: 'reading', error: 'Reading is playing.' };
@@ -1442,7 +1458,7 @@ const PRIVATE_EXPORT = { code: 'private-export', error: 'Saving audio is unavail
 
 async function exportMessage(msg, sender) {
   // Leave cancellation, dismissal and cleanup available.
-  if ((msg.type === 'export-quote' || msg.type === 'export-start') && await privateSource(sender)) return PRIVATE_EXPORT;
+  if ((msg.type === 'export-quote' || msg.type === 'export-start' || msg.type.startsWith('export-book-')) && await privateSource(sender)) return PRIVATE_EXPORT;
   return handleExport(msg);
 }
 
@@ -1478,14 +1494,33 @@ async function sentencesFrom(msg) {
   return res?.sentences ?? [];
 }
 
+const checkpoints = bookCheckpoints();
+const BOOK_CLEANUP = 'tellry-audiobook-cleanup';
+async function scheduleBookCleanup(when) {
+  const alarm = await chrome.alarms.get(BOOK_CLEANUP);
+  if (!alarm || alarm.scheduledTime > when) await chrome.alarms.create(BOOK_CLEANUP, { when });
+}
+async function expireBookAudio() {
+  const next = await checkpoints.clear().catch(() => Date.now() + 3600_000);
+  if (next) await scheduleBookCleanup(next).catch(() => {});
+}
+chrome.runtime.onStartup?.addListener(expireBookAudio);
+chrome.runtime.onInstalled?.addListener(expireBookAudio);
+
 const handleExport = createExportHandler({
+  checkpoints,
   getSettings: getSpeechSettings, session: chrome.storage.session, sentencesFrom, priceTable, toOffscreen, alarms: chrome.alarms,
-  prepareStart: ensureOffscreen, sendStart: sendOffscreen, hydrate: exportCredentials,
+  async prepareStart(progress) {
+    if (progress) await scheduleBookCleanup(Date.now() + BOOK_TTL);
+    await ensureOffscreen();
+  },
+  sendStart: sendOffscreen, hydrate: exportCredentials,
 });
 // A quote holds the text it's for: an expired one is cleared when its alarm goes off, and at every start
 // of this worker (in case it went off while Chrome was closed).
 chrome.alarms?.onAlarm.addListener((alarm) => {
   if (alarm.name === EXPORT_QUOTE_ALARM) handleExport.expire().catch(() => {});
+  if (alarm.name === BOOK_CLEANUP) expireBookAudio();
 });
 handleExport.expire().catch(() => {});
 
@@ -1662,6 +1697,9 @@ async function queueMessage(msg, sender) {
 
 // (Chrome's tabs.onUpdated takes no filter, unlike Firefox's: other changes are dropped here.)
 chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
+  if (change.audible === true && !tab?.mutedInfo?.muted && !tab?.incognito) {
+    pauseForOtherAudio(tabId).catch(() => {});
+  }
   if (change.status === 'complete') activateChat(tab).catch(() => {});
   if (change.status === 'loading' || change.url) {
     clearOcrGrant(tabId).catch(() => {});

@@ -4,7 +4,15 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
-## 4.5.1 (unreleased)
+## 4.6.0 (unreleased)
+
+- Resume a chapter after interruption, including a browser restart. Encrypted temporary audio stays on this device. Review the remaining cost, time and disk estimates. A possibly billed request needs separate confirmation to retry.
+- Switch local languages sentence by sentence. Test pronunciations before saving, with optional English expansions for common titles, acronyms, dates and numbers.
+- Reuse the loaded Kitten model when switching languages with the same weights.
+- Handle separate media Play and Pause commands. Optionally pause when another tab becomes audible.
+- Filter saved offline voices and check connectivity, storage and voice readiness in Settings.
+
+## 4.5.1 (17 December 2026)
 
 - Add a long-document benchmark and browser checks for narrow settings pages, tagged chapter files and resuming without duplicate requests.
 - Keep speech rules consistent at chapter boundaries. Avoid retaining progress events for every completed audiobook track.

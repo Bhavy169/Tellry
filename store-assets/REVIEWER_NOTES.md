@@ -1,6 +1,9 @@
-# Tellry 4.5.1 reviewer notes
+# Tellry 4.6.0 reviewer notes
 
 ## Local feature checks
+
+- In Reading, open Voices and pronunciation by language. Try a sample using Listen locally. Under Voices, open Offline voices and Troubleshoot playback.
+- To test recovery, stop an audiobook after several clips. Reopen the same source with the same voice and folder to see reusable clips. Delete all audiobook progress clears temporary encrypted audio and pending request markers. This uses extension storage only. No new permissions are requested.
 
 - Under Voices, compare A and B with the same sample. Local models may download on first use. Under Reading, daily totals are optional and can be cleared separately from Library progress.
 - Open a short text with two headings in Reader. Choose Save as audio and select numbered chapters. Choose a dedicated folder and review the estimate. Local multilingual speech uses Kitten Mini. Run again with the same settings and folder to skip completed chapters.

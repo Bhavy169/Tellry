@@ -118,8 +118,16 @@ export function createMessageExportClient({ runtime = globalThis.chrome?.runtime
       return failed(reply.error ? { message: reply.error } : null);
     },
 
-    async start(quote) {
-      const reply = await ask(send, { type: 'export-start', quoteId: quote.id });
+    async commit(progress) {
+      return ask(send, { type: 'export-book-commit', key: progress.key, total: progress.total });
+    },
+
+    async clearBookProgress(progress) {
+      return ask(send, { type: 'export-book-clear', ...(progress && { progress }) });
+    },
+
+    async start(quote, retry) {
+      const reply = await ask(send, { type: 'export-start', quoteId: quote.id, ...(retry && { retry }) });
       if (reply.started && (reply.exportId ?? quote.id) === quote.id) return { ok: true, exportId: quote.id };
       // A price that changed (or went) since the quote: a revised quote to accept, even when it
       // can't be exported any more (`error` says why).

@@ -598,3 +598,41 @@ test("the queue's start is safe to repeat, and its pause never starts a page tha
     page.dom.window.close();
   }
 });
+
+test('media commands are idempotent and never start idle playback', async t => {
+  const page = fixture(OPENAI);
+  t.after(() => page.dom.window.close());
+  page.control('media-play');
+  assert.equal(page.spoken().length, 0);
+  page.control('start');
+  await until(() => page.spoken().length === 1, 'clip');
+  page.event({ event: 'started', seq: page.spoken()[0].seq });
+  page.control('pause');
+  page.control('pause');
+  await until(() => page.messages.some(m => m.type === 'pause'), 'pause');
+  page.control('media-play');
+  page.control('media-play');
+  await until(() => page.messages.some(m => m.type === 'resume'), 'resume');
+  assert.equal(page.messages.filter(m => m.type === 'resume').length, 1);
+  assert.equal(page.messages.filter(m => m.type === 'pause').length, 1);
+});
+
+test('one paragraph can switch local voices without cloud prefetch', async t => {
+  const page = fixture({ ...OPENAI, switchLanguages: true }, { body: '<p>Today is sunny. こんにちは。 Hello again.</p>' });
+  t.after(() => page.dom.window.close());
+  page.control('start');
+  for (const [i, lang] of ['en', 'ja', 'en'].entries()) {
+    await until(() => page.spoken().length === i + 1, lang);
+    const clip = page.spoken()[i];
+    assert.equal(clip.localChat.lang, lang);
+    assert.equal(clip.prefetch.length, 0);
+    page.event({ event: 'ended', seq: clip.seq });
+  }
+});
+
+test('multilingual export keeps a sentence-level language inside a paragraph', async t => {
+  const page = fixture({ ...OPENAI, switchLanguages: true }, { body: '<p>Hello. <span lang="fr">Bonjour.</span></p>' });
+  t.after(() => page.window.close());
+  const reply = await page.deliver({ type: 'reading-sentences', multilingual: true });
+  assert.deepEqual(Array.from(reply.sentences, s => s.languageTag), ['', 'fr']);
+});

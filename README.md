@@ -35,7 +35,7 @@ with no account and no server. It also supports Kindle Online Reader.
   </tr>
 </table>
 
-## Preview in the fork (4.5.1)
+## Preview in the fork (4.6.0)
 
 These changes are in the source build. Check the installed version before following these steps.
 
@@ -43,11 +43,16 @@ These changes are in the source build. Check the installed version before follow
 
 Open a document and choose **Save as audio** in the popup. Select **Make a numbered MP3 for each chapter**, enter the book title and author, and optionally pick a JPEG or PNG cover up to 2 MB. Choose a dedicated writable folder. A short document without chapters produces one track. Review the whole-book estimate, confirm any charges and press **Make audiobook**. Keep both tabs open.
 
-To resume, open the same source and choose the same folder, voice and metadata again. Tellry checks each track’s tags and length, skips matching tracks and stops on a conflicting nonempty file. It cannot detect every kind of audio corruption. A partly generated chapter starts over and the provider may bill it again. Choose **Switch languages locally** to use your Kitten Mini preferences for this export independently of playback.
+To resume, open the same source and choose the same folder, voice and metadata again. Tellry checks each track’s tags and length, skips matching tracks and stops on a conflicting nonempty file. It cannot detect every kind of audio corruption. For an unfinished chapter, Tellry reuses matching encrypted clips in this Chrome profile. Reopen the same source after a restart and choose the same folder again. Review the remaining price, time and space. A request interrupted before its audio was saved may already have been billed. Retrying it requires confirmation. Progress expires after seven inactive days. If a chapter’s temporary audio is damaged, choose **Delete progress for one chapter** after checking any charges. **Delete all audiobook progress** clears saved clips and retry warnings without deleting your MP3s. Choose **Switch languages locally** to use your Kitten Mini preferences for this export independently of playback.
 
 ![Audiobook export with author, cover and a free quote](docs/audiobook.png)
 
 ### Personalise listening
+
+Under **Reading**, enable local language switching to use a separate Mini voice and name dictionary per language. Tellry uses language tags, then sentence detection with nearby text as a fallback. Very short sentences can be misidentified. Under **Voices and pronunciation by language**, type a sample and choose **Listen locally** before saving. English can optionally expand common titles, acronyms, dates like 2026-12-17 and numbers like 1,200.
+
+Enable **Pause when another tab starts playing audio** to pause for music, videos or other tab sounds. Press Play to resume. Media keys depend on Chrome routing them to Tellry. Under **Voices → Offline voices**, filter saved downloads or open **Troubleshoot playback** to check storage, connectivity and verified voice packs without contacting a provider.
+
 
 In **Voices**, compare two Kokoro or Supertonic voices on the same English passage. The default voice stays unchanged. In **Reading**, opt into daily listening totals, check Library progress or enable smart rewind. After ten seconds paused, regular article reading restarts the sentence. After a minute it goes back one more. Use **Shortcuts & help** to remap the in-page playback keys. In Reader, save appearance settings with a document’s speech preferences.
 

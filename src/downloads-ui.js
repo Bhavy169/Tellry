@@ -31,6 +31,9 @@ export function mountDownloads(root, current, usePack, manager = createModelDown
   const remove = $('#download-remove');
   const clear = $('#download-clear');
   const packs = modelPacks();
+  const saved = $('#saved-packs');
+  const checks = $('#voice-checks');
+  saved.onchange = () => { selectedByUser = true; options(); render(); };
   let snapshot, controller, retry, selectedByUser, active;
   const use = $('#download-use');
   const offer = $('#offline-offer');
@@ -66,6 +69,8 @@ export function mountDownloads(root, current, usePack, manager = createModelDown
   }
 
   async function scanReady() {
+    const { settings } = current();
+    if (navigator.onLine !== false && !settings.onDeviceOnly && !settings.strictOffline) return;
     const mine = ++scan;
     const ids = await readyPackIds().catch(() => new Set());
     if (mine !== scan || controller || details.open) return;
@@ -107,7 +112,10 @@ export function mountDownloads(root, current, usePack, manager = createModelDown
     active = packForSettings(settings, webGpu)?.id;
     const records = new Map(snapshot?.packs.map((p) => [p.id, p]));
     const groups = new Map();
+    saved.disabled = !!controller || !snapshot?.packs.some(p => p.ready || p.bytes);
+    if (!controller && saved.disabled) saved.checked = false;
     for (const pack of packs) {
+      if (saved.checked && !records.get(pack.id)?.bytes && !records.get(pack.id)?.ready) continue;
       const heading = records.get(pack.id)?.ready ? 'Ready offline' : pack.label.split(' · ')[0];
       if (!groups.has(heading)) {
         const group = document.createElement('optgroup');
@@ -125,12 +133,31 @@ export function mountDownloads(root, current, usePack, manager = createModelDown
     groups.delete('Ready offline');
     select.replaceChildren(...(ready ? [ready] : []), ...groups.values());
     select.value = (selectedByUser && selected) || active || selected || packs[0].id;
+    if (select.selectedIndex < 0) select.selectedIndex = 0;
   }
 
   function render() {
     const pack = packs.find((p) => p.id === select.value);
     // An asynchronous refresh can beat the details toggle that fills the list.
     if (!pack) return;
+    saved.disabled = !!controller || !snapshot?.packs.some(p => p.ready || p.bytes);
+    const { settings } = current();
+    const primary = snapshot?.packs.find(p => p.id === pack.id);
+    const damaged = snapshot?.packs.filter(p => p.corrupt).length;
+    const messages = [
+      navigator.onLine === false ? 'Browser offline. Use a downloaded voice.' : 'Browser reports a connection. This check does not test servers.',
+      settings.strictOffline ? 'Strict offline is on. New files cannot download during playback.' :
+        settings.onDeviceOnly ? 'Only on-device voices can play.' : 'External voices are allowed.',
+      !primary ? 'Checking the selected voice...' : primary.ready ? 'Selected voice files verified.' :
+        primary.corrupt ? 'Selected voice files damaged. Choose Repair.' : 'Selected voice needs a download.',
+      snapshot && (ready.size + (ready.size === 1 ? ' voice pack' : ' voice packs') + ' ready offline.' + (damaged ? ' Damaged packs: ' + damaged + '.' : '')),
+      Number.isFinite(remaining) && size(remaining) + ' browser storage available.',
+    ];
+    checks.replaceChildren(...messages.filter(Boolean).map(message => {
+      const item = document.createElement('li');
+      item.textContent = message;
+      return item;
+    }));
     const record = snapshot?.packs.find((p) => p.id === pack.id);
     const state = $('#download-state');
     state.classList.toggle('ready', !!record?.ready);
@@ -217,6 +244,9 @@ export function mountDownloads(root, current, usePack, manager = createModelDown
     notice.textContent = result;
   }
 
+  for (const event of ['online', 'offline']) document.defaultView.addEventListener(event, () => {
+    if (details.open) render();
+  });
   details.ontoggle = () => {
     if (controller) return;
     if (!details.open) return scanReady();

@@ -7,7 +7,7 @@ import { chatKey, chatSettings, readChatPrefs } from './chat-prefs.js';
 import { chatScope, followReplies, speaker } from './smart-chat.js';
 import { anchored, relocate } from './rebind.js';
 import { readerBlocks } from './reader-doc.js';
-import { languageReader } from './language-reading.js';
+import { languageReader, languageRules, sentenceLanguageHint } from './language-reading.js';
 import { documentVoice, resolveDocumentSpeech } from './document-speech.js';
 import { getSettings, GEMINI_VOICES, KITTEN_VOICES, KOKORO_VOICES, OPENAI_VOICES, SUPERTONIC_VOICES } from './settings.js';
 import { voiceIdentity } from './voice-targets.js';
@@ -106,9 +106,8 @@ function main() {
   const spokenChunk = (sentences, start, end) => applySpeechRulesToChunk(sentences, start, end, state.settings?.speechRules);
   const spokenChunkMapped = (sentences, start, end) => {
     const rules = state.settings?.speechRules;
-    const dictionary = state.languageRoute?.rules;
-    return applySpeechRulesToChunkMapped(sentences, start, end, dictionary?.length
-      ? { ...rules, replacements: [...dictionary, ...(rules?.replacements ?? [])] } : rules);
+    return applySpeechRulesToChunkMapped(sentences, start, end,
+      languageRules(state.languageRoute, sentences[start].text, rules));
   };
   async function prepareLanguages(settings, signal) {
     const reader = settings.switchLanguages ? await languageReader(chrome.storage.local) : null;
@@ -133,7 +132,7 @@ function main() {
     return layoutCache;
   }
   let preparation;
-  let queuedPreparation;
+  let pendingStart, pausedStart;
   // The user turned the page (or resized the window) themselves. The reader's own page turn is
   // handled by nextKindlePage(), which clears this monitor before pressing Next.
   const kindle = isKindleUrl(location.href) ? createKindleReader(() => {
@@ -905,7 +904,7 @@ function main() {
     // Jumps and Play after a paused clip can also cross the return boundary.
     if (state.sentences[i].blockIndex !== state.sentences[state.idx]?.blockIndex) goBackAt('paragraph');
     const quick = first || state.quick > 0;
-    let end = chunkEnd(state.sentences, i, { first: quick, single: singleSentence(), limits: limits() });
+    let end = state.languageRoute ? i : chunkEnd(state.sentences, i, { first: quick, single: singleSentence(), limits: limits() });
     // If pronunciation/skip rules leave a sentence or chunk empty, advance cleanly without sending
     // empty TTS requests.
     let chunkMap = spokenChunkMapped(state.sentences, i, end);
@@ -914,7 +913,7 @@ function main() {
       let cursor = direction < 0 ? i - 1 : end + 1;
       while (cursor >= 0 && cursor < state.sentences.length) {
         if (state.sentences[cursor].blockIndex !== state.sentences[i].blockIndex) goBackAt('paragraph');
-        if (state.languageReader && state.sentences[cursor].blockIndex !== state.sentences[i].blockIndex) {
+        if (state.languageRoute || (state.languageReader && state.sentences[cursor].blockIndex !== state.sentences[i].blockIndex)) {
           return play(cursor, { first, direction, expectedFreeEngine });
         }
         const nextEnd = chunkEnd(state.sentences, cursor, { first: quick, single: singleSentence(), limits: limits() });
@@ -1415,11 +1414,14 @@ function main() {
 
   let interruptedAt = null;
   function pause() {
-    // A queued reader may still be waiting for the PDF or its bookmark. There
-    // is no clip to pause yet. Resume will prepare the page again from scratch.
-    if (preparation && preparation === queuedPreparation) {
+    // Preserve the original selection, scope and voice restrictions when a
+    // page or queued start is paused before there is audio to suspend.
+    if (pendingStart || newPageTimer !== null) {
+      const options = pendingStart?.options ?? {};
       stop({ report: false });
+      pausedStart = options;
       discardList();
+      ui.show();
       setStatus('paused');
       return;
     }
@@ -1431,7 +1433,8 @@ function main() {
 
   async function resume() {
     if (state.status !== 'paused' || expireThread()) return;
-    if (!state.sentences.length) return start({ queued: true });
+    if (pausedStart) return start(pausedStart);
+    if (!state.sentences.length) return start();
     if (state.decision?.answering) return;
     if (state.decision) return ui.showNotice({ ...state.decision.card, dismissible: false }); // answer first
     if (state.stale) return recover(); // the paused clip's text isn't on the page any more
@@ -1739,7 +1742,7 @@ function main() {
 
   // `selection`: read just this Range instead of the page. `forPick`: preparing only to let the
   // user hover/click a sentence without disturbing another tab's active reading state/transcript.
-  async function prepare({ selection = null, forPick = false, fromSelection = false, queued = false, chatMode = null, expectedChat, library } = {}) {
+  async function prepare({ selection = null, forPick = false, fromSelection = false, chatMode = null, expectedChat, library } = {}) {
     preparation?.abort();
     state.fallbackScope = null;
     if (routed) threadKey = pageKey(location);
@@ -1759,7 +1762,6 @@ function main() {
       if (preparation === controller && !stillHere()) stop();
     };
     preparation = controller;
-    if (queued) queuedPreparation = controller;
     state.preparing = true;
     if (!forPick) reportStatus();
     let prepared = false;
@@ -1866,7 +1868,6 @@ function main() {
       return false;
     } finally {
       window.navigation?.removeEventListener('currententrychange', cancelIfMoved);
-      if (queuedPreparation === controller) queuedPreparation = null;
       if (preparation === controller) {
         state.preparing = false;
         preparation = null;
@@ -1879,7 +1880,11 @@ function main() {
   async function start(options) {
     if (!connected()) return disconnected();
     const seq = state.seq;
-    const result = await prepare(options);
+    pausedStart = null;
+    const request = pendingStart = { options };
+    let result;
+    try { result = await prepare(options); }
+    finally { if (pendingStart === request) pendingStart = null; }
     if (!result || seq !== state.seq) return;
     ui.show();
     play(result.index, { expectedFreeEngine: options?.expectedFreeEngine, fraction: result.fraction });
@@ -2089,6 +2094,7 @@ function main() {
   });
 
   function stop({ report = true, keepSelection = false } = {}) {
+    pendingStart = pausedStart = null;
     clearTimeout(newPageTimer);
     newPageTimer = null;
     overlayController?.abort();
@@ -2485,11 +2491,13 @@ function main() {
       if (state.preparing || state.status === 'playing' || state.status === 'loading') return;
       if (state.status === 'paused') return resume();
       cancelPick();
-      start({ queued: true });
+      start();
     },
     // The queue's pause: only a page that's reading pauses (toggle would start one that isn't).
+    'media-play': () => { if (state.status === 'paused') resume(); },
     pause: (msg) => {
       pause();
+      if (msg?.reason === 'other-audio') ui.setInfo('Paused because another tab started playing audio.');
       if (msg?.reason === 'sleep-timer') ui.setInfo('Paused by sleep timer');
     },
     faster: () => setRate(state.rate + 0.1),
@@ -2548,7 +2556,7 @@ function main() {
         const chapters = new Map(chaptersOf(sentences).map(({ index, title }) => [index, title]));
         return { sentences: sentences.map(({ text, blockIndex, trailingClosures, speechLabel }, index) => ({
           ...(speechLabel && { speechLabel }),
-          ...(msg.multilingual && { languageTag: sentences[index].el?.closest?.('[lang]:not(html)')?.lang || '', pageLang: pageLang() }),
+          ...(msg.multilingual && { languageTag: sentenceLanguageHint(sentences[index]), pageLang: pageLang() }),
           ...(chapters.size > 1 && chapters.has(index) && { chapterTitle: chapters.get(index) }),
           text, blockIndex, ...(trailingClosures && { trailingClosures }),
         })), title: document.title };

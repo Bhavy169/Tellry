@@ -276,19 +276,33 @@ async function loadKitten2({ model, language = 'en', weights = 'int8' }) {
   const get = (file) => verifiedBytes(pinnedUrl(PINS, spec.repo, file.file));
   const text = async (file) => JSON.parse(new TextDecoder().decode(await get(file)));
   const vocab = await text(files.vocab);
-  // English needs the CMUdict lexicon and English eSpeak, Japanese its dictionary, other languages
-  // eSpeak NG in that language.
-  const lexicon = files.lexicon ? await text(files.lexicon) : null;
-  const espeakNg = language === 'en' || language === 'ja' ? null : await allLanguagesEspeak();
-  const japaneseNg = language === 'ja' ? await japanese() : null;
-  const voices = readNpz(await get(files.voices));
+  async function loadLanguage(language) {
+    const resources = kitten2Files(model, language, weights);
+    if (resources.model.file !== files.model.file) throw new Error('Voice model changed.');
+    if (language !== 'ja') japaneseG2P = null;
+    const lexicon = resources.lexicon ? await text(resources.lexicon) : null;
+    const espeakNg = language === 'en' || language === 'ja' ? null : await allLanguagesEspeak();
+    const japaneseNg = language === 'ja' ? await japanese() : null;
+    const voices = readNpz(await get(resources.voices));
+    const frontend = kitten2Frontend(model, {
+      vocab, lexicon, language, espeakNg, japanese: japaneseNg,
+      espeak: async (word) => (await phonemize(word, 'en-us')).join(' '),
+    });
+    return { language, voices, frontend };
+  }
+  let active = await loadLanguage(language);
   const bytes = await withProgress(spec.name, () => get(files.model));
-  status(`Loading ${spec.name}…`);
+  status('Loading ' + spec.name + '...');
   const session = await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] });
-  const frontend = kitten2Frontend(model, {
-    vocab, lexicon, language, espeakNg, japanese: japaneseNg, espeak: async (word) => (await phonemize(word, 'en-us')).join(' '),
-  });
-  const generate = async (input, { voice }) => {
+  // The worker serializes synthesis. Keep one language frontend and reuse
+  // the verified ONNX session across language changes with identical weights.
+  const generate = async (input, { voice, language = 'en' }) => {
+    if (active?.language !== language) {
+      active = null;
+      try { active = await loadLanguage(language); }
+      finally { status(''); }
+    }
+    const { voices, frontend } = active;
     const pack = voices[voice];
     if (!pack) throw new Error(`${spec.name} has no voice "${voice}" in ${language}`);
     const parts = [];
@@ -329,10 +343,10 @@ const LOADERS = {
   kitten: (options) => (isKitten2(options.model) ? loadKitten2(options) : loadKitten()),
 };
 // What determines a reload: switching engine, device, (for Piper) voice, or (for Kitten) model,
-// language or weights; Kitten 2 keeps one voice pack per language.
+// weights or ONNX file. Voice packs are switched inside the generator.
 function modelKey(engine, options) {
   const which = engine === 'piper' ? options.voice
-    : engine === 'kitten' && isKitten2(options.model) ? [options.model, options.language, options.weights] : '';
+    : engine === 'kitten' && isKitten2(options.model) ? [options.model, kitten2Files(options.model, options.language || 'en', options.weights).model.file, options.weights] : '';
   return JSON.stringify([engine, options.device, which]);
 }
 

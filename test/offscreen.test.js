@@ -60,7 +60,8 @@ async function reading(t, allowed = () => true) {
   const pending = [];
   const work = { decodes: 0, renders: 0 };
   globalThis.MediaMetadata = class {};
-  navigator.mediaSession = { setActionHandler() {}, setPositionState() {} };
+  const actions = {};
+  navigator.mediaSession = { setActionHandler(key, handler) { actions[key] = handler; }, setPositionState() {} };
   globalThis.OfflineAudioContext = class {
     constructor(_, length, sampleRate) { Object.assign(this, { length, sampleRate }); }
     async decodeAudioData(bytes) {
@@ -92,7 +93,7 @@ async function reading(t, allowed = () => true) {
     pending[index].resolve(response);
     await flush();
   }
-  return { ...p, pending, work, events, answer };
+  return { ...p, pending, work, events, answer, actions };
 }
 
 test('long cold clip starts during serial prefetch, sharing measurements and preserving order and visuals', async (t) => {
@@ -343,4 +344,21 @@ test('resuming while a preview awaits permission cancels its result even if the 
   t.mock.timers.tick(3000);
   assert.equal((await pending).code, 'cancelled');
   assert.equal(requests.length, 0);
+});
+
+test('headset buttons send explicit commands bound to the playing tab', async t => {
+  const { actions, send, answer, ofType } = await reading(t);
+  actions.play();
+  assert.deepEqual(ofType('remote-control'), []);
+  await send('speak', { settings, text: 'one' });
+  await flush();
+  await answer(0, wav(5000));
+  actions.pause();
+  actions.pause();
+  actions.play();
+  actions.nexttrack();
+  actions.previoustrack();
+  actions.stop();
+  assert.deepEqual(ofType('remote-control').map(m => m.action), ['pause', 'pause', 'media-play', 'next', 'prev', 'stop']);
+  assert.ok(ofType('remote-control').every(m => m.readingTab === 5));
 });

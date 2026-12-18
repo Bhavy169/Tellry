@@ -42,6 +42,10 @@ test('the downloads page offers a ready alternative, shows remaining bytes and s
   assert.match($('#download-size').textContent, /4 KB to download/);
   assert.match($('#download-storage').textContent, /3 KB.*may not fit/);
   assert.deepEqual(chosen, []);
+  assert.match($('#voice-checks').textContent, /1 voice pack ready/);
+  $('#saved-packs').checked = true;
+  $('#saved-packs').onchange();
+  assert.deepEqual([...$('#download-pack').options].map(o => o.value), [other.id]);
   await $('#offline-offer button').onclick();
   $('#download-pack').value = other.id;
   $('#download-pack').dispatchEvent(new Event('change'));

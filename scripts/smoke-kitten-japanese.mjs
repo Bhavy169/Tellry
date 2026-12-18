@@ -109,6 +109,20 @@ try {
   console.log(`Tellry downloaded: ${remote.map((url) => url.split('/').pop()).join(', ')} (pinned); japanese/ came from the extension.`);
   console.log(`Hosts on the network: ${hosts.join(', ')}.`);
 
+  if (process.argv.includes('--switch')) {
+    for (const [seq, language, voice, text] of [
+      [3, 'de', 'lena', 'Heute ist ein guter Tag.'],
+      [4, 'en', 'iris', 'The sky is blue.'],
+      [5, 'ja', 'yuki', '今日はいい天気です。'],
+    ]) {
+      Object.assign(SETTINGS.kitten, { language, voice });
+      const start = Date.now();
+      const updates = await speak(seq, text);
+      assert.equal(worker, localWorker());
+      assert.ok(!updates.some(s => s.startsWith('Loading Kitten TTS 2 Mini')), brief(updates));
+      console.log('Switched to', language, 'in', Date.now() - start, 'ms');
+    }
+  }
   const deadline = Date.now() + 30000;
   while (localWorker() && Date.now() < deadline) await delay(200);
   assert.equal(localWorker(), undefined, 'the idle worker was still running');

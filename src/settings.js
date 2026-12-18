@@ -26,6 +26,7 @@ export const DEFAULT_SETTINGS = {
   skipRepeatedHeaders: false,
   readCodeBlocks: false,
   readMath: false,
+  pauseForAudio: false, // local only
   switchLanguages: false, // local only, affects voice model downloads
   // Follow the voice word by word. Voices that can send word timings are asked for them (ElevenLabs
   // through its timestamped endpoint); others' are estimated. Off: no voice is asked.

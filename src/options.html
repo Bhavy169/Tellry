@@ -68,6 +68,12 @@
                 <p class="note">Save voices here before going offline. Keep this tab open until the download finishes. Clearing browser data can remove saved files.</p>
                 <p class="note" id="download-recommendation"></p>
                 <p class="note" id="download-metered" hidden>Data saver or a metered connection may be active. Downloads can use mobile data.</p>
+                <details id="voice-health">
+                  <summary>Troubleshoot playback</summary>
+                  <ul id="voice-checks"></ul>
+                  <p class="note">These checks stay on this device. Use Check files below to verify downloads again.</p>
+                </details>
+                <label class="switch-row">Only show saved or partial downloads <input type="checkbox" id="saved-packs"></label>
                 <label for="download-pack">Voice or model</label>
                 <select id="download-pack" data-native></select>
                 <div class="download-facts">
@@ -310,8 +316,13 @@
           <p class="note">Applies to web articles from your next reading. Tables need marked headings. For PDFs, use the layout controls in Reader view.</p>
         </div>
         <div class="group">
+          <h3>Other audio</h3>
+          <label class="switch-row">Pause when another tab starts playing audio <input type="checkbox" role="switch" id="pause-other-audio" data-key="pauseForAudio"></label>
+          <p class="note">Resume manually with Play or a headset media key. Brief sounds can also pause playback.</p>
+        </div>
+        <div class="group">
           <h3>Multilingual reading</h3>
-          <label class="switch-row">Switch voices by paragraph <input type="checkbox" role="switch" data-key="switchLanguages"></label>
+          <label class="switch-row">Switch voices by sentence <input type="checkbox" role="switch" data-key="switchLanguages"></label>
           <p class="note">When on, playback uses Kitten TTS 2 Mini on this device instead of your regular or document voice. Models download on first use unless Strict offline is on. Unsupported languages use English. Automatic chats, separate chat speakers and MP3 exports keep their own voices.</p>
           <details id="language-settings">
             <summary>Voices and pronunciation by language</summary>
@@ -320,6 +331,10 @@
             <label class="field" for="language-dictionary">Pronunciation dictionary</label>
             <textarea id="language-dictionary" rows="4" placeholder="One word = pronunciation per line" aria-describedby="language-help"></textarea>
             <p class="note" id="language-help">Use one entry per line, like Dr = Doctor. Leave the right side empty to skip a word. Save each language before switching. Choices stay on this device and apply from your next reading.</p>
+            <label class="switch-row" id="language-expand-row">Expand English titles, common acronyms and dates like 2026-12-17. Read 1,200 as 1200. <input type="checkbox" id="language-expand"></label>
+            <label class="field"><span>Try your changes before saving</span><input id="language-sample" maxlength="200" placeholder="Dr. Smith read the PDF on 2026-12-17."></label>
+            <p class="note" id="language-result" style="overflow-wrap:anywhere"></p>
+            <button type="button" class="btn small" id="language-preview">Listen locally</button>
             <button type="button" class="btn small" id="language-save">Save language</button>
             <p id="language-status" class="note" role="status"></p>
           </details>
@@ -460,7 +475,7 @@
                 <label>Author<input id="book-author" type="text" maxlength="160"></label>
                 <label>Cover (optional, JPEG or PNG up to 2 MB)<input id="book-art" type="file" accept="image/jpeg,image/png"></label>
                 <button id="book-folder" class="secondary" type="button">Choose folder…</button>
-                <p class="note">Keep this tab and the source open. To resume, choose the same folder and metadata. Matching finished chapters are skipped. Interrupted chapters start over and may cost money again. The estimate covers the whole book.</p>
+                <p class="note">Keep both tabs open. If Chrome refuses a folder, create a dedicated folder in Documents. Making an audiobook stores encrypted clips in this Chrome profile until the chapter is saved. Tellry removes interrupted progress after seven days without a new clip or request. To resume, reopen the same source with the same voice, folder and book details. Review the remaining cost before starting again.</p>
               </div>
             </fieldset>
             <p id="book-report" role="status" hidden></p>
@@ -468,6 +483,10 @@
             <dl class="export-facts" id="export-facts" hidden></dl>
             <p class="export-problem" id="export-problem" hidden></p>
             <p class="note" id="export-expiry" hidden></p>
+            <label class="export-agree" id="book-retry-row" hidden>
+              <input type="checkbox" id="book-retry">
+              <span id="book-retry-text"></span>
+            </label>
             <label class="export-agree" id="export-agree-row" hidden>
               <input type="checkbox" id="export-agree">
               <span id="export-agree-text"></span>
@@ -486,6 +505,14 @@
           <p class="note export-none" id="export-none">No files yet.</p>
           <h3 class="export-files-title" id="export-files-title" hidden>Files</h3>
           <ul class="export-files" id="export-files" aria-labelledby="export-files-title"></ul>
+          <div>
+            <details id="book-chapters-clear" hidden>
+              <summary>Delete progress for one chapter</summary>
+              <div id="book-chapters-list"></div>
+            </details>
+            <button type="button" id="book-clear" class="link-button">Delete all audiobook progress…</button>
+            <p class="note" id="book-clear-result" role="status"></p>
+          </div>
           <p class="export-live" id="export-live" aria-live="polite"></p>
         </div>
       </section>

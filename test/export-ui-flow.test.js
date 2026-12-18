@@ -24,7 +24,7 @@ const PAGES = {
   4: ['https://example.invalid/', 'API [1] works.', '[3]', 'API again.'],
 };
 
-function world({ removeFile = async () => {} } = {}) {
+function world({ removeFile = async () => {}, checkpoints } = {}) {
   const settings = { ...structuredClone(DEFAULT_SETTINGS), engine: 'kokoro' };
   // chrome.storage.session, shared by the background and the page, with its change events.
   const session = {};
@@ -95,6 +95,7 @@ function world({ removeFile = async () => {} } = {}) {
   };
   let ids = 0;
   const handleExport = createExportHandler({
+    checkpoints,
     getSettings: async () => structuredClone(settings), session: storage, priceTable: async () => ({}),
     sentencesFrom: async (msg) => PAGES[msg.tabId].map((text, blockIndex) => ({
       text, blockIndex, ...(msg.tabId === 5 && blockIndex % 2 === 0 && { chapterTitle: text }),
@@ -144,6 +145,34 @@ async function openTab(w, { beforeStart } = {}) {
   const start = () => ($('#export-start').hidden ? null : `${$('#export-start').textContent}${$('#export-start').disabled ? ' (disabled)' : ''}`);
   return { window, $, rows, press, pressRow, start, downloads, requestQuote };
 }
+
+test('audiobook shows remaining estimates and requires separate duplicate-charge consent after a fresh folder review', async () => {
+  const w = world({ checkpoints: {
+    inspect: async (key, total) => ({ key, total, saved: 1, bytes: 96000, ms: 500, pending: 'uncertain-id' }),
+  } });
+  w.settings.engine = 'openrouter';
+  const tab = await openTab(w);
+  tab.window.showDirectoryPicker = async () => ({
+    name: 'Books', getFileHandle: async () => { throw new DOMException('Missing', 'NotFoundError'); },
+  });
+  await tab.requestQuote({ tabId: 2, batch: true });
+  await tab.press('#book-folder');
+  const facts = tab.$('#export-facts').textContent;
+  assert.match(facts, /2 clips remaining.*1 clip reusable/);
+  assert.match(facts, /based on saved clips/);
+  assert.match(facts, /temporary space/);
+  assert.match(facts, /Cost leftUnknown/);
+  assert.match(tab.$('#book-retry-text').textContent, /chapter 1, clip 2/);
+  await tab.press('#export-agree');
+  assert.equal(tab.start(), 'Make audiobook (disabled)');
+  await tab.press('#book-retry');
+  assert.equal(tab.start(), 'Make audiobook');
+  await tab.press('#book-folder');
+  assert.equal(tab.$('#book-retry').checked, false);
+  assert.equal(tab.$('#export-agree').checked, false);
+  assert.equal(tab.start(), 'Make audiobook (disabled)');
+  assert.equal(w.sent.some(msg => msg.type === 'export-start'), false);
+});
 
 test('Cancel during permission prevents dispatch in either reply order, even with a replacement quote', async () => {
   for (const permissionFirst of [true, false]) {
@@ -493,4 +522,25 @@ test("a clip refused at the month's spending limit stops the file there, saying 
     status: "Stopped: this month's spending limit is reached, so nothing more was sent to the paid voice. The first 3 of 5 parts are in the file.",
     buttons: ['Save the finished part', 'Quote the rest', 'Delete'],
   }]);
+});
+
+test('a damaged chapter has a confirmed, targeted deletion without clearing other books', async () => {
+  let damaged = true;
+  const w = world({ checkpoints: {
+    inspect: async (key, total) => {
+      if (damaged) throw Object.assign(new Error('Damaged'), { code: 'checkpoint-invalid' });
+      return { key, total, saved: 0, pending: null, bytes: 0, ms: 0 };
+    },
+    removeChapter: async progress => { assert.ok(progress.damaged); damaged = false; },
+  } });
+  const tab = await openTab(w);
+  await tab.requestQuote({ tabId: 2, batch: true });
+  assert.match(tab.$('#book-report').textContent, /damaged/);
+  tab.window.confirm = () => false;
+  await tab.press('#book-chapters-list button');
+  assert.ok(damaged);
+  tab.window.confirm = () => true;
+  await tab.press('#book-chapters-list button');
+  assert.equal(damaged, false);
+  assert.equal(tab.$('#book-chapters-clear').hidden, true);
 });

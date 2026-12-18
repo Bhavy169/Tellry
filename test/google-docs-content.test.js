@@ -376,3 +376,21 @@ test('reading resumes where it stopped in the document, whichever address it is 
     assert.equal(context.speaks()[0].text, 'We left at dawn.');
   } finally { close(context); }
 });
+
+test('another audible tab pauses an ordinary document before extraction completes', async () => {
+  const pending = [];
+  const context = fixture({ answer: () => new Promise(resolve => pending.push(resolve)) });
+  try {
+    context.message({ type: 'control', action: 'toggle' });
+    await until(() => pending.length === 1, 'initial download');
+    context.message({ type: 'control', action: 'pause', reason: 'other-audio' });
+    pending[0](textAnswer('Old text.'));
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(context.speaks().length, 0);
+    context.message({ type: 'control', action: 'media-play' });
+    await until(() => pending.length === 2, 'fresh download on resume');
+    pending[1](textAnswer('Fresh text.'));
+    await until(() => context.speaks().length === 1, 'resumed');
+    assert.equal(context.speaks()[0].text, 'Fresh text.');
+  } finally { close(context); }
+});
