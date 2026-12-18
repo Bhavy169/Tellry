@@ -4,7 +4,7 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
-## 4.6.0 (unreleased)
+## 4.6.0 (18 December 2026)
 
 - Resume a chapter after interruption, including a browser restart. Encrypted temporary audio stays on this device. Review the remaining cost, time and disk estimates. A possibly billed request needs separate confirmation to retry.
 - Switch local languages sentence by sentence. Test pronunciations before saving, with optional English expansions for common titles, acronyms, dates and numbers.
