@@ -457,7 +457,7 @@
       <section class="panel export" id="section-export" role="tabpanel" aria-labelledby="tab-export" hidden>
         <header class="panel-head">
           <h2 id="export-title" tabindex="-1">Save as audio</h2>
-          <p class="lead">Save a page as an MP3 file, in the voice you've chosen. Open Tellry's popup on the page and press Save as audio…. You'll see how long it is and what it costs first: nothing is made, or paid for, until you press Make the MP3.</p>
+          <p class="lead">Open Tellry’s popup on a page and choose Save as audio. Review the text, length and cost before making an MP3 or audiobook.</p>
         </header>
         <div class="group">
           <div class="export-quote" id="export-quote" hidden>
@@ -465,17 +465,38 @@
             <label id="export-scope" hidden>Save
               <select id="export-chapter" data-native></select>
             </label>
+            <div id="export-editor" hidden>
+              <button type="button" id="export-edit" class="link-button" aria-controls="edit-panel" aria-expanded="false">Preview and edit text</button>
+              <div id="edit-panel" hidden>
+                <label id="edit-scope" hidden>Chapter to edit <select id="edit-chapter" data-native></select></label>
+                <label for="edit-text">Text before pronunciation rules</label>
+                <textarea id="edit-text" rows="8" dir="auto" maxlength="2000000" autocomplete="off" spellcheck="false" aria-describedby="edit-help"></textarea>
+                <p class="note" id="edit-help">Use a new line for a paragraph. Edits apply only to this export and disappear when you close it. Keep a copy if you need to resume later.</p>
+                <div class="button-row">
+                  <button id="edit-apply" class="secondary" type="button">Apply and update cost</button>
+                  <button id="edit-restore" class="link-button" type="button">Restore original</button>
+                  <button id="edit-cancel" class="link-button" type="button">Cancel</button>
+                </div>
+              </div>
+            </div>
+            <button id="edit-reset" class="link-button" type="button" hidden>Discard all edits and reload page text</button>
             <fieldset id="book-options" hidden>
               <legend>Audio options</legend>
               <label><input id="book-local" type="checkbox"> Switch languages locally with Kitten Mini</label>
               <p class="note">Uses your language voices and dictionaries. Voice files may download on first use.</p>
-              <label><input id="book-batch" type="checkbox"> Make a numbered MP3 for each chapter</label>
+              <fieldset id="book-format">
+                <legend>File format</legend>
+                <label><input id="book-single" name="book-format" type="radio" checked> One MP3</label>
+                <label><input id="book-batch" name="book-format" type="radio"> Numbered MP3s, one per chapter</label>
+                <label><input id="book-m4b" name="book-format" type="radio"> One M4B audiobook with chapter markers</label>
+              </fieldset>
               <div id="book-details" hidden>
+                <p class="note" id="book-codec" hidden></p>
                 <label>Book title<input id="book-title" type="text" maxlength="160"></label>
                 <label>Author<input id="book-author" type="text" maxlength="160"></label>
                 <label>Cover (optional, JPEG or PNG up to 2 MB)<input id="book-art" type="file" accept="image/jpeg,image/png"></label>
                 <button id="book-folder" class="secondary" type="button">Choose folder…</button>
-                <p class="note">Keep both tabs open. If Chrome refuses a folder, create a dedicated folder in Documents. Making an audiobook stores encrypted clips in this Chrome profile until the chapter is saved. Tellry removes interrupted progress after seven days without a new clip or request. To resume, reopen the same source with the same voice, folder and book details. Review the remaining cost before starting again.</p>
+                <p class="note">Keep both tabs open. If Chrome refuses a folder, create a dedicated folder in Documents. Tellry keeps encrypted clips in this Chrome profile until it saves each MP3 or the complete M4B. Tellry removes interrupted progress after seven days without a new clip or request. To resume, reopen the same source with the same text edits, voice, folder and book details. Review the remaining cost before starting again.</p>
               </div>
             </fieldset>
             <p id="book-report" role="status" hidden></p>

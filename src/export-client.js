@@ -101,18 +101,23 @@ const QUOTE_CODES = new Set(['private-export', 'needs-access', 'unreadable', 'pd
 export function createMessageExportClient({ runtime = globalThis.chrome?.runtime, storage = globalThis.chrome?.storage } = {}) {
   const send = (message) => runtime.sendMessage(message);
   return {
-    async quote(source = {}) {
+    async quote(source = {}, { preview = false } = {}) {
       let message;
       if (Object.hasOwn(source, 'remainderOf')) message = { type: 'export-quote', remainderOf: source.remainderOf };
       else if (Array.isArray(source.sentences)) {
         message = { type: 'export-quote', sentences: source.sentences.map((s) => ({ text: s.text, blockIndex: Number.isInteger(s.block) ? s.block : s.blockIndex ?? 0 })) };
       } else message = { type: 'export-quote', tabId: source.tabId, ...(source.chapter && { chapter: source.chapter }) };
+      if (Number.isInteger(message.tabId)) {
+        if (preview && !source.track) message.preview = true;
+        if (source.edits?.length) message.edits = source.edits;
+        if (source.track && source.aac) message.aac = true;
+      }
       if (source.multilingual) message.multilingual = true;
       if (source.batch) message.batch = true;
       if (source.track) message.track = true;
       const reply = await ask(send, message);
       if (reply.quote) return { quote: pageQuote(reply.quote, source.remainderOf ?? null),
-        ...(reply.chapters && { chapters: reply.chapters }),
+        ...(reply.chapters && { chapters: reply.chapters }), ...(reply.preview && { preview: reply.preview }),
         ...(reply.plan && { plan: reply.plan }), ...(reply.identity && { identity: reply.identity }) };
       if (QUOTE_CODES.has(reply.code)) return { code: reply.code, message: reply.error ?? null };
       return failed(reply.error ? { message: reply.error } : null);

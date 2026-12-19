@@ -1,9 +1,11 @@
-// Saving a page as audio (an MP3 file): the popup's "Save as audio…" button, which opens the
+// Saving a page as audio (MP3 or M4B): the popup's "Save as audio…" button, which opens the
 // settings page's Save as audio tab for the page in the tab, and that tab: the quote (how long the
 // file will be and what it costs), agreeing to pay it, then each file being made, saved or deleted.
-// Nothing is made, or paid for, until "Make the MP3" is pressed for the quote on screen, and nothing
+// Nothing is made, or paid for, until the user starts the quote on screen, and nothing
 // ever starts by itself: not after a price change, an expiry, locked keys or a busy refusal, and not
 // the rest of a file that stopped part way. It talks to the backend only through export-client.js.
+import { exportEditor } from './export-editor.js';
+import { supportsBookAAC } from './book-aac.js';
 import { makeBook, artwork, reviewBook } from './audiobook.js';
 import { createMessageExportClient } from './export-client.js';
 import { SERVER_GUIDANCE } from './server-transport.js';
@@ -224,6 +226,19 @@ export async function setUpExport({
   let files = []; // [{ id, title, part, remainderOf, startedAt }], newest first
   const exports = new Map(); // id -> the export, as export-client.js gives it
 
+  const editor = exportEditor($, edits => {
+    const kept = source.chapter ? (source.edits || []).filter(e => e.index !== source.chapter.index) : [];
+    report('');
+    requestQuote({ ...source, edits: [...kept, ...edits] }).then(() => $('#export-name').focus());
+  }, () => {
+    agreed = $('#book-retry').checked = false;
+    renderQuote();
+  });
+  $('#edit-reset').addEventListener('click', () => {
+    report('');
+    requestQuote({ ...source, chapter: undefined, edits: [] });
+  });
+
   const say = (text) => {
     live.textContent = '';
     timers.set(() => { live.textContent = text; }, 50);
@@ -240,7 +255,7 @@ export async function setUpExport({
   const estimate = () => review?.quote ?? quote;
   const free = () => estimate()?.cost.kind === 'free';
   const expired = () => quote?.expiresAt != null && now() >= quote.expiresAt;
-  const canStart = () => phase === 'quoted' && quote?.supported && !dead && !expired() && (free() || agreed)
+  const canStart = () => !editor.open && phase === 'quoted' && quote?.supported && !dead && !expired() && (free() || agreed)
     && (!source.batch || (folder && review && (!review.uncertain.length || $('#book-retry').checked)));
   const requotable = () => !!source && (Number.isInteger(source.tabId) || typeof source.remainderOf === 'string');
 
@@ -248,6 +263,7 @@ export async function setUpExport({
     if (expiry) timers.clear(expiry);
     expiry = null;
     source = null;
+    editor.load();
     reviewing++;
     review = metadata = plan = null;
     $('#book-retry').checked = false;
@@ -303,7 +319,7 @@ export async function setUpExport({
       }
       title = cleanTitle(tab.title);
     }
-    const reply = await client.quote(src);
+    const reply = await client.quote(src, { preview: fromTab });
     if (mine !== asked || !source) {
       // Closed or replaced while it was worked out: the backend needn't keep it (it holds the text).
       if (reply.quote?.id) client.dismiss(reply.quote);
@@ -311,6 +327,8 @@ export async function setUpExport({
     }
     if (reply.code !== 'private-export') source = { ...src, title: src.title || title };
     chapters = reply.chapters ?? [];
+    const recover = source.edits?.map(({ index, title, original }) => ({ index, title, text: original }));
+    editor.load(reply.preview ?? recover, source);
     plan = reply.plan;
     const chaptersList = $('#book-chapters-list');
     chaptersList.replaceChildren();
@@ -368,8 +386,11 @@ export async function setUpExport({
     render();
     try {
       const details = { title: $('#book-title').value.trim() || 'Audiobook', author: $('#book-author').value.trim(),
-        cover: await artwork($('#book-art').files[0]) };
+        cover: await artwork($('#book-art').files[0]), m4b: !!source.m4b, aac: !!source.m4b && await supportsBookAAC() };
       if (mine !== reviewing) return;
+      if (details.m4b) $('#book-codec').textContent = details.aac
+        ? 'AAC audio · One file named after the book. Choose a new title if the file already exists.'
+        : 'AAC encoding is unavailable here. This M4B uses MP3 audio, which some players may not support.';
       const result = await reviewBook(plan, quote, folder, details);
       if (mine !== reviewing) return;
       metadata = details;
@@ -398,10 +419,11 @@ export async function setUpExport({
       if (expired()) throw new Error('Get a fresh quote to start.');
       if (!(await client.dismiss(accepted)).ok) throw new Error('Check the quote and try again.');
       const done = await makeBook({ folder, metadata, plan, source: from, client, signal: controller.signal, report, review, retry });
-      report('Finished. Saved ' + count(done.saved, 'chapter') + ' and skipped ' + done.skipped + ' already in the folder.' +
+      report((done.name ? 'Finished. Saved ' + done.name + ' with ' + count(done.saved, 'chapter') + '.'
+        : 'Finished. Saved ' + count(done.saved, 'chapter') + ' and skipped ' + done.skipped + ' already in the folder.') +
         (done.cleanupPending ? ' Some temporary audio could not be removed yet.' : ''));
     } catch (error) {
-      report('Stopped. ' + (controller.signal.aborted ? 'Finished chapters are in your folder.' : error.message) +
+      report('Stopped. ' + (controller.signal.aborted ? (from.m4b ? 'The M4B was cancelled.' : 'Finished chapters are in your folder.') : error.message) +
         ' Review saved progress before resuming. An interrupted request may have been charged.');
     } finally {
       book = activeStart = null;
@@ -726,18 +748,23 @@ export async function setUpExport({
     if (!source) return;
     $('#export-name').textContent = quoteName();
     const waiting = phase === 'quoting';
-    scope.hidden = waiting || !quote || chapters.length < 2 || !!source.batch;
-    $('#book-options').hidden = waiting || !Number.isInteger(source.tabId);
-    $('#book-options').disabled = phase !== 'quoted';
+    scope.hidden = editor.open || waiting || !quote || chapters.length < 2 || !!source.batch;
+    $('#book-options').hidden = editor.open || waiting || !Number.isInteger(source.tabId);
+    $('#export-editor').hidden = !editor.available || phase === 'starting';
+    $('#edit-reset').hidden = !source.edits?.length || phase === 'starting' || editor.open;
+    $('#book-options').disabled = phase !== 'quoted' || editor.open;
     $('#book-local').checked = !!source.multilingual;
-    $('#book-batch').checked = !!source.batch;
+    $('#book-single').checked = !source.batch;
+    $('#book-batch').checked = !!source.batch && !source.m4b;
+    $('#book-m4b').checked = !!source.m4b;
+    $('#book-codec').hidden = !source.m4b;
     $('#book-details').hidden = !source.batch;
-    picker.disabled = phase !== 'quoted';
+    picker.disabled = phase !== 'quoted' || editor.open;
     $('#export-wait').textContent = waiting ? 'Working out how long it is and what it costs…' : '';
     $('#export-wait').hidden = !waiting;
     const shown = quote && !waiting;
     const facts = $('#export-facts');
-    facts.hidden = !shown || !quote.supported || (source.batch && dead === 'finished');
+    facts.hidden = editor.open || !shown || !quote.supported || (source.batch && dead === 'finished');
     if (shown && quote.supported) {
       const cost = costWords(estimate());
       const row = (term, ...value) => el('div', {}, el('dt', { textContent: term }), el('dd', {}, ...value));
@@ -748,7 +775,7 @@ export async function setUpExport({
         voice ? row('Voice', voice) : null,
         lengthWords(quote.minutes) ? row('Length', lengthWords(quote.minutes)) : null,
         text ? row('Text', text) : null,
-        review ? row(book ? 'At start' : 'To make', `${count(review.quote.clips, 'clip')} remaining · ${count(review.saved, 'clip')} reusable · ${count(review.skipped.size, 'chapter')} in folder`) : null,
+        review ? row(book ? 'At start' : 'To make', `${count(review.quote.clips, 'clip')} remaining · ${count(review.saved, 'clip')} reusable · ${source.m4b ? count(plan.length, 'chapter') : count(review.skipped.size, 'chapter') + ' in folder'}`) : null,
         review ? row('Generate', review.seconds ? `About ${duration(Math.ceil(review.seconds))} (${review.measured ? 'based on saved clips' : 'assuming real-time speech'}), plus encoding and saving.` : 'No new speech needed.') : null,
         review ? row('Disk', `About ${size(review.output)} in the folder and ${size(review.temporary)} more temporary space. ${size(review.stored)} of saved clips.`) : null,
         row(book ? 'Quoted' : review ? 'Cost left' : 'Cost', el('strong', { className: 'export-amount', textContent: cost.amount }),
@@ -760,7 +787,7 @@ export async function setUpExport({
     problem.hidden = !(shown && !quote.supported) && !failure;
     problem.textContent = failure?.text ?? (shown && !quote.supported ? problemText(quote) : '');
 
-    const open = shown && quote.supported && !dead;
+    const open = shown && quote.supported && !dead && !editor.open;
     const expiryNote = $('#export-expiry');
     expiryNote.hidden = !(open && quote.expiresAt != null);
     expiryNote.textContent = open && quote.expiresAt != null
@@ -778,19 +805,19 @@ export async function setUpExport({
     const agree = $('#export-agree');
     agree.checked = agreed;
     agree.disabled = phase === 'starting';
-    $('#book-clear').disabled = !!book;
+    $('#book-clear').disabled = !!book || editor.open;
     if (!plan) $('#book-chapters-clear').hidden = true;
-    $('#book-chapters-clear').inert = !!book;
+    $('#book-chapters-clear').inert = !!book || editor.open;
 
     const noticeBox = $('#export-notice');
-    noticeBox.hidden = !notice;
+    noticeBox.hidden = !notice || editor.open;
     $('#export-notice-text').textContent = notice?.text ?? '';
     const noticeAction = $('#export-notice-action');
     noticeAction.hidden = !notice?.action;
     noticeAction.textContent = notice?.action?.label ?? '';
 
     const startButton = $('#export-start');
-    startButton.hidden = !(shown && quote.supported) || !!dead;
+    startButton.hidden = !open;
     startButton.disabled = !canStart() || (source.batch && (!folder || !plan?.length));
     startButton.textContent = phase === 'starting' ? 'Starting…' : notice?.retry ? 'Try again' : 'Make the MP3';
     if (source.batch) startButton.textContent = book ? 'Making audiobook…' : 'Make audiobook';
@@ -800,10 +827,10 @@ export async function setUpExport({
     cancel.disabled = cancelRequested;
     cancel.textContent = cancelRequested ? 'Cancelling…' : 'Cancel';
     const retry = $('#export-retry');
-    retry.hidden = !failure?.action && !failure?.retry;
+    retry.hidden = editor.open || (!failure?.action && !failure?.retry);
     retry.textContent = failure?.action?.label ?? 'Try again';
     const close = $('#export-dismiss');
-    close.hidden = phase === 'starting';
+    close.hidden = phase === 'starting' || editor.open;
     close.textContent = open ? "Don't make it" : 'Close';
   }
 
@@ -816,7 +843,7 @@ export async function setUpExport({
 
   async function clearProgress(progress, chapter) {
     const target = progress ? 'the clips and charge warning for chapter ' + chapter : 'all saved audiobook clips and pending charge warnings';
-    if (book || !doc.defaultView.confirm('Delete ' + target + '? Your MP3s will stay in their folders. Regenerating clips may cost money again.')) return;
+    if (book || !doc.defaultView.confirm('Delete ' + target + '? Your saved files will stay in their folders. Regenerating clips may cost money again.')) return;
     const result = await client.clearBookProgress(progress);
     $('#book-clear-result').textContent = result.ok ? (progress ? 'Chapter progress deleted.' : 'Audiobook progress deleted.')
       : 'Could not delete progress. Stop any running audiobook and review a new quote.';
@@ -835,11 +862,13 @@ export async function setUpExport({
       await updateBookReview();
     } catch (e) { if (e.name !== 'AbortError') report('Could not open the folder. Choose a writable folder in Chrome.'); }
   });
-  for (const id of ['#book-batch', '#book-local']) $(id).addEventListener('change', () => {
+  for (const id of ['#book-single', '#book-batch', '#book-m4b', '#book-local']) $(id).addEventListener('change', () => {
     if (phase !== 'quoted' || !source) return;
-    const batch = $('#book-batch').checked;
+    const m4b = $('#book-m4b').checked;
+    const batch = m4b || $('#book-batch').checked;
+    $('#book-codec').textContent = '';
     report('');
-    requestQuote({ ...source, batch, multilingual: $('#book-local').checked, chapter: batch ? undefined : source.chapter });
+    requestQuote({ ...source, batch, m4b, multilingual: $('#book-local').checked, chapter: batch ? undefined : source.chapter });
   });
   picker.addEventListener('change', async () => {
     if (phase !== 'quoted' || !source) return;

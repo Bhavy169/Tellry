@@ -72,7 +72,7 @@ export function createExportRunner({
     }
     outcome ??= await exportAudio({
       clips, sink, sampleRate, signal: controller.signal, decode, checkpoint,
-      encoder: makeEncoder(),
+      encoder: makeEncoder(job),
       getClip: (text, signal, choice, mark) => {
         if (checkpoint && !job.receipt) throw new Error('No new speech was approved for this chapter.');
         return getClip(job, text, signal, choice, mark);
@@ -84,9 +84,10 @@ export function createExportRunner({
       },
     });
     const counts = { completedClips: outcome.completedClips, totalClips: outcome.totalClips, seconds: outcome.seconds };
+    const mimeType = job.aac ? 'application/octet-stream' : MIME_TYPE;
     if (outcome.ok) {
       const url = urls.create(outcome.file);
-      const status = { exportId, url, bytes: outcome.bytes, mimeType: MIME_TYPE, ...counts, partial: false };
+      const status = { exportId, url, bytes: outcome.bytes, mimeType, ...counts, partial: false };
       keep(exportId, { done: true, ...status }, url, sink.name);
       announce({ type: 'export-done', ...status });
       return;
@@ -97,7 +98,7 @@ export function createExportRunner({
     let url = null;
     if (outcome.partial) {
       url = urls.create(outcome.partial.file);
-      partial = { url, bytes: outcome.partial.bytes, mimeType: MIME_TYPE, ...counts };
+      partial = { url, bytes: outcome.partial.bytes, mimeType, ...counts };
     }
     const status = {
       exportId, code, error: code === 'cancelled' ? 'The export was cancelled.' : outcome.message,

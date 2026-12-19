@@ -104,13 +104,13 @@ export async function exportAudio({ clips, getClip, decode, encoder, sink, sampl
         bytes = await encoder.encode(input);
       } catch (error) {
         encoderBroken = true;
-        throw failure('encode', `The MP3 encoder failed at clip ${i + 1} of ${total} (${error.message}).`, { failedClip: i + 1 });
+        throw failure('encode', `The audio encoder failed at clip ${i + 1} of ${total} (${error.message}).`, { failedClip: i + 1 });
       }
       input = null;
       try {
         await sink.write(bytes);
       } catch (error) {
-        throw failure('write', `The MP3 file couldn't be written (${error.message}).`, { failedClip: i + 1, unwritable: true });
+        throw failure('write', `The audio file couldn't be written (${error.message}).`, { failedClip: i + 1, unwritable: true });
       }
       samples += length;
       completed++;
@@ -122,7 +122,7 @@ export async function exportAudio({ clips, getClip, decode, encoder, sink, sampl
       await sink.write(await encoder.flush());
       closed = await sink.close();
     } catch (error) {
-      throw failure('write', `The MP3 file couldn't be finished (${error.message}).`, { failedClip: null, unwritable: true });
+      throw failure('write', `The audio file couldn't be finished (${error.message}).`, { failedClip: null, unwritable: true });
     }
     return { ok: true, completedClips: completed, totalClips: total, seconds: seconds(), bytes: closed.bytes, file: closed.file };
   } catch (error) {

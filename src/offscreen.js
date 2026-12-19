@@ -11,6 +11,7 @@ import { errorCode, httpStatus } from './diagnostics.js';
 import { synthesizeCounted, wavDurationMs, estimateMs, playedMilliseconds, newRecordId, usageModel } from './usage.js';
 import { withinBudget, budgetSettings } from './spending.js';
 import { estimateWordTimings, speechSpan } from './word-timing.js';
+import { bookAAC } from './book-aac.js';
 import { decodeToMono, workerEncoder, untilAborted, EXPORT_SAMPLE_RATE, EXPORT_KBPS } from './audio-export.js';
 import { createExportRunner } from './export-runner.js';
 import { bookCheckpoints } from './book-checkpoints.js';
@@ -745,7 +746,7 @@ const exportRunner = createExportRunner({
   folder: exportFolder,
   createSink: createExportFile,
   removeFile: removeExportFile,
-  makeEncoder: () => workerEncoder(chrome.runtime.getURL('export-worker.js'), { sampleRate: EXPORT_SAMPLE_RATE, kbps: EXPORT_KBPS }),
+  makeEncoder: job => job.aac ? bookAAC() : workerEncoder(chrome.runtime.getURL('export-worker.js'), { sampleRate: EXPORT_SAMPLE_RATE, kbps: EXPORT_KBPS }),
   decode: (blob) => decodeToMono(blob, EXPORT_SAMPLE_RATE),
   getClip: ({ receipt }, text, signal, choice, mark) => exportClip(receipt, text, signal, choice, mark),
   announce,

@@ -1,6 +1,9 @@
-# Tellry 4.6.0 reviewer notes
+# Tellry 4.7.0 reviewer notes
 
 ## Local feature checks
+
+- Open a document with two chapter headings. In Save as audio, choose Preview and edit text, change a paragraph and apply it. Review the updated estimate. The document stays unchanged.
+- With a downloaded local voice, choose One M4B audiobook with chapter markers. Enter the title and author, choose a dedicated folder and press Make audiobook. Check both chapter markers in a compatible player. Tellry shows the audio codec before you start. Closing the export discards your edits. Reapply them to resume the same book.
 
 - In Reading, open Voices and pronunciation by language. Try a sample using Listen locally. Under Voices, open Offline voices and Troubleshoot playback.
 - To test recovery, stop an audiobook after several clips. Reopen the same source with the same voice and folder to see reusable clips. Delete all audiobook progress clears temporary encrypted audio and pending request markers. This uses extension storage only. No new permissions are requested.

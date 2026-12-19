@@ -101,6 +101,38 @@ async function page({ fake = fakeClient(), request, files, tabs, beforeStart, un
   return { window, $, api, view, rows, press, rowButton, agree, settle, live, fire, pending, stored, storageListeners, unlocked, opened, downloads, fake };
 }
 
+test('the draft blocks Start, survives quote expiry and stays out of file history', async () => {
+  const preview = [{ index: 0, title: 'Page', text: 'Private source.' }];
+  const fake = fakeClient({ quotes: [{ quote: quoteOf(), preview }, { quote: quoteOf({ id: 'new' }), preview }] });
+  const p = await page({ fake, request: { tabId: 42, title: 'Page' } });
+  await p.agree();
+  await p.press('#export-edit');
+  const field = p.$('#edit-text');
+  assert.equal(field.value, 'Private source.');
+  const change = value => {
+    field.value = value;
+    field.dispatchEvent(new p.window.Event('input'));
+  };
+  change(' ');
+  assert.ok(p.$('#edit-apply').disabled);
+  await p.press('#edit-restore');
+  assert.equal(field.value, 'Private source.');
+  change('Only the edit.');
+  p.fire(ms => ms >= 600000);
+  assert.equal(p.view().start, null);
+  assert.equal(field.value, 'Only the edit.');
+  await p.press('#edit-apply');
+  assert.equal(fake.calls.at(-1)[1].edits[0].text, 'Only the edit.');
+  assert.equal(p.view().start, 'Make the MP3 (disabled)');
+  assert.equal(fake.starts(), 0);
+  await p.press('#export-edit');
+  assert.equal(field.value, 'Only the edit.');
+  await p.press('#edit-cancel');
+  await p.press('#export-dismiss');
+  assert.equal(field.value, '');
+  assert.doesNotMatch(JSON.stringify(p.stored), /Private source|Only the edit/);
+});
+
 test('money, lengths and file names, in words', () => {
   assert.deepEqual([money(0), money(0.0016), money(0.009), money(0.6), money(1234.5)], ['$0.00', '<$0.01', '<$0.01', '$0.60', '$1,234.50']);
   assert.equal(lengthWords({ low: 0.86, likely: 1, high: 1.2 }), 'About 1 minute');
