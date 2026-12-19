@@ -15,6 +15,16 @@ export const EXPORT_REQUEST_KEY = 'exportRequest';
 const FILES_KEY = 'exportFiles'; // chrome.storage.session: the files made from Tellry's pages
 const MAX_FILES = 8;
 
+// The quote returns the original preview even when edited text is priced.
+// Check the whole selected scope, including sections the user left untouched.
+function samePreview(previous, current, chapter) {
+  if (!current) return false;
+  const scope = items => chapter ? items.filter(item => item.index === chapter.index) : items;
+  const before = scope(previous), after = scope(current);
+  return before.length > 0 && before.length === after.length && before.every((item, i) =>
+    item.index === after[i].index && item.title === after[i].title && item.text === after[i].text);
+}
+
 const ENGINES = {
   openai: 'OpenAI', elevenlabs: 'ElevenLabs', openrouter: 'OpenRouter', localServer: 'Your server', gemini: 'Google Gemini',
   kokoro: 'Kokoro', piper: 'Piper', supertonic: 'Supertonic', kitten: 'Kitten TTS', system: 'System voice',
@@ -201,10 +211,10 @@ export async function setUpExport({
     $('#book-report').textContent = text;
     $('#book-report').hidden = !text;
   };
-  function resetBook(title) {
+  function resetBook() {
     folder = null;
     $('#book-folder').textContent = 'Choose folder…';
-    $('#book-title').value = title || '';
+    $('#book-title').value = '';
     $('#book-author').value = $('#book-art').value = '';
     report('');
   }
@@ -214,6 +224,7 @@ export async function setUpExport({
   const live = $('#export-live');
 
   let source = null; // what the quote is for: { tabId, title } or { remainderOf, title, part }
+  let preview = null;
   let quote = null;
   let phase = 'idle'; // 'quoting' | 'quoted' | 'starting'
   let failure = null; // why no quote could be made: { text, action?, retry? }
@@ -232,11 +243,12 @@ export async function setUpExport({
     requestQuote({ ...source, edits: [...kept, ...edits] }).then(() => $('#export-name').focus());
   }, () => {
     agreed = $('#book-retry').checked = false;
+    if (failure?.draftNotice) failure = null;
     renderQuote();
   });
   $('#edit-reset').addEventListener('click', () => {
     report('');
-    requestQuote({ ...source, chapter: undefined, edits: [] });
+    requestQuote({ ...source, edits: [] });
   });
 
   const say = (text) => {
@@ -263,6 +275,7 @@ export async function setUpExport({
     if (expiry) timers.clear(expiry);
     expiry = null;
     source = null;
+    preview = null;
     editor.load();
     reviewing++;
     review = metadata = plan = null;
@@ -298,11 +311,13 @@ export async function setUpExport({
 
   async function requestQuote(src) {
     if (book) return;
+    const reviewed = src.tabId === source?.tabId && (editor.open || src.edits?.length) ? preview : null;
     clearQuote();
     // A pending handoff can outlive the popup. Don't display its saved title or
     // ask for text until Chrome confirms the source is still an ordinary tab.
     const fromTab = Number.isInteger(src.tabId);
     source = fromTab ? { tabId: src.tabId } : src;
+    preview = reviewed;
     phase = 'quoting';
     render();
     const mine = ++asked;
@@ -313,22 +328,31 @@ export async function setUpExport({
       if (!tab || tab.incognito) {
         phase = 'idle';
         failure = { text: tab ? QUOTE_FAILURES['private-export'] : QUOTE_FAILURES.unreadable };
+        if (!tab && reviewed && src.edits?.length) {
+          source = src;
+          editor.load(reviewed, source);
+          failure.text += ' Your edits are still available to copy here.';
+        } else preview = null;
         render();
         say(failure.text);
         return;
       }
       title = cleanTitle(tab.title);
     }
-    const reply = await client.quote(src, { preview: fromTab });
+    let reply = await client.quote(src, { preview: fromTab });
     if (mine !== asked || !source) {
       // Closed or replaced while it was worked out: the backend needn't keep it (it holds the text).
       if (reply.quote?.id) client.dismiss(reply.quote);
       return;
     }
+    if (reply.quote && reviewed && !samePreview(reviewed, reply.preview, src.chapter)) {
+      if (reply.quote.id) client.dismiss(reply.quote);
+      reply = { code: 'source-changed', message: 'The page changed while you were editing. Copy your edits before reloading the page text.' };
+    }
     if (reply.code !== 'private-export') source = { ...src, title: src.title || title };
     chapters = reply.chapters ?? [];
-    const recover = source.edits?.map(({ index, title, original }) => ({ index, title, text: original }));
-    editor.load(reply.preview ?? recover, source);
+    preview = reply.code === 'private-export' ? null : reply.preview ?? reviewed;
+    editor.load(preview, source);
     plan = reply.plan;
     const chaptersList = $('#book-chapters-list');
     chaptersList.replaceChildren();
@@ -654,6 +678,17 @@ export async function setUpExport({
     (next?.querySelector('button') ?? heading).focus();
   }
 
+  function keepDraft() {
+    if (!editor.open && !source?.edits?.length && !(phase === 'quoting' && preview)) return false;
+    const text = 'Close the current draft before requesting another export. Your edits are still here.';
+    if (!failure) {
+      failure = { text, draftNotice: true };
+      renderQuote();
+    }
+    say(text);
+    return true;
+  }
+
   function act(entry, action, button) {
     const exported = exports.get(entry.id);
     if (action === 'cancel') {
@@ -664,6 +699,7 @@ export async function setUpExport({
       refresh(entry, { manual: true }).then(renderFiles);
     } else if (action === 'save') save(entry, exported);
     else if (action === 'rest') {
+      if (keepDraft()) return;
       requestQuote({ remainderOf: entry.id, title: entry.title, part: (entry.part ?? 1) + 1 });
       card.scrollIntoView?.({ block: 'nearest' });
       $('#export-name').focus();
@@ -918,13 +954,13 @@ export async function setUpExport({
   // A tab handed over by the popup's button: quoted here, once.
   async function takeRequest(request) {
     if (!request || !Number.isInteger(request.tabId)) return;
+    await storage.remove(EXPORT_REQUEST_KEY).catch(() => {});
     if (book) {
-      await storage.remove(EXPORT_REQUEST_KEY).catch(() => {});
       say('Finish or stop the current audiobook first.');
       return;
     }
-    resetBook(request.title);
-    await storage.remove(EXPORT_REQUEST_KEY).catch(() => {});
+    if (keepDraft()) return;
+    resetBook();
     const asking = requestQuote({ tabId: request.tabId, title: typeof request.title === 'string' ? request.title : '' });
     $('#export-name').focus();
     await asking;

@@ -26,7 +26,7 @@
 //   node build.mjs && node scripts/smoke-export-ui.mjs [dist]
 // CHROME_FOR_TESTING names the browser (see smoke-kit.mjs). Runs on Chrome 116 and a current Chrome.
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchWithExtension, openSettings, startServer, tabIdOf, until, wait } from './smoke-kit.mjs';
@@ -418,6 +418,11 @@ try {
     assert.ok(await settings.$eval('#export-quote', el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth + 1),
       name + ' fits a narrow window');
     if (process.env.TELLRY_NARROW_DIR) {
+      mkdirSync(process.env.TELLRY_NARROW_DIR, { recursive: true });
+      // Leave room for the sticky settings navigation above the whole card.
+      const height = await settings.$eval('#export-quote', el => el.offsetHeight + 260);
+      await settings.setViewport({ width: 390, height: Math.max(1280, height) });
+      await settings.$eval('#export-quote', el => el.scrollIntoView({ block: 'center' }));
       await (await settings.$('#export-quote')).screenshot({ path: join(process.env.TELLRY_NARROW_DIR, name + '.png') });
     }
     await settings.setViewport(before);

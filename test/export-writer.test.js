@@ -300,7 +300,7 @@ function runner(options = {}) {
     folder: Promise.resolve(folder),
     createSink: options.createSink ?? createExportFile,
     removeFile: removeExportFile,
-    makeEncoder: () => asyncEncoder(),
+    makeEncoder: options.makeEncoder ?? (() => asyncEncoder()),
     decode: async () => tone(0.5),
     getClip: async (job, text, signal) => { jobs.push(job); return options.getClip ? options.getClip(job, text, signal) : new Blob([text]); },
     beforeClip: options.noCheck ? undefined : async (exportId, _job, clip) => { checks.push([exportId, clip.index]); await options.beforeClip?.(clip); },
@@ -325,6 +325,15 @@ function runner(options = {}) {
 }
 
 const receipt = { jobId: 'e1', account: 'digest' };
+
+test('encoder startup failure releases the writable file before requesting any speech', async () => {
+  const r = runner({ makeEncoder() { throw new Error('Encoder unavailable'); } });
+  r.exports.start({ exportId: 'e1', clips: clipsOf('a'), receipt });
+  const result = await r.finished('e1');
+  assert.equal(result.code, 'encode');
+  assert.match(result.error, /Encoder unavailable/);
+  assert.equal(r.folder.files.size + r.folder.swaps.size + r.jobs.length, 0);
+});
 
 test('a finished export is a URL for its file until released, then both are gone', async () => {
   const r = runner();

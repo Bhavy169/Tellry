@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bookCheckpoints, BOOK_TTL } from '../src/book-checkpoints.js';
+import { bookCheckpoints, BOOK_TTL, retryToken } from '../src/book-checkpoints.js';
 import { memoryValue } from '../src/idb-kv.js';
 import { createExportHandler } from '../src/export-flow.js';
 import { createExportRunner } from '../src/export-runner.js';
@@ -105,7 +105,7 @@ function restart(profile, { fail, encoderFails, locked, voice = 'sarah', sentenc
   return { checkpoints, asked, encoded, handle, batch, client };
 }
 
-test('M4B keeps all chapters after a failed final write and retries with zero new speech', async () => {
+for (const stop of ['append', 'close', 'conflict']) test('M4B recovers from ' + stop + ' without repeating saved speech', async () => {
   const disk = profile(), folder = directory();
   const samples = new Uint8Array(192);
   samples.set([255, 243, 132, 196]);
@@ -120,20 +120,76 @@ test('M4B keeps all chapters after a failed final write and retries with zero ne
   const first = restart(disk, options);
   const handle = await folder.getFileHandle('Local title.m4b', { create: true });
   const open = handle.createWritable;
-  handle.createWritable = async () => ({ ...await open(), async close() { throw new Error('Disk full'); } });
-  await assert.rejects(makeBook(await job(first)), /Disk full/);
-  assert.deepEqual(first.asked, ['First.', 'Last.']);
-  assert.equal(handle.file.size, 0);
+  const full = () => { throw new DOMException('No space', 'QuotaExceededError'); };
+  let aborted = false;
+  handle.createWritable = async () => {
+    const writer = await open();
+    let writes = 0;
+    return { ...writer,
+      async write(part) {
+        if (++writes === 2) {
+          if (stop === 'append') full();
+          if (stop === 'conflict') handle.file = new File(['other'], handle.file.name);
+        }
+        await writer.write(part);
+      },
+      async close() { if (stop === 'close') full(); await writer.close(); },
+      async abort() { aborted = true; },
+    };
+  };
+  await assert.rejects(makeBook(await job(first)), stop === 'conflict' ? /changed during/ : /Free space/);
+  assert.equal(aborted, true);
+  const saved = stop === 'append' ? 1 : 2;
+  assert.deepEqual(first.asked, ['First.', 'Last.'].slice(0, saved));
+  assert.equal(await handle.file.text(), stop === 'conflict' ? 'other' : '');
+  if (stop === 'conflict') folder.items.delete('Local title.m4b'); // user moves their file away
   handle.createWritable = open;
-  const second = restart(disk, { ...options, locked: true });
+  const second = restart(disk, { ...options, locked: saved === 2 });
   const retry = await job(second);
-  assert.equal(retry.review.saved, 2);
-  assert.equal(retry.review.quote.clips, 0);
+  assert.equal(retry.review.saved, saved);
+  assert.equal(retry.review.quote.clips, 2 - saved);
   assert.equal((await makeBook(retry)).saved, 2);
-  assert.deepEqual(second.asked, []);
-  assert.match(await handle.file.slice(0, 12).text(), /ftypM4B /);
+  assert.deepEqual(second.asked, ['First.', 'Last.'].slice(saved));
+  const finished = await folder.getFileHandle('Local title.m4b');
+  assert.match(await finished.file.slice(0, 12).text(), /ftypM4B /);
   for (const track of retry.plan) assert.equal((await second.checkpoints.inspect(track.progress.key, 1)).saved, 0);
   await assert.rejects(job(second), /already exists/);
+});
+
+test('editing later paragraphs cannot hide a pending charge or reuse consent for a different attempt', async () => {
+  const disk = profile(), folder = directory();
+  const first = restart(disk, { fail: texts[0] });
+  await assert.rejects(makeBook(await first.batch(folder)), /Lost response/);
+  const edit = last => ({ ...source, edits: [{ index: 0, title: 'Entire document',
+    original: texts.join('\n\n'), text: [...texts.slice(0, 2), last].join('\n\n') }] });
+  const second = restart(disk, { fail: texts[0] });
+  const changed = edit('New ending.');
+  const batch = await second.client.quote({ ...changed, batch: true });
+  const review = await reviewBook(batch.plan, batch.quote, folder, metadata);
+  assert.deepEqual(review.uncertain, ['an earlier version of chapter 1']);
+  assert.equal(review.saved, 0);
+  const job = { ...batch, review, source: changed, client: second.client, folder, metadata,
+    signal: new AbortController().signal, report() {} };
+  await assert.rejects(makeBook(job), /charged/);
+  const track = await second.client.quote({ ...changed, track: true });
+  for (const retry of [undefined, 'old']) {
+    await assert.rejects(second.handle({ type: 'export-start', quoteId: track.quote.id, retry }), { code: 'charge-uncertain' });
+  }
+  assert.deepEqual(second.asked, []);
+  await assert.rejects(makeBook({ ...job, retry: true }), /Lost response/);
+  const third = restart(disk);
+  const revised = await third.client.quote({ ...edit('Another ending.'), track: true });
+  assert.ok(revised.identity.progress.related);
+  const old = retryToken(track.identity.progress);
+  assert.notEqual(old, retryToken(revised.identity.progress));
+  await assert.rejects(third.handle({ type: 'export-start', quoteId: revised.quote.id, retry: old }), { code: 'charge-uncertain' });
+  const other = restart(disk);
+  await other.client.clearBookProgress((await other.batch(folder)).plan[0].progress);
+  await assert.rejects(third.handle({ type: 'export-start', quoteId: revised.quote.id,
+    retry: retryToken(revised.identity.progress) }), { code: 'checkpoint-changed' });
+  assert.ok((await third.batch(folder)).plan[0].progress.related, 'edited warning survives returning to the original');
+  assert.equal((await restart(disk, { voice: 'other' }).batch(folder)).review.uncertain.length, 0);
+  assert.deepEqual(third.asked, []);
 });
 
 test('restart after lost reply: quote just the rest, require fresh retry consent and replay the saved PCM', async () => {
@@ -247,15 +303,16 @@ test('no request if writing the marker fails, no lost warning if audio storage f
     track.getFileHandle = async (...args) => {
       const file = await open(...args);
       return { ...file, async createWritable() {
-        if (++writes === failAt) throw new Error('No space');
+        if (++writes === failAt) throw new DOMException('No space', 'QuotaExceededError');
         return file.createWritable();
       } };
     };
-    await assert.rejects(makeBook(job), /No space/);
+    await assert.rejects(makeBook(job), /Chrome ran out of space/);
     assert.equal(run.asked.length, failAt - 1);
     const after = await restart(disk).batch(folder);
     assert.equal(after.review.uncertain.length, 1);
     await assert.rejects(makeBook(after), /charged/);
+    assert.equal((await makeBook({ ...after, retry: true })).saved, 1);
   }
 });
 

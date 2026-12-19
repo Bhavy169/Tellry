@@ -78,7 +78,10 @@ export async function exportAudio({ clips, getClip, decode, encoder, sink, sampl
           blob = await getClip(text, signal, clips[i].choice, checkpoint && (() => checkpoint.mark(i)));
         } catch (error) {
           if (signal?.aborted || error?.cancelled || error?.code === 'cancelled') throw cancelled();
-          throw Object.assign(error, { code: error.code || 'synthesis', failedClip: i + 1 });
+          // DOMException.code is read-only, including a quota failure while
+          // saving the marker before a potentially billed request.
+          if (error?.name === 'QuotaExceededError') throw error;
+          throw failure(error.code || 'synthesis', error.message, { failedClip: i + 1, detail: error.detail });
         }
         try {
           pcm = await decode(blob);
@@ -126,6 +129,9 @@ export async function exportAudio({ clips, getClip, decode, encoder, sink, sampl
     }
     return { ok: true, completedClips: completed, totalClips: total, seconds: seconds(), bytes: closed.bytes, file: closed.file };
   } catch (error) {
+    if (error?.name === 'QuotaExceededError') {
+      error = failure('storage', 'Chrome ran out of space for audio. Free space and review saved progress before retrying.');
+    }
     const code = error?.code || 'failed';
     const outcome = {
       ok: false, code, message: code === 'cancelled' ? 'The export was cancelled.' : error?.message || String(error),

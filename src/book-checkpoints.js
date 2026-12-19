@@ -68,8 +68,41 @@ async function scan(folder, key, total) {
   return state;
 }
 
+// Editing a paragraph changes the whole chapter's audio key. Link pending
+// markers by the unedited chapter's identity, never by title or source URL.
+// Only the last clip can be pending. Ignore unrelated chapters and don't read PCM.
+async function relatedWarnings(parent, state, sourceKey) {
+  if (!sourceKey) return state;
+  state.sourceKey = sourceKey;
+  if (!parent || state.saved === state.total) return state;
+  const suffix = sourceKey.slice(64);
+  const warnings = [];
+  for await (const [key, folder] of parent.entries()) {
+    if (key === state.key || !key.endsWith(suffix) || folder.kind !== 'directory') continue;
+    let last = -1;
+    for await (const name of folder.keys()) if (/^\d+$/.test(name)) last = Math.max(last, Number(name));
+    if (last < 0) continue;
+    const file = await (await folder.getFileHandle(String(last))).getFile();
+    if (file.size !== HEADER && file.size !== 0) continue;
+    let marker;
+    try { marker = await read(folder, last, key); }
+    catch (error) {
+      if (key !== sourceKey && error.code === 'checkpoint-invalid') continue;
+      throw error;
+    }
+    if (marker.pending && (marker.sourceKey ?? key) === sourceKey) warnings.push(marker.pending);
+  }
+  if (warnings.length) state.related = JSON.stringify(warnings.sort());
+  return state;
+}
+
+export function retryToken(progress) {
+  return progress?.related ? JSON.stringify([progress.pending, progress.related]) : progress?.pending;
+}
+
 export function sameProgress(a, b) {
-  return a?.key === b?.key && a?.saved === b?.saved && a?.total === b?.total && a?.pending === b?.pending;
+  return a?.key === b?.key && a?.saved === b?.saved && a?.total === b?.total
+    && a?.sourceKey === b?.sourceKey && retryToken(a) === retryToken(b);
 }
 
 export function bookCheckpoints({ storage = navigator.storage, locks = navigator.locks,
@@ -83,10 +116,12 @@ export function bookCheckpoints({ storage = navigator.storage, locks = navigator
     if (typeof key !== 'string' || !/^[a-f0-9]{64}-\d+$/.test(key) || !Number.isSafeInteger(total) || total <= 0) throw invalid();
   }
   return {
-    async inspect(key, total) {
+    async inspect(key, total, sourceKey) {
       validate(key, total);
+      if (sourceKey) validate(sourceKey, total);
       const parent = await root(false);
-      return scan(parent && await directory(parent, key), key, total);
+      const state = await scan(parent && await directory(parent, key), key, total);
+      return relatedWarnings(parent, state, sourceKey);
     },
 
     // The lock spans replay, provider requests and writes. Recheck the quote's
@@ -95,8 +130,9 @@ export function bookCheckpoints({ storage = navigator.storage, locks = navigator
       return locked(async () => {
         const { key, total } = expected;
         validate(key, total);
-        const folder = await directory(await root(true), key, true);
-        const state = await scan(folder, key, total);
+        const parent = await root(true);
+        const folder = await directory(parent, key, true);
+        const state = await relatedWarnings(parent, await scan(folder, key, total), expected.sourceKey);
         if (!sameProgress(state, expected)) throw changed();
         // The exclusive lock also serializes key creation across documents.
         // Check persistence before the first request. Never replace a missing
@@ -119,7 +155,8 @@ export function bookCheckpoints({ storage = navigator.storage, locks = navigator
           },
           async mark(index) {
             if (index !== state.saved) throw changed();
-            await write(folder, index, { key, index, pending: crypto.randomUUID() });
+            await write(folder, index, { key, index, pending: crypto.randomUUID(),
+              ...(state.sourceKey && state.sourceKey !== key && { sourceKey: state.sourceKey }) });
           },
           async save(index, samples, ms) {
             if (index !== state.saved || !(samples instanceof Float32Array) || !samples.length) throw invalid();
@@ -140,7 +177,7 @@ export function bookCheckpoints({ storage = navigator.storage, locks = navigator
         const folder = parent && await directory(parent, key);
         if (!folder) return;
         let current;
-        try { current = await scan(folder, key, total); }
+        try { current = await relatedWarnings(parent, await scan(folder, key, total), expected.sourceKey); }
         catch (error) {
           if (!expected.damaged || error.code !== 'checkpoint-invalid') throw error;
         }

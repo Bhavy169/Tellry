@@ -6,7 +6,7 @@
 //   export-quote { remainderOf }: a fresh quote for the unfinished clips of an interrupted export
 //   export-quote { tabId, batch: true }: plan with each track's progress and remaining price
 //   export-quote { tabId, track: true, chapter? }: revalidate one track and issue a startable quote
-//   export-start { quoteId, retry? }: retry must match progress.pending for an uncertain request
+//   export-start { quoteId, retry? }: retry must match the quoted set of uncertain requests
 //   export-book-commit { key, total }: discard clips after verifying the final tagged chapter
 //   export-book-clear: delete all saved audiobook clips and pending markers
 //   export-dismiss { quoteId }: forgets a quote that won't be used
@@ -40,7 +40,7 @@ import { quoteExport, checkQuote, quoteTerms } from './export-quote.js';
 import { bookClips, trackIdentity } from './book-clips.js';
 import { chatSettings } from './chat-prefs.js';
 import { exportReceipt } from './export-authority.js';
-import { sameProgress } from './book-checkpoints.js';
+import { retryToken, sameProgress } from './book-checkpoints.js';
 
 export const EXPORT_QUOTE_KEY = 'exportQuote';
 export const EXPORT_QUOTE_ALARM = 'narro-export-quote';
@@ -129,10 +129,10 @@ export function createExportHandler({
     }
     if (kept.batch) throw exportError('no-quote', 'Start each audiobook chapter with its own quote.');
     const { progress } = kept;
-    if (progress?.pending && retry !== progress.pending) {
+    if (retryToken(progress) && retry !== retryToken(progress)) {
       throw exportError('charge-uncertain', 'The last request may have been charged. Confirm before retrying it.');
     }
-    if (progress && !sameProgress(progress, await checkpoints.inspect(progress.key, kept.clips.length))) {
+    if (progress && !sameProgress(progress, await checkpoints.inspect(progress.key, kept.clips.length, progress.sourceKey))) {
       throw exportError('checkpoint-changed', 'Saved audiobook progress changed. Review a new quote.');
     }
     const checkStart = () => {
@@ -221,7 +221,8 @@ export function createExportHandler({
         } else {
           // Give the reader's rules the full context, then group and price only what will be
           // spoken. Start and remainder quotes already have these clips, so never reapply rules.
-          let original = await sentencesFrom(msg);
+          const source = await sentencesFrom(msg);
+          let original = source;
           original.forEach((sentence, index) => {
             if (typeof sentence?.chapterTitle === 'string' && sentence.chapterTitle.trim()) {
               chapters.push({ index, title: sentence.chapterTitle.slice(0, 120) });
@@ -270,8 +271,19 @@ export function createExportHandler({
               // precede them. Batch and individual chapter quotes use the same ordinal.
               const ordinal = Math.max(0, chapters.findIndex(chapter => chapter.index === index));
               const key = track.fingerprint + '-' + ordinal;
+              let sourceKey = full.billing === 'none' ? undefined : key;
+              if (sourceKey && msg.edits?.some(edit => edit.index === index)) {
+                // Check for an interrupted paid request even when another
+                // paragraph changed. Never reuse samples across different keys.
+                const stop = chapters[ordinal + 1]?.index ?? source.length;
+                const [base] = await bookClips(source, [{ index, title }], settings, false, languageStorage, stop);
+                if (base) {
+                  const quote = priced(settings, base.clips.map(c => c.text), table);
+                  sourceKey = (await trackIdentity(settings, base.clips, quote)).fingerprint + '-' + ordinal;
+                }
+              }
               let progress;
-              try { progress = await checkpoints.inspect(key, clips.length); }
+              try { progress = await checkpoints.inspect(key, clips.length, sourceKey); }
               catch (error) {
                 if (!msg.batch || error.code !== 'checkpoint-invalid') throw error;
                 // A verified finished MP3 takes precedence over damaged temporary data.

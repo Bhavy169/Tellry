@@ -56,7 +56,7 @@ export function createExportRunner({
 
   async function run(state, clips, job, released, checkpoint) {
     const { exportId, controller } = state;
-    let sink;
+    let sink, encoder;
     let outcome;
     try {
       const previous = await released; // an old file under the same name is gone before this one is made
@@ -64,15 +64,19 @@ export function createExportRunner({
       sink = await createSink(await folder, exportId);
       // Keep ownership through finalisation, including a throw from createObjectURL after close.
       state.name = sink.name;
+      encoder = makeEncoder(job);
     } catch (error) {
+      if (sink) await sink.discard().catch(() => {});
       outcome = {
-        ok: false, code: 'storage', message: `The export file couldn't be made (${error?.message || error}).`,
+        ok: false, code: sink ? 'encode' : 'storage',
+        message: sink ? `The audio encoder couldn't start (${error?.message || error}).`
+          : `The export file couldn't be made (${error?.message || error}).`,
         failedClip: clips.length ? 1 : null, completedClips: 0, totalClips: clips.length, seconds: 0, partial: null,
       };
     }
     outcome ??= await exportAudio({
       clips, sink, sampleRate, signal: controller.signal, decode, checkpoint,
-      encoder: makeEncoder(job),
+      encoder,
       getClip: (text, signal, choice, mark) => {
         if (checkpoint && !job.receipt) throw new Error('No new speech was approved for this chapter.');
         return getClip(job, text, signal, choice, mark);

@@ -1,7 +1,7 @@
 import { bookName, openBookFile } from './m4b.js';
 import { BLOCK_PAUSE, EXPORT_KBPS } from './audio-export.js';
 import { CHARS_PER_MINUTE } from './export-quote.js';
-import { sameProgress, sampleBytesPerSecond } from './book-checkpoints.js';
+import { retryToken, sameProgress, sampleBytesPerSecond } from './book-checkpoints.js';
 
 // ID3v2.4. Keep the audio file on disk, even while adding the tags.
 const utf8 = value => new TextEncoder().encode(value);
@@ -80,6 +80,7 @@ export async function reviewBook(plan, quote, folder, metadata) {
     if (progress.damaged) throw new Error('Saved progress for chapter ' + (i + 1) +
       ' is damaged. Check any charges before deleting that chapter’s progress.');
     if (progress.pending) uncertain.push(`chapter ${i + 1}, clip ${progress.saved + 1}`);
+    if (progress.related) uncertain.push(`an earlier version of chapter ${i + 1}`);
     saved += progress.saved;
     clips += progress.total - progress.saved;
     characters += remaining.characters;
@@ -113,10 +114,17 @@ export async function reviewBook(plan, quote, folder, metadata) {
 // increase the approved cost, so never fall back to synthesizing it.
 export async function makeBook(job) {
   const { folder, metadata, signal } = job;
-  if (!metadata.m4b) return writeChapters(job);
-  const book = await openBookFile(folder, metadata, signal);
-  try { return await writeChapters(job, book); }
-  catch (error) { await book.abort(); throw error; }
+  let book;
+  try {
+    if (metadata.m4b) book = await openBookFile(folder, metadata, signal);
+    return await writeChapters(job, book);
+  } catch (error) {
+    await book?.abort();
+    if (error?.name === 'QuotaExceededError') {
+      throw new Error('The audiobook does not fit in this folder. Free space or choose another folder.', { cause: error });
+    }
+    throw error;
+  }
 }
 
 async function writeChapters({ folder, metadata, plan, source, client, signal, report, review, retry = false }, book) {
@@ -136,7 +144,7 @@ async function writeChapters({ folder, metadata, plan, source, client, signal, r
       continue;
     }
     if (review?.skipped.has(i)) throw new Error('A finished chapter was removed. Check a new quote.');
-    if (track.progress?.pending && !retry) throw new Error('A request may have been charged. Confirm before retrying.');
+    if (retryToken(track.progress) && !retry) throw new Error('A request may have been charged. Confirm before retrying.');
     report('Checking chapter ' + n + ' of ' + total + '…');
     check();
     const { quote, identity, message } = await client.quote({
@@ -153,7 +161,7 @@ async function writeChapters({ folder, metadata, plan, source, client, signal, r
     const cancel = () => client.cancel(quote.id);
     signal.addEventListener('abort', cancel, { once: true });
     try {
-      const started = await client.start(quote, retry && track.progress?.pending);
+      const started = await client.start(quote, retry && retryToken(track.progress));
       if (started.quote?.id) await client.dismiss(started.quote);
       if (!started.ok) throw new Error(started.message || 'Could not start chapter ' + n + '. Check your voice and quote again.');
       let result;
