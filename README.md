@@ -496,12 +496,26 @@ the extension to the store. Follow the [submission checklist](store-assets/STORE
 and include the [reviewer notes](store-assets/REVIEWER_NOTES.md).
 
 After a submission through the Chrome Web Store workflow, the **Chrome Web Store review check**
-workflow reads the review status every hour. It stays quiet while the review is pending. When
+workflow requests an hourly status check. It stays quiet while the review is pending. When
 Google approves, stages, rejects or cancels the submission, it opens an issue labelled
 `store-review` and assigned to the repository owner, then switches itself off until the next
 submission. It only reads the store's status, and a failed read is never reported as a decision.
 To check by hand, run it from the Actions tab. Manual runs are dry runs unless you untick
 **dry run**.
+
+[GitHub can delay scheduled runs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
+The maintainer of `jayjay181818/Tellry` can use a second timer on Windows. With Node.js and
+an authenticated GitHub CLI installed, run `node scripts/cws-review-fallback.mjs` for a read-only
+check. To install or refresh the timer, run `./scripts/install-review-fallback.ps1` in PowerShell 7.
+Use `./scripts/install-review-fallback.ps1 -Remove` to unregister it.
+
+While signed in and online, **Tellry - Chrome Web Store review fallback** checks GitHub every
+15 minutes. If the monitor is active, no check is running or queued and there has been no
+successful check in 55 minutes, it starts the same review workflow on `master` with reporting
+enabled. Runs labelled **(dry run)** do not count. The task never enables a disabled monitor.
+It uses a fixed copy in `%LOCALAPPDATA%\Tellry\ReviewMonitor` and your existing GitHub CLI
+sign-in. No AI model or local store credentials are involved. GitHub's schedule continues while
+the PC is offline. Check **Last Run Result** in Task Scheduler if the fallback stops working.
 
 Found a bug or have an idea? Use **Settings → Shortcuts & help → Send feedback or report an issue**, or [open an issue on this fork](https://github.com/jayjay181818/Tellry/issues/new/choose).
 
