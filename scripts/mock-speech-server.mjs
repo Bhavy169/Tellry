@@ -50,10 +50,11 @@ function knownVoice(voice, blends) {
  * (…/v1), and `requests` records each request's method, path and Authorization header, and for
  * speech its input. `fail`: a status to answer speech requests with, after reading them (for
  * backup voices' tests), or a function of the text to be said that returns one (0 or false: answer
- * as usual; true: a 500); setFail changes it. `seconds`: how long each clip is. `blends`: 'plus'
+ * as usual; true: a 500); setFail changes it. `hold(input)` can leave a request unanswered
+ * until the client disconnects, for restart tests. `seconds`: how long each clip is. `blends`: 'plus'
  * (Kokoro-FastAPI) or 'comma' (LocalAI), how a blend of voices is written.
  */
-export function startMockServer({ port = 0, delay = 0, key = '', voices = true, cors = true, fail = 0, seconds = 0.5, blends = 'plus' } = {}) {
+export function startMockServer({ port = 0, delay = 0, key = '', voices = true, cors = true, fail = 0, hold, seconds = 0.5, blends = 'plus' } = {}) {
   const requests = [];
   const audio = tone(seconds);
   const server = http.createServer((req, res) => {
@@ -96,6 +97,7 @@ export function startMockServer({ port = 0, delay = 0, key = '', voices = true, 
         const failWith = typeof fail === 'function' ? fail(entry.input) : fail;
         if (failWith === true) return json(500, { detail: 'Internal Server Error' });
         if (failWith) return json(failWith, { detail: `Failing on purpose with ${failWith}` });
+        if (hold?.(entry.input)) return;
         setTimeout(() => {
           if (res.destroyed) return;
           res.writeHead(200, { ...headers, 'content-type': 'audio/wav' });

@@ -2,8 +2,19 @@
 
 ## Local feature checks
 
-- Open a document with two chapter headings. In Save as audio, choose Preview and edit text, change a paragraph and apply it. Review the updated estimate. The document stays unchanged.
-- With a downloaded local voice, choose One M4B audiobook with chapter markers. Enter the title and author, choose a dedicated folder and press Make audiobook. Check both chapter markers in a compatible player. Tellry shows the audio codec before you start. Closing the export discards your edits. Reapply them to resume the same book.
+- In Reader, paste the sample below as plain text. Use a downloaded local voice. In **Save as audio**, choose **Preview and edit text**, change “river” to “lake” and apply the edit. Check the updated estimate and confirm the original still says “river”. The preview comes before pronunciation and skip rules.
+
+  ```text
+  Chapter one
+
+  A path follows the river.
+
+  Chapter two
+
+  Two friends cross the bridge.
+  ```
+
+- Choose **One M4B audiobook with chapter markers**. Enter a title and author, choose a dedicated folder and press **Make audiobook**. Check that the first chapter says “lake” and that both chapter markers work in a compatible player. Tellry shows the audio codec before you start. When AAC encoding is unavailable, the M4B uses MP3 audio, which some players cannot play. Closing the export discards your edits. Reapply them to resume the same book.
 
 - In Reading, open Voices and pronunciation by language. Try a sample using Listen locally. Under Voices, open Offline voices and Troubleshoot playback.
 - To test recovery, stop an audiobook after several clips. Reopen the same source with the same voice and folder to see reusable clips. Delete all audiobook progress clears temporary encrypted audio and pending request markers. This uses extension storage only. No new permissions are requested.

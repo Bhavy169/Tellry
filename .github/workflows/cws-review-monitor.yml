@@ -1,6 +1,7 @@
 name: Chrome Web Store review check
+run-name: Chrome Web Store review check${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && ' (dry run)' || '' }}
 
-# Checks a pending Chrome Web Store review every hour and opens a GitHub issue, assigned to the
+# Requests an hourly check of a pending review and opens a GitHub issue, assigned to the
 # repository owner, when Google approves, rejects or cancels it. While the review is pending it
 # stays quiet. After reporting a decision it turns itself off; the Chrome Web Store workflow turns
 # it back on after each new submission.
