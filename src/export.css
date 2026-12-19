@@ -4,16 +4,33 @@
 .export h2:focus { outline: none; }
 .export-none[hidden] { display: none; }
 
+#export-editor { min-width: 0; }
+#export-edit, #edit-reset { margin: 0; justify-self: start; }
+#edit-panel { margin-top: 8px; }
+#edit-panel label { display: block; font-weight: 600; margin-bottom: 6px; }
+#edit-panel [hidden] { display: none; }
+#edit-chapter { display: block; margin-top: 5px; max-width: 100%; }
+#edit-text {
+  display: block; box-sizing: border-box; width: 100%; resize: vertical; min-height: 8em;
+  padding: 10px 12px; border-radius: 6px; border: 1px solid var(--border-strong);
+  color: inherit; background: var(--surface); font: inherit; line-height: 1.55;
+}
+#edit-panel .button-row { flex-wrap: wrap; gap: 8px; }
+#edit-help { margin: 6px 0 10px; }
 #book-options { min-width: 0; margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
 #book-options legend { font-weight: 600; }
 #book-options label { display: block; margin: 6px 0; }
 #book-options .note { margin: 4px 0 10px; }
+#book-format { border: 0; margin: 12px 0 0; padding: 0; min-width: 0; }
+#book-format legend { padding: 0; }
+#book-format input { accent-color: var(--green); }
 #book-details input { display: block; width: 100%; min-width: 0; margin-top: 4px; }
 #book-details input[type="text"] { padding: 7px; background: var(--surface); color: inherit; font: inherit; border: 1px solid var(--border-strong); border-radius: 6px; }
 #book-report { overflow-wrap: anywhere; }
 
 /* The quote: what will be made, what it costs, and the agreement to pay it. */
 .export-quote {
+  grid-template-columns: minmax(0, 1fr);
   display: grid; gap: 10px; padding: 12px 14px;
   border: 1px solid var(--border-strong); border-radius: 10px;
 }

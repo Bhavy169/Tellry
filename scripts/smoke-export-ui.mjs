@@ -26,7 +26,7 @@
 //   node build.mjs && node scripts/smoke-export-ui.mjs [dist]
 // CHROME_FOR_TESTING names the browser (see smoke-kit.mjs). Runs on Chrome 116 and a current Chrome.
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchWithExtension, openSettings, startServer, tabIdOf, until, wait } from './smoke-kit.mjs';
@@ -399,6 +399,87 @@ try {
   await click(settings, '#export-dismiss');
   console.log('Two tagged MP3s saved. Resume skipped both with zero new requests.');
 
+  // Exercise edited text, chapter boundaries, file writing and the actual
+  // platform encoder together. Save a sample for external inspection on request.
+  await saveFrom(await popupFor(await tabIdOf(settings, server.origin + '/book.html')));
+  await click(settings, '#export-edit');
+  await settings.waitForSelector('#edit-text', { visible: true });
+  assert.match(await settings.$eval('#edit-text', el => el.value), /through the forest/);
+  await settings.$eval('#edit-text', el => {
+    el.value = 'Chapter one\n\nThe edited river.\nA longer path.';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  assert.ok(await settings.$eval('#export-start', el => el.hidden));
+  await settings.select('#edit-chapter', '2');
+  assert.match(await settings.$eval('#edit-text', el => el.value), /cross the bridge/);
+  const checkWidth = async name => {
+    const before = settings.viewport();
+    await settings.setViewport({ width: 390, height: 1280 });
+    assert.ok(await settings.$eval('#export-quote', el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth + 1),
+      name + ' fits a narrow window');
+    if (process.env.TELLRY_NARROW_DIR) {
+      await (await settings.$('#export-quote')).screenshot({ path: join(process.env.TELLRY_NARROW_DIR, name + '.png') });
+    }
+    await settings.setViewport(before);
+  };
+  await checkWidth('edit-small');
+  if (process.env.TELLRY_EDIT_SHOT) {
+    await settings.setViewport({ width: 1150, height: 1040 });
+    await (await settings.$('#export-quote')).screenshot({ path: process.env.TELLRY_EDIT_SHOT });
+  }
+  await click(settings, '#edit-apply');
+  await quoted();
+  if (process.env.TELLRY_NO_AAC) await settings.evaluate(() => { window.AudioEncoder = undefined; });
+  await click(settings, '#book-m4b');
+  await settings.waitForSelector('#book-folder', { visible: true });
+  await click(settings, '#book-folder');
+  await settings.waitForFunction(() => !document.querySelector('#export-start').disabled);
+  await settings.type('#book-author', 'Zoë');
+  await settings.$eval('#book-art', async input => {
+    const cover = await (await fetch(chrome.runtime.getURL('icons/icon-128.png'))).blob();
+    const files = new DataTransfer();
+    files.items.add(new File([cover], 'cover.png', { type: 'image/png' }));
+    input.files = files.files;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    document.activeElement.blur();
+  });
+  await settings.waitForFunction(() => !document.querySelector('#export-start').disabled);
+  await checkWidth('book-small');
+  if (process.env.TELLRY_M4B_SHOT) {
+    await settings.setViewport({ width: 1150, height: 1250 });
+    await (await settings.$('#export-quote')).screenshot({ path: process.env.TELLRY_M4B_SHOT });
+  }
+  assert.equal(spokenTo(voice).length, afterBook);
+  if (process.env.TELLRY_NO_AAC) assert.match(await settings.$eval('#book-codec', el => el.textContent), /MP3 audio/);
+  assert.match(await runBook(), /Saved The river path.m4b with 2 chapters/);
+  const requested = spokenTo(voice).slice(afterBook).join(' ');
+  assert.match(requested, /The edited river.*A longer path.*cross the bridge/s);
+  assert.doesNotMatch(requested, /forest/);
+  const sample = await settings.evaluate(async () => {
+    const file = await (await (await window.showDirectoryPicker()).getFileHandle('The river path.m4b')).getFile();
+    return new Promise(resolve => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(',')[1]);
+      reader.readAsDataURL(file);
+    });
+  });
+  const data = Buffer.from(sample, 'base64');
+  assert.equal(data.toString('ascii', 4, 12), 'ftypM4B ');
+  for (const marker of ['moov', 'chap', 'chpl', 'covr', 'Chapter one', 'Chapter two', 'Zoë']) assert.ok(data.includes(marker));
+  if (process.env.TELLRY_M4B_SAMPLE) writeFileSync(process.env.TELLRY_M4B_SAMPLE, data);
+  if (await settings.$eval('#book-codec', el => el.textContent.startsWith('AAC audio'))) {
+    const length = await settings.evaluate(async b64 => {
+      const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+      return (await new OfflineAudioContext(1, 1, 48000).decodeAudioData(bytes.buffer)).duration;
+    }, sample);
+    assert.ok(length > 2, 'the saved AAC audiobook decodes through the second chapter');
+  }
+  console.log('Edited book saved with two chapters.', await settings.$eval('#book-codec', el => el.textContent));
+  await click(settings, '#export-notice-action');
+  await settings.waitForFunction(() => document.querySelector('#book-report').textContent.includes('already exists'));
+  assert.ok(await settings.$eval('#export-start', el => el.disabled));
+  await click(settings, '#export-dismiss');
+
   // --- This month's spending limit reached: a server marked Paid is sent nothing, and the limit is a
   // press away. The month's spending ($2 over a $1 limit) is written into storage, as smoke-spending does.
   await setVoice({ localServerProfiles: [desk('paid', 'paid')], activeLocalProfile: 'paid', budget: { monthlyLimit: 1, warnAt: 0.8, whenReached: 'stop' } });
@@ -444,6 +525,12 @@ try {
   assert.deepEqual([quote.agree, quote.start], ['I agree to pay <$0.01 for this file.', 'Make the MP3 (disabled)']);
   await click(settings, '#export-agree');
   assert.equal((await view()).start, 'Make the MP3', 'agreed: Make the MP3 can be pressed (and is not)');
+  await click(settings, '#export-edit');
+  await settings.type('#edit-text', 'Updated. ');
+  await click(settings, '#edit-apply');
+  const revised = await quoted();
+  assert.notEqual(revised.text, quote.text);
+  assert.equal(revised.start, 'Make the MP3 (disabled)', 'editing requires a fresh agreement');
   await click(settings, '#export-dismiss');
   assert.equal((await view()).name, null, 'the quote closed');
   await setVoice({ engine: 'openai', openai: { model: 'gpt-4o-mini-tts', voice: 'alloy' } });

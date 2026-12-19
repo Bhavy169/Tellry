@@ -1,4 +1,4 @@
-// The background's side of exporting as MP3: a quote first, then the export of exactly what was
+// The background's side of audio export, a quote first, then the export of exactly what was
 // quoted. Nothing is synthesized for a quote; an export starts only on the quote kept for it, once,
 // and only while the voice and the price are still the ones quoted.
 //
@@ -33,6 +33,7 @@
 // quote's id is the export's id, so a page that missed the reply can ask export-status.
 //
 // The parts it needs are passed in (see background.js), so the tests can check it without Chrome.
+import { exportText } from './export-text.js';
 import { chunkLimits, readingClips } from './chunks.js';
 import { applySpeechRulesToChunk } from './speech-rules.js';
 import { quoteExport, checkQuote, quoteTerms } from './export-quote.js';
@@ -151,7 +152,7 @@ export function createExportHandler({
     const fresh = priced(settings, texts, table);
     const revised = async (changed) => {
       checkStart();
-      const quote = await offer(changed, kept.clips, progress ? { progress } : {});
+      const quote = await offer(changed, kept.clips, progress ? { progress, ...(kept.aac && { aac: true }) } : {});
       if (attempt.cancelled) {
         await keep(null);
         throw exportError('cancelled', 'The export was cancelled.');
@@ -191,7 +192,8 @@ export function createExportHandler({
       const latest = priced(settings, texts, table);
       if (quoteTerms(latest) !== kept.terms) return revised(latest);
     }
-    const reply = await sendStart({ cmd: 'export-start', exportId: kept.id, clips: kept.clips, receipt, ...(progress && { progress }) });
+    const reply = await sendStart({ cmd: 'export-start', exportId: kept.id, clips: kept.clips, receipt,
+      ...(progress && { progress }), ...(kept.aac && { aac: true }) });
     // Only this explicit refusal guarantees that the player did no work. An unknown delivery
     // result must leave the quote consumed, even if the response was lost.
     if (reply?.code === 'busy' && !attempt.cancelled && now() < kept.expiresAt) await keep(kept);
@@ -203,7 +205,7 @@ export function createExportHandler({
       case 'export-quote': {
         // Reading the page can take a while; only keeping the quote waits its turn.
         let settings = await getSettings();
-        let clips, plan, identity;
+        let clips, plan, identity, preview;
         const chapters = [];
         if (Object.hasOwn(msg, 'remainderOf')) {
           if (typeof msg.remainderOf !== 'string' || !msg.remainderOf || msg.remainderOf.length > 128) {
@@ -219,18 +221,26 @@ export function createExportHandler({
         } else {
           // Give the reader's rules the full context, then group and price only what will be
           // spoken. Start and remainder quotes already have these clips, so never reapply rules.
-          const original = await sentencesFrom(msg);
+          let original = await sentencesFrom(msg);
           original.forEach((sentence, index) => {
             if (typeof sentence?.chapterTitle === 'string' && sentence.chapterTitle.trim()) {
               chapters.push({ index, title: sentence.chapterTitle.slice(0, 120) });
             }
           });
+          let offsets;
+          if (msg.preview || msg.edits) {
+            const copy = exportText(original, chapters, msg.edits);
+            original = copy.sentences;
+            offsets = copy.offsets;
+            if (msg.preview) preview = copy.preview;
+          }
+          const position = index => offsets?.get(index) ?? index;
           let start = 0, end = original.length;
           if (Object.hasOwn(msg, 'chapter')) {
             const selected = chapters.findIndex(item => item.index === msg.chapter?.index && item.title === msg.chapter?.title);
             if (selected < 0) throw exportError('chapter-changed', 'The chapters changed. Open Save as audio again.');
-            start = chapters[selected].index;
-            end = chapters[selected + 1]?.index ?? end;
+            start = position(chapters[selected].index);
+            end = position(chapters[selected + 1]?.index) ?? end;
           }
           const sentences = original.map((s) => ({ text: typeof s?.text === 'string' ? s.text : '', blockIndex: Number.isInteger(s?.blockIndex) ? s.blockIndex : 0,
               ...(typeof s?.speechLabel === 'string' && { speechLabel: s.speechLabel.slice(0, 182) }),
@@ -245,8 +255,11 @@ export function createExportHandler({
                 }
               }
             }
-            const list = msg.batch && chapters.length > 1 ? chapters : [{ index: start, title: msg.chapter?.title || 'Chapter 1' }];
-            const tracks = await bookClips(sentences, list, settings, !!msg.multilingual, languageStorage, end);
+            const list = msg.batch && chapters.length > 1 ? chapters : [{ index: msg.chapter?.index ?? 0, title: msg.chapter?.title || 'Chapter 1' }];
+            const ranges = list.map(c => ({ ...c, index: position(c.index) }));
+            const tracks = await bookClips(sentences, ranges, settings, !!msg.multilingual, languageStorage, end);
+            const indexes = new Map(ranges.map((range, i) => [range.index, list[i].index]));
+            for (const track of tracks) track.index = indexes.get(track.index);
             const table = await priceTable();
             const describe = async ({ clips, index, title }) => {
               const texts = clips.map(c => c.text);
@@ -274,8 +287,8 @@ export function createExportHandler({
             if (msg.batch) plan = await Promise.all(tracks.map(describe));
             if (msg.track && tracks.length) identity = await describe(tracks[0]);
             const quote = priced(settings, clips.map(c => c.text), table);
-            const book = msg.batch ? { batch: true } : identity?.progress ? { progress: identity.progress } : {};
-            return { quote: await serially(() => offer(quote, clips, book)), chapters, plan, identity };
+            const book = msg.batch ? { batch: true } : identity?.progress ? { progress: identity.progress, ...(msg.aac && { aac: true }) } : {};
+            return { quote: await serially(() => offer(quote, clips, book)), chapters, plan, identity, ...(preview && { preview }) };
           }
           const spoken = sentences.slice(start, end).map(({ blockIndex }, i) => ({
             text: applySpeechRulesToChunk(sentences, start + i, start + i, settings.speechRules), blockIndex,
@@ -283,7 +296,7 @@ export function createExportHandler({
           clips = readingClips(spoken, chunkLimits(settings)).map(({ text, newBlock }) => ({ text, newBlock }));
         }
         const quote = priced(settings, clips.map((clip) => clip.text), await priceTable());
-        return { quote: await serially(() => offer(quote, clips)), ...(chapters.length > 1 && { chapters }) };
+        return { quote: await serially(() => offer(quote, clips)), ...(preview && { preview }), ...(chapters.length > 1 && { chapters }) };
       }
       case 'export-start': {
         const id = msg.quoteId;

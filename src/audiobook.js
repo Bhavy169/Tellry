@@ -1,3 +1,4 @@
+import { bookName, openBookFile } from './m4b.js';
 import { BLOCK_PAUSE, EXPORT_KBPS } from './audio-export.js';
 import { CHARS_PER_MINUTE } from './export-quote.js';
 import { sameProgress, sampleBytesPerSecond } from './book-checkpoints.js';
@@ -63,17 +64,21 @@ async function inFolder(folder, metadata, track, n, total) {
 // only, but allow for re-encoding a whole chapter and repeating the cover.
 export async function reviewBook(plan, quote, folder, metadata) {
   const skipped = new Set(), uncertain = [];
+  if (metadata.m4b && folder) {
+    const name = bookName(metadata.title);
+    if ((await existing(folder, name))?.size) throw new Error(name + ' already exists. Change the title or choose another folder.');
+  }
   let saved = 0, clips = 0, characters = 0, billed = 0, output = 0, temporary = 0;
   let recordedMs = 0, recordedSeconds = 0, stored = 0;
   let usd = { low: 0, likely: 0, high: 0 };
   for (const [i, track] of plan.entries()) {
-    if (folder && await inFolder(folder, metadata, track, i + 1, plan.length)) {
+    if (!metadata.m4b && folder && await inFolder(folder, metadata, track, i + 1, plan.length)) {
       skipped.add(i);
       continue;
     }
     const { progress, remaining } = track;
     if (progress.damaged) throw new Error('Saved progress for chapter ' + (i + 1) +
-      ' is damaged. Choose a folder with the finished chapter or check any charges before deleting that chapter’s progress.');
+      ' is damaged. Check any charges before deleting that chapter’s progress.');
     if (progress.pending) uncertain.push(`chapter ${i + 1}, clip ${progress.saved + 1}`);
     saved += progress.saved;
     clips += progress.total - progress.saved;
@@ -86,9 +91,16 @@ export async function reviewBook(plan, quote, folder, metadata) {
     recordedSeconds += seconds;
     stored += progress.bytes;
     const newSeconds = remaining.characters * 60 / CHARS_PER_MINUTE;
-    const mp3 = Math.ceil((seconds + newSeconds + progress.total * BLOCK_PAUSE) * EXPORT_KBPS * 125) + 1024;
-    output += mp3 + tags(metadata, track, i + 1, plan.length, mp3).size;
-    temporary = Math.max(temporary, mp3 + newSeconds * sampleBytesPerSecond);
+    const kbps = metadata.aac ? 96 : EXPORT_KBPS;
+    const encoded = Math.ceil((seconds + newSeconds + progress.total * BLOCK_PAUSE) * kbps * 125) + 1024;
+    output += encoded + (metadata.m4b ? 0 : tags(metadata, track, i + 1, plan.length, encoded).size);
+    const samples = newSeconds * sampleBytesPerSecond;
+    // A single book keeps all its checkpoints until the last write succeeds.
+    temporary = metadata.m4b ? temporary + samples : Math.max(temporary, encoded + samples);
+  }
+  if (metadata.m4b) {
+    output += Math.ceil(output * 0.02) + (metadata.cover?.size ?? 0) + 4096;
+    temporary += output;
   }
   const measured = recordedSeconds > 0 && recordedMs > 0;
   const seconds = characters * 60 / CHARS_PER_MINUTE * (measured ? recordedMs / 1000 / recordedSeconds : 1);
@@ -99,7 +111,15 @@ export async function reviewBook(plan, quote, folder, metadata) {
 
 // Recheck each decision after approval. A missing file or checkpoint may
 // increase the approved cost, so never fall back to synthesizing it.
-export async function makeBook({ folder, metadata, plan, source, client, signal, report, review, retry = false }) {
+export async function makeBook(job) {
+  const { folder, metadata, signal } = job;
+  if (!metadata.m4b) return writeChapters(job);
+  const book = await openBookFile(folder, metadata, signal);
+  try { return await writeChapters(job, book); }
+  catch (error) { await book.abort(); throw error; }
+}
+
+async function writeChapters({ folder, metadata, plan, source, client, signal, report, review, retry = false }, book) {
   const check = () => signal.throwIfAborted();
   const total = plan.length;
   let skipped = 0, cleanupPending = false;
@@ -110,7 +130,7 @@ export async function makeBook({ folder, metadata, plan, source, client, signal,
     check();
     const track = plan[i], n = i + 1;
     const name = trackName(track, n, total);
-    if (await inFolder(folder, metadata, track, n, total)) {
+    if (!book && await inFolder(folder, metadata, track, n, total)) {
       if (track.progress && track.progress.saved === track.progress.total) await commit(track);
       skipped++;
       continue;
@@ -121,6 +141,7 @@ export async function makeBook({ folder, metadata, plan, source, client, signal,
     check();
     const { quote, identity, message } = await client.quote({
       tabId: source.tabId, track: true, multilingual: source.multilingual,
+      ...(source.edits && { edits: source.edits }), ...(metadata.aac && { aac: true }),
       ...(source.hasChapters && { chapter: { index: track.index, title: track.title } }),
     });
     if (!quote?.supported || identity?.fingerprint !== track.fingerprint || identity.terms !== track.terms ||
@@ -149,6 +170,10 @@ export async function makeBook({ folder, metadata, plan, source, client, signal,
       if (!response.ok) throw new Error('The temporary audio is unavailable.');
       const audio = await response.blob();
       if (!audio.size || audio.size !== result.file.bytes) throw new Error('Incomplete audio. Try the chapter again.');
+      if (book) {
+        await book.append(track.title, audio);
+        continue;
+      }
       const handle = await folder.getFileHandle(name, { create: true });
       const writer = await handle.createWritable({ mode: 'exclusive' });
       try {
@@ -163,9 +188,15 @@ export async function makeBook({ folder, metadata, plan, source, client, signal,
       await commit(track);
     } finally {
       signal.removeEventListener('abort', cancel);
-      // Release the disposable MP3 separately from resumable audio.
+      // Release the temporary encoded chapter separately from resumable audio.
       if (!(await client.release(quote.id).catch(() => null))?.ok) cleanupPending = true;
     }
+  }
+  if (book) {
+    report('Saving chapter markers and book details…');
+    const name = await book.finish();
+    for (const track of plan) await commit(track);
+    return { name, saved: total, skipped, cleanupPending };
   }
   return { saved: total - skipped, skipped, cleanupPending };
 }

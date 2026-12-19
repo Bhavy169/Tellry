@@ -28,7 +28,7 @@ const destinations = [
   ['display', 'Reading ruler', 'band follow line dim', '[data-key="display.ruler"]'],
   ['display', 'Appearance', 'accent colour color theme text font sentence paragraph'],
   ['queue', 'Reading queue', 'next page playlist'],
-  ['export', 'Save as audio', 'download mp3 export quote audiobook chapters cover author multilingual'],
+  ['export', 'Save as audio', 'download mp3 m4b export quote audiobook chapters cover author multilingual preview edit text'],
   ['keys', 'API keys', 'credentials passphrase idle lock unlock session vault'],
   ['shortcuts', 'Shortcuts and help', 'updates keys keyboard remap playback shortcuts support feedback'],
   ['usage', 'Usage and spending limit', 'budget cost price stop statistics csv monthly'],

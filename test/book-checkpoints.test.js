@@ -55,14 +55,14 @@ function profile() {
 const metadata = { title: 'Local title', author: 'Author' };
 const texts = ['One secret.', 'Two 🌟.', 'Three.'];
 const source = { tabId: 7 };
-function restart(profile, { fail, encoderFails, locked, voice = 'sarah', sentences = texts, rate = 1 } = {}) {
+function restart(profile, { fail, encoderFails, locked, voice = 'sarah', sentences = texts, rate = 1, frame = new Blob(['mp3']) } = {}) {
   const checkpoints = bookCheckpoints(profile);
   const asked = [], encoded = [], data = {};
   const runner = createExportRunner({
     checkpoints, folder: Promise.resolve({}), removeFile: async () => {},
     createSink: async () => ({
       name: 'test', write: async () => {}, discard: async () => {},
-      close: async () => ({ file: new Blob(['mp3']), bytes: 3 }),
+      close: async () => ({ file: frame, bytes: frame.size }),
     }),
     getClip: async (job, text, signal, choice, mark) => {
       await mark();
@@ -104,6 +104,37 @@ function restart(profile, { fail, encoderFails, locked, voice = 'sarah', sentenc
   };
   return { checkpoints, asked, encoded, handle, batch, client };
 }
+
+test('M4B keeps all chapters after a failed final write and retries with zero new speech', async () => {
+  const disk = profile(), folder = directory();
+  const samples = new Uint8Array(192);
+  samples.set([255, 243, 132, 196]);
+  const options = { frame: new Blob([samples]), sentences: [{ text: 'First.', chapterTitle: 'First' }, { text: 'Last.', chapterTitle: 'Last' }] };
+  const details = { ...metadata, m4b: true };
+  const job = async app => {
+    const { plan, quote } = await app.client.quote({ ...source, batch: true });
+    const review = await reviewBook(plan, quote, folder, details);
+    return { plan, review, metadata: details, source: { ...source, hasChapters: true }, folder, client: app.client,
+      signal: new AbortController().signal, report() {} };
+  };
+  const first = restart(disk, options);
+  const handle = await folder.getFileHandle('Local title.m4b', { create: true });
+  const open = handle.createWritable;
+  handle.createWritable = async () => ({ ...await open(), async close() { throw new Error('Disk full'); } });
+  await assert.rejects(makeBook(await job(first)), /Disk full/);
+  assert.deepEqual(first.asked, ['First.', 'Last.']);
+  assert.equal(handle.file.size, 0);
+  handle.createWritable = open;
+  const second = restart(disk, { ...options, locked: true });
+  const retry = await job(second);
+  assert.equal(retry.review.saved, 2);
+  assert.equal(retry.review.quote.clips, 0);
+  assert.equal((await makeBook(retry)).saved, 2);
+  assert.deepEqual(second.asked, []);
+  assert.match(await handle.file.slice(0, 12).text(), /ftypM4B /);
+  for (const track of retry.plan) assert.equal((await second.checkpoints.inspect(track.progress.key, 1)).saved, 0);
+  await assert.rejects(job(second), /already exists/);
+});
 
 test('restart after lost reply: quote just the rest, require fresh retry consent and replay the saved PCM', async () => {
   const disk = profile(), folder = directory();

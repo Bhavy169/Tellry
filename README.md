@@ -35,17 +35,27 @@ with no account and no server. It also supports Kindle Online Reader.
   </tr>
 </table>
 
-## Preview in the fork (4.6.0)
+## Preview in the fork (4.7.0)
 
 These changes are in the source build. Check the installed version before following these steps.
 
+### Edit before exporting
+
+Choose **Save as audio** in the popup, then **Preview and edit text**. Remove unwanted text or insert paragraph breaks. For a book, switch between chapters as you edit. The preview shows the extracted text before pronunciation rules. Chapter markers keep their original names. **Apply and update cost** recalculates the quote and clears any previous cost agreement.
+
+The draft lives in the open export. It leaves the source untouched. Keep a copy before closing the export if you plan to resume later. When you start, a cloud voice or your own speech server receives the text to speak, including your edits.
+
+![Chapter text editor for audio export](docs/export-editor.png)
+
 ### Make an audiobook
 
-Open a document and choose **Save as audio** in the popup. Select **Make a numbered MP3 for each chapter**, enter the book title and author, and optionally pick a JPEG or PNG cover up to 2 MB. Choose a dedicated writable folder. A short document without chapters produces one track. Review the whole-book estimate, confirm any charges and press **Make audiobook**. Keep both tabs open.
+Open a document and choose **Save as audio** in the popup. Select **Numbered MP3s, one per chapter** or **One M4B audiobook with chapter markers**, enter the book title and author, and optionally pick a JPEG or PNG cover up to 2 MB. Choose a dedicated writable folder. A short document without chapters produces one track. Review the whole-book estimate, confirm any charges and press **Make audiobook**. Keep both tabs open.
 
-To resume, open the same source and choose the same folder, voice and metadata again. Tellry checks each track’s tags and length, skips matching tracks and stops on a conflicting nonempty file. It cannot detect every kind of audio corruption. For an unfinished chapter, Tellry reuses matching encrypted clips in this Chrome profile. Reopen the same source after a restart and choose the same folder again. Review the remaining price, time and space. A request interrupted before its audio was saved may already have been billed. Retrying it requires confirmation. Progress expires after seven inactive days. If a chapter’s temporary audio is damaged, choose **Delete progress for one chapter** after checking any charges. **Delete all audiobook progress** clears saved clips and retry warnings without deleting your MP3s. Choose **Switch languages locally** to use your Kitten Mini preferences for this export independently of playback.
+An M4B uses the book title as its filename. Tellry prefers AAC. If your browser lacks an AAC encoder, it offers MP3 audio inside the M4B, which some players cannot read. Choose numbered MP3s if your player needs them. An M4B needs enough space to keep the encrypted clips for the whole book until the final file is saved. An interruption can leave an empty file that Tellry can reuse. Choose another title or folder if a nonempty M4B already exists.
 
-![Audiobook export with author, cover and a free quote](docs/audiobook.png)
+To resume, open the same source, repeat any edits and choose the same folder, voice and metadata again. For numbered MP3s Tellry checks each track’s tags and length, skips matching tracks and stops on a conflicting nonempty file. It cannot detect every kind of audio corruption. For an unfinished chapter, Tellry reuses matching encrypted clips in this Chrome profile. Reopen the same source after a restart and choose the same folder again. Review the remaining price, time and space. A request interrupted before its audio was saved may already have been billed. Retrying it requires confirmation. Progress expires after seven inactive days. If a chapter’s temporary audio is damaged, choose **Delete progress for one chapter** after checking any charges. **Delete all audiobook progress** clears saved clips and retry warnings without deleting your finished files. Choose **Switch languages locally** to use your Kitten Mini preferences for this export independently of playback.
+
+![Single M4B export with author, cover and a free quote](docs/audiobook.png)
 
 ### Personalise listening
 
@@ -159,7 +169,7 @@ a small Piper voice needs about as much as Kokoro. Kokoro and Supertonic use Web
 - **Reader view.** Focus mode keeps the text and playback controls in view. Escape brings the toolbar back. When a document has no language tag, Tellry asks Chrome to identify the language from a short sample. A matching downloaded voice can be set as the default with one click.
 - **PDF layout.** For PDFs with text, review the column order and skip repeated margins, small-print footnotes, bracketed citations or a reference section. These are estimates. Use Restore original if text goes missing. Applying changes stops playback and rebuilds the text for this view. Scans and very large layouts may have no layout controls.
 
-- **Multilingual reading.** In Settings → Reading, enable switching and save a Kitten TTS 2 Mini voice and pronunciation dictionary per language. Tellry follows paragraph language tags, then checks the text locally and falls back to the document language for uncertain results. Unsupported languages use English. This mode overrides your usual playback voice and document voice, with no external speech fallback. Downloads can occur on first use unless Strict offline is enabled. Separate chat speakers and automatic replies keep their usual behaviour. MP3 export has its own multilingual switch.
+- **Multilingual reading.** In Settings → Reading, enable switching and save a Kitten TTS 2 Mini voice and pronunciation dictionary per language. Tellry follows paragraph language tags, then checks the text locally and falls back to the document language for uncertain results. Unsupported languages use English. This mode overrides your usual playback voice and document voice, with no external speech fallback. Downloads can occur on first use unless Strict offline is enabled. Separate chat speakers and automatic replies keep their usual behaviour. Audio export has its own multilingual switch.
 - **Article content.** In Settings → Reading, tell Tellry to speak row and column labels for simple HTML tables, skip marked footnotes and references, or skip repeated headings after the first occurrence. You can also include code blocks and readable formula text. These choices affect automatic web article reading, Reader view imports and page exports. Chat and PDF controls remain separate.
 - **Long readings.** Tellry recognises standalone chapter labels as well as headings. Long text without headings is split into roughly ten-minute parts at paragraph breaks. The side panel estimates time left in the chapter and document. In Save as audio, choose one chapter for a fresh quote and a numbered MP3. You can enable a five-second rewind when reopening a saved reading. System voices resume at a sentence boundary.
 - **Document preferences.** In Reader view, save a voice, speed and pronunciation rules just for that document. These choices stay on this device and apply to playback in Reader view. Save as audio uses your regular voice and rules.
@@ -304,7 +314,7 @@ to keep Tellry loaded: it only works while developer mode is on.
 
 ## Privacy
 
-- **Speech.** In-browser voices generate speech locally. Cloud providers, online system voices and custom servers receive the text they speak, including chats, emails, document text and OCR results. OpenRouter also forwards text to the model provider. This applies to speech prepared ahead of playback, queued pages, site-specific voices, backups and supported MP3 exports. For sensitive text, check your site and backup choices as well as your main voice.
+- **Speech.** In-browser voices generate speech locally. Cloud providers, online system voices and custom servers receive the text they speak, including chats, emails, document text and OCR results. OpenRouter also forwards text to the model provider. This applies to speech prepared ahead of playback, queued pages, site-specific voices, backups and supported audio exports. For sensitive text, check your site and backup choices as well as your main voice.
 - **Voice previews.** Tellry uses a fixed phrase or a recording. Free previews can still make network requests, including system voices Chrome marks “online”, ElevenLabs sample recordings and servers marked free. Tellry fetches sample recordings without your API key.
 - **API keys.** In Settings, **Keep API keys** lets you remember keys on this device, keep them for the browser session, or protect them with a passphrase. Remember mode encrypts the keys with a device key held by the extension. Anyone using the same unlocked Chrome profile can use a remembered voice. Passphrase mode requires the passphrase after a browser restart. For a forgotten passphrase, reset the vault and re-enter your provider and saved-server keys. Tellry uses each key only with its provider or server, including for authenticated voice lists, tests and speech requests.
 - **OCR and documents.** Tellry captures the visible tab for Kindle, image and screen-region OCR. It also recognises scanned PDFs and can use Google Docs canvas images for highlighting. Images stay on the device and are discarded after recognition. Reader view parses local files and pasted text locally. Web PDFs are fetched from the host site with its cookies. Tellry requests the open Google Doc’s plain text using the account signed in on that tab.
