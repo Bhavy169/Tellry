@@ -27,6 +27,12 @@ try {
   await until(() => spoken().length === 2, 'second clip');
   await app.close();
   await open();
+  const original = sentences.map(s => s.text).join('\n\n');
+  const edited = await send({ type: 'export-quote', track: true, sentences,
+    edits: [{ index: 0, title: 'Entire document', original, text: original + '\n\nA new ending.' }] });
+  assert.ok(edited.identity.progress.related, 'editing a later paragraph keeps the interrupted request warning');
+  assert.equal((await start(edited)).code, 'charge-uncertain');
+  assert.equal(spoken().length, 2);
   const second = await quote();
   const { saved, total, pending } = second.identity.progress;
   assert.equal(saved, 1);

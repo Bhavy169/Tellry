@@ -55,14 +55,26 @@ test('batch identity, per-chapter recheck and speech use the same edited text', 
 async function output(aac = false) {
   const parts = [];
   const handle = {
-    getFile: async () => new Blob(parts),
-    createWritable: async () => ({ write: part => parts.push(part), abort() {}, close() {} }),
+    file: new Blob(),
+    getFile: async () => handle.file,
+    createWritable: async () => ({ write: part => parts.push(part), async abort() {}, close() { handle.file = new Blob(parts); } }),
   };
   const writer = await openBookFile({ getFileHandle: async () => handle },
     { title: 'A / book', author: 'Zoë', aac, cover: new Blob(['cover'], { type: 'image/png' }) },
     new AbortController().signal);
-  return { writer, read: async () => Buffer.from(await new Blob(parts).arrayBuffer()) };
+  return { writer, handle, read: async () => Buffer.from(await handle.file.arrayBuffer()) };
 }
+
+test('M4B refuses to replace a destination changed during generation', async () => {
+  const { writer, handle } = await output();
+  const frame = new Uint8Array(192);
+  frame.set([255, 243, 132, 196]);
+  await writer.append('Chapter', new Blob([frame]));
+  handle.file = new Blob(['Another book']);
+  await assert.rejects(writer.finish(), /changed during export/);
+  await writer.abort();
+  assert.equal(await handle.file.text(), 'Another book');
+});
 
 test('M4B carries chapter samples, Nero timestamps, art and unmodified MP3 frames', async () => {
   const { writer, read } = await output();

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
 import { documentPreferences } from '../src/document-preferences.js';
+import { isSealed, openReading } from '../src/reading-crypto.js';
 import { currentChoices, documentVoice, resolveDocumentSpeech } from '../src/document-speech.js';
 import { localDocId, readerDocId } from '../src/reader-doc.js';
 import { applySpeechRules } from '../src/speech-rules.js';
@@ -25,7 +26,14 @@ test('encrypted preferences bind to the document and omit credentials', async ()
   const choices = currentChoices(source);
   choices.voice.options.apiKey = 'never-store';
   await page.save(choices);
-  assert.doesNotMatch(JSON.stringify(local.data), /private|SQL|sequel|openai|never-store/);
+  // Random Base64 can contain short words like SQL. Check the entire storage
+  // shape, then inspect the payload before load() can filter credentials.
+  const key = 'documentSpeech:page:' + doc.id;
+  assert.deepEqual(Object.keys(local.data), [key]);
+  const record = local.data[key];
+  assert.ok(isSealed(record));
+  assert.deepEqual(Object.keys(record).sort(), ['ciphertext', 'format', 'iv']);
+  assert.deepEqual(await openReading(key, record), currentChoices(source));
   const restored = await documentPreferences(local, { url, id: await readerDocId(url + '#part') }).load();
   assert.deepEqual(restored, currentChoices(source));
   assert.doesNotMatch(JSON.stringify(restored), /never-store/);

@@ -129,6 +129,12 @@ export async function openBookFile(folder, metadata, signal) {
       await write(box('mdat', ...chapters.map(c => new Blob([u16(c.label.length), c.label]))));
       const index = movie(metadata, chapters, rate, step, duration, offset);
       await write(index);
+      // A book may take hours. An external writer can change the destination
+      // despite the browser's exclusive stream. Check again before swapping.
+      const current = await folder.getFileHandle(name);
+      if ((handle.isSameEntry && !await handle.isSameEntry(current)) || (await current.getFile()).size) {
+        throw new Error(name + ' changed during export. Choose another name or folder.');
+      }
       signal.throwIfAborted();
       await writer.close();
       const file = await handle.getFile();

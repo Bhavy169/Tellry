@@ -35,6 +35,18 @@ test('spanning cells do not acquire a guessed header', t => {
   assert.ok(blocks.every(b => !b.speechLabel));
 });
 
+test('lessons keep inline code, visible values and transcripts without control text or hidden answers', t => {
+  const html = '<p>Call <code>run()</code> now.</p><code style="display:block">Example.</code>' +
+    '<div style="content-visibility:hidden">Answer.</div><div style="opacity:0"><p>Duplicate.</p></div>' +
+    '<video>Fallback.</video><div role="button">Play</div><span role="slider">0:00</span>' +
+    '<p style="opacity:.5">Transcript.</p><table><tr><th>Size<span style="opacity:0">Sort</span></th></tr>' +
+    '<tr><td>Small.</td></tr></table>';
+  const { blocks } = article(t, html, { tableLabels: true });
+  assert.deepEqual(blocks.map(b => b.text), ['Call run() now.', 'Transcript.', 'Size', 'Small.']);
+  assert.equal(blocks.at(-1).speechLabel, 'Size');
+  assert.ok(article(t, html, { readCodeBlocks: true }).blocks.some(b => b.text === 'Example.'));
+});
+
 test('filters keep ordinary prose and only suppress repeated headings, marked notes and formulas', t => {
   const html = '<h2>Journal</h2><p>Journal</p>'.repeat(3) +
     '<p>Read this.</p><pre>Example code.</pre><div class="katex">Formula</div>' +

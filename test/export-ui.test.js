@@ -133,6 +133,71 @@ test('the draft blocks Start, survives quote expiry and stays out of file histor
   assert.doesNotMatch(JSON.stringify(p.stored), /Private source|Only the edit/);
 });
 
+async function editDraft(p, value) {
+  await p.press('#export-edit');
+  const field = p.$('#edit-text');
+  field.value = value;
+  field.dispatchEvent(new p.window.Event('input'));
+}
+
+test('a closed source, a new popup and a remainder request cannot erase an open draft', async () => {
+  let closed = false;
+  const fake = fakeClient({
+    quotes: [{ quote: FREE, preview: [{ index: 0, title: 'Entire document', text: 'First page.' }] }],
+    statuses: { cut: { id: 'cut', state: 'stopped', code: 'cancelled', completed: 0, total: 2, remainder: true } },
+  });
+  const p = await page({ fake, files: [{ id: 'cut', title: 'Other', part: 1 }], request: { tabId: 5 },
+    tabs: { get: async () => closed ? null : { id: 5, title: 'Lesson' } } });
+  await editDraft(p, 'Keep this change.');
+  for (const fn of p.storageListeners) fn({ [EXPORT_REQUEST_KEY]: { newValue: { tabId: 6, title: 'Another' } } }, 'session');
+  await p.settle();
+  p.rowButton(0, 'Quote it again').click();
+  await p.settle();
+  assert.equal(p.$('#edit-text').value, 'Keep this change.');
+  assert.equal(p.view().name, 'Lesson');
+  closed = true;
+  await p.press('#edit-apply');
+  assert.match(p.view().problem, /available to copy/);
+  assert.equal(p.view().start, null);
+  await p.press('#export-edit');
+  assert.equal(p.$('#edit-text').value, 'Keep this change.');
+  assert.equal(fake.calls.filter(([action]) => action === 'quote').length, 1);
+  assert.doesNotMatch(JSON.stringify(p.stored), /Keep this change/);
+});
+
+test('a change in an untouched chapter invalidates Apply and leaves the full draft available', async () => {
+  const preview = [{ index: 0, title: 'Start', text: 'First.' }, { index: 1, title: 'End', text: 'Last.' }];
+  const fake = fakeClient({ quotes: [{ quote: FREE, preview },
+    { quote: quoteOf({ id: 'changed' }), preview: [preview[0], { ...preview[1], text: 'Else.' }] }] });
+  const p = await page({ fake, request: { tabId: 5 } });
+  await editDraft(p, 'Keep this.');
+  await p.press('#edit-apply');
+  assert.match(p.view().problem, /page changed/);
+  assert.deepEqual(fake.calls.at(-1), ['dismiss', 'changed']);
+  assert.equal(p.view().start, null);
+  await p.press('#export-edit');
+  assert.equal(p.$('#edit-text').value, 'Keep this.');
+  p.$('#edit-chapter').selectedIndex = 1;
+  p.$('#edit-chapter').dispatchEvent(new p.window.Event('change'));
+  assert.equal(p.$('#edit-text').value, 'Last.');
+});
+
+test('resetting edits keeps a single chapter selected', async () => {
+  const chapters = [{ index: 0, title: 'Start' }, { index: 1, title: 'End' }];
+  const preview = chapters.map(c => ({ ...c, text: c.title + '.' }));
+  const fake = fakeClient({ quotes: Array.from({ length: 4 }, () => ({ quote: FREE, chapters, preview })) });
+  const p = await page({ fake, request: { tabId: 5 } });
+  p.$('#export-chapter').value = '1';
+  p.$('#export-chapter').dispatchEvent(new p.window.Event('change'));
+  await p.settle();
+  await editDraft(p, 'New ending.');
+  await p.press('#edit-apply');
+  await p.press('#edit-reset');
+  assert.deepEqual(fake.calls.at(-1)[1].chapter, chapters[1]);
+  assert.deepEqual(fake.calls.at(-1)[1].edits, []);
+  assert.equal(p.$('#export-chapter').value, '1');
+});
+
 test('money, lengths and file names, in words', () => {
   assert.deepEqual([money(0), money(0.0016), money(0.009), money(0.6), money(1234.5)], ['$0.00', '<$0.01', '<$0.01', '$0.60', '$1,234.50']);
   assert.equal(lengthWords({ low: 0.86, likely: 1, high: 1.2 }), 'About 1 minute');

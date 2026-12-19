@@ -13,6 +13,20 @@ function positive(value) {
   return Number.isSafeInteger(n) && n > 0 ? n : 0;
 }
 
+// Use the same text as playback. Reading the entire heading's textContent
+// would put hidden answers and skipped controls back into filenames and tags.
+function headingLabel(marker, sentences, index) {
+  let text = '';
+  for (let i = index; i < sentences.length && text.length <= 120; i++) {
+    const sentence = sentences[i];
+    const node = sentence.range?.startContainer ?? sentence.el;
+    if (i !== index && (!node || !marker.contains?.(node))) break;
+    const part = sentence.text ?? sentence.range?.toString();
+    if (part) text += (text ? ' ' : '') + part;
+  }
+  return label(text);
+}
+
 /** Sorted chapter starts in the supplied full sentence array, or [] for unstructured text. */
 export function chaptersOf(sentences) {
   const chapters = [];
@@ -31,7 +45,7 @@ export function chaptersOf(sentences) {
     previous = el;
     const marker = el.closest?.(MARKERS) ?? el;
     if (marker.dataset?.tellryTitle !== undefined) {
-      if (!index) openingTitle = label(marker.textContent);
+      if (!index) openingTitle = headingLabel(marker, sentences, index);
       continue;
     }
     const nextPage = positive(marker.dataset?.tellryPage);
@@ -43,7 +57,7 @@ export function chaptersOf(sentences) {
     chapter = nextChapter;
     if (/^h[1-6]$/i.test(marker.tagName) && !headings.has(marker)) {
       headings.add(marker);
-      title = label(marker.textContent) || title || label(sentence.text);
+      title = headingLabel(marker, sentences, index) || title;
     }
     // Prefer standalone chapter labels to page numbers in scanned books.
     // Never infer a heading from a sentence inside a paragraph.

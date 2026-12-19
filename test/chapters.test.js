@@ -31,6 +31,12 @@ test('all six heading levels are retained and labels are bounded', () => {
   assert.ok(chapters.every(c => c.title.length <= 120));
 });
 
+test('chapter labels use only the readable portions of a heading', () => {
+  article.innerHTML = '<h2>Steps<span hidden>Answer</span>. <em>Next.</em><button>Copy</button></h2><p>Body.</p>' +
+    '<h2>Summary<span aria-hidden="true">#</span></h2>';
+  assert.deepEqual(chaptersOf(sentences()), [{ index: 0, title: 'Steps. Next.' }, { index: 3, title: 'Summary' }]);
+});
+
 function reader(blocks, title = '') {
   renderDoc(readerDocOf({ id: 'a'.repeat(32), blocks, title }), article);
   return chaptersOf(sentences());

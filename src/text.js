@@ -187,16 +187,21 @@ function isElementVisible(el) {
   if (isClosedModal(el)) return false;
   const win = el.ownerDocument?.defaultView;
   if (el.checkVisibility) {
-    if (!el.checkVisibility({ visibilityProperty: true })) {
+    if (!el.checkVisibility({ visibilityProperty: true, checkOpacity: true })) {
       return win?.getComputedStyle(el).display === 'contents';
     }
     return true;
   }
   if (win) {
     const style = win.getComputedStyle(el);
-    if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return false;
+    if (hiddenStyle(style)) return false;
   }
   return true;
+}
+
+function hiddenStyle(style) {
+  return style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse'
+    || style.opacity === '0' || style.contentVisibility === 'hidden';
 }
 
 const isShown = (el) => {
@@ -310,6 +315,8 @@ export function isBoilerplateElement(el) {
   if (isCookieBanner(el)) return true;
   if (BOILERPLATE_PROTECTED_TAGS.has(el.tagName.toUpperCase())) return false;
   if (looksLikeArticleProse(el)) return false;
+  // Custom media controls often use ARIA instead of native buttons and inputs.
+  if (['button', 'slider'].includes(el.getAttribute('role'))) return true;
   if (el.matches?.(DOCS_CHROME_SELECTOR)) return true;
 
   const tokens = attrTokens(el);
@@ -516,14 +523,14 @@ function isSkipped(el, cache, options = {}) {
       const win = el.ownerDocument?.defaultView;
       // A display: contents element has no box, so checkVisibility() reports it hidden even though its
       // children show (ChatGPT wraps the whole conversation in one). Its children are checked instead.
-      if (el.checkVisibility) {
-        if (!el.checkVisibility({ visibilityProperty: true })
-          && win?.getComputedStyle(el).display !== 'contents') skip = true;
-      } else if (win) {
-        const style = win.getComputedStyle(el);
-        if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') skip = true;
-      }
-      if (!skip && options.skipClipped && win && isVisuallyHidden(win.getComputedStyle(el))) skip = true;
+      const blockCode = tag === 'CODE' && options.skipBoilerplate && !options.includeCode;
+      const style = win && (!el.checkVisibility || options.skipClipped || blockCode) && win.getComputedStyle(el);
+      if (el.checkVisibility && !el.checkVisibility({ visibilityProperty: true, checkOpacity: true })
+        && (style || win?.getComputedStyle(el))?.display !== 'contents') skip = true;
+      // Chrome can report the box of a content-visibility:hidden element as
+      // visible even though its direct text children are never painted.
+      if (style && (hiddenStyle(style) || (options.skipClipped && isVisuallyHidden(style)))) skip = true;
+      if (blockCode && /^(block|grid|flex|flow-root)$/.test(style?.display)) skip = true;
     }
   }
   cache.set(el, skip);
