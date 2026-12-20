@@ -469,12 +469,42 @@
               <button type="button" id="export-edit" class="link-button" aria-controls="edit-panel" aria-expanded="false">Preview and edit text</button>
               <div id="edit-panel" hidden>
                 <label id="edit-scope" hidden>Chapter to edit <select id="edit-chapter" data-native></select></label>
-                <label for="edit-text">Text before pronunciation rules</label>
-                <textarea id="edit-text" rows="8" dir="auto" maxlength="2000000" autocomplete="off" spellcheck="false" aria-describedby="edit-help"></textarea>
-                <p class="note" id="edit-help">Use a new line for a paragraph. Edits apply only to this export and disappear when you close it. Keep a copy if you need to resume later.</p>
-                <div class="button-row">
-                  <button id="edit-apply" class="secondary" type="button">Apply and update cost</button>
+                <div class="edit-tools">
+                  <button type="button" class="secondary" id="edit-undo" aria-keyshortcuts="Control+z Meta+z">Undo</button>
+                  <button type="button" class="secondary" id="edit-redo" aria-keyshortcuts="Control+Shift+z Meta+Shift+z Control+y">Redo</button>
+                  <button type="button" class="secondary" id="edit-find" aria-expanded="false" aria-controls="edit-search">Find and replace</button>
+                </div>
+                <div id="edit-search" hidden>
+                  <div class="edit-fields">
+                    <label>Find<input type="text" id="edit-query" maxlength="4096" autocomplete="off" spellcheck="false" dir="auto"></label>
+                    <label>Replace with<input type="text" id="edit-replacement" maxlength="8192" autocomplete="off" spellcheck="false" dir="auto"></label>
+                  </div>
+                  <div class="edit-tools">
+                    <label id="edit-all-label"><input type="checkbox" id="edit-all" checked> All chapters</label>
+                    <label><input type="checkbox" id="edit-case"> Match case</label>
+                    <span class="note" role="status" id="edit-count"></span>
+                  </div>
+                  <div class="edit-tools">
+                    <button type="button" class="secondary" id="edit-prev">Previous</button>
+                    <button type="button" class="secondary" id="edit-next">Next</button>
+                    <button type="button" class="secondary" id="edit-replace">Replace</button>
+                    <button type="button" class="secondary" id="edit-replace-all">Replace all</button>
+                  </div>
+                </div>
+                <div class="edit-caption">
+                  <label for="edit-text">Text before pronunciation rules</label>
                   <button id="edit-restore" class="link-button" type="button">Restore original</button>
+                </div>
+                <textarea id="edit-text" rows="8" dir="auto" maxlength="2000000" autocomplete="off" spellcheck="false" aria-describedby="edit-help"></textarea>
+                <p class="note" id="edit-help">Start each paragraph on a new line. Only saved drafts survive closing this export.</p>
+                <div class="edit-tools edit-storage">
+                  <button id="edit-save" class="secondary" type="button" aria-keyshortcuts="Control+s Meta+s" disabled>Save draft</button>
+                  <button id="edit-load" class="secondary" type="button" hidden>Load draft</button>
+                  <span class="note">Encrypted on this device</span>
+                </div>
+                <p id="edit-status" class="note" role="status"></p>
+                <div class="button-row">
+                  <button id="edit-apply" class="primary" type="button">Apply and update cost</button>
                   <button id="edit-cancel" class="link-button" type="button">Cancel</button>
                 </div>
               </div>
@@ -526,6 +556,12 @@
           <p class="note export-none" id="export-none">No files yet.</p>
           <h3 class="export-files-title" id="export-files-title" hidden>Files</h3>
           <ul class="export-files" id="export-files" aria-labelledby="export-files-title"></ul>
+          <details id="saved-drafts">
+            <summary>Saved drafts on this device</summary>
+            <p class="note">Reopen the same text and chapter selection in Save as audio and choose Load draft in the editor. If the source changed, you can still copy the edits here. Drafts stay until you delete them or clear Tellry’s data.</p>
+            <div id="draft-list"></div>
+            <p class="note" role="status" id="draft-status"></p>
+          </details>
           <div>
             <details id="book-chapters-clear" hidden>
               <summary>Delete progress for one chapter</summary>

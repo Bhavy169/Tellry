@@ -35,7 +35,7 @@ with no account and no server. It also supports Kindle Online Reader.
   </tr>
 </table>
 
-## Preview in the fork (4.7.0)
+## Preview in the fork (4.8.0)
 
 These changes are in the source build. Check the installed version before following these steps.
 
@@ -43,7 +43,11 @@ These changes are in the source build. Check the installed version before follow
 
 Choose **Save as audio** in the popup, then **Preview and edit text**. Remove unwanted text or insert paragraph breaks. For a book, switch between chapters as you edit. The preview shows the extracted text before pronunciation rules. Chapter markers keep their original names. **Apply and update cost** recalculates the quote and clears any previous cost agreement.
 
-The draft lives in the open export. It leaves the source untouched. Keep a copy before closing the export if you plan to resume later. When you start, a cloud voice or your own speech server receives the text to speak, including your edits.
+Use **Find and replace** (Ctrl+F or ⌘F) to fix a name in the current chapter or across the book. The search treats punctuation literally. **Replace all** is one step in Undo and Redo. The original document stays unchanged. When you start, a cloud voice or your own speech server receives the text to speak, including your edits.
+
+To keep edits across restarts, choose **Save draft** (Ctrl+S or ⌘S). Saving is optional. Tellry keeps one encrypted draft per source text and chapter selection in this Chrome profile. To resume, reopen the same text, select the same chapters and choose **Load draft**. Review the edits and apply them for a new quote. Undo history and cost approvals do not carry over.
+
+Under **Saved drafts on this device**, you can copy edited text even if the original changed. Delete drafts there when you finish. They stay separate from sync, backups and temporary audio cleanup.
 
 ![Chapter text editor for audio export](docs/export-editor.png)
 
@@ -53,7 +57,9 @@ Open a document and choose **Save as audio** in the popup. Select **Numbered MP3
 
 An M4B uses the book title as its filename. Tellry prefers AAC. If your browser lacks an AAC encoder, it offers MP3 audio inside the M4B, which some players cannot read. Choose numbered MP3s if your player needs them. An M4B needs enough space to keep the encrypted clips for the whole book until the final file is saved. An interruption can leave an empty file that Tellry can reuse. Choose another title or folder if a nonempty M4B already exists.
 
-To resume, open the same source, repeat any edits and choose the same folder, voice and metadata again. For numbered MP3s Tellry checks each track’s tags and length, skips matching tracks and stops on a conflicting nonempty file. It cannot detect every kind of audio corruption. For an unfinished chapter, Tellry reuses matching encrypted clips in this Chrome profile. Reopen the same source after a restart and choose the same folder again. Review the remaining price, time and space. A request interrupted before its audio was saved may already have been billed. Retrying it requires confirmation. Progress expires after seven inactive days. If a chapter’s temporary audio is damaged, choose **Delete progress for one chapter** after checking any charges. **Delete all audiobook progress** clears saved clips and retry warnings without deleting your finished files. Choose **Switch languages locally** to use your Kitten Mini preferences for this export independently of playback.
+New recovery clips use compressed 16-bit samples to save space. Uninterrupted exports use the original samples. A resumed book can reuse both the new clips and older full-precision clips.
+
+To resume, open the same source, load a saved draft or repeat any edits and choose the same folder, voice and metadata again. For numbered MP3s Tellry checks each track’s tags and length, skips matching tracks and stops on a conflicting nonempty file. It cannot detect every kind of audio corruption. For an unfinished chapter, Tellry reuses matching encrypted clips in this Chrome profile. Reopen the same source after a restart and choose the same folder again. Review the remaining price, time and space. A request interrupted before its audio was saved may already have been billed. Retrying it requires confirmation. Progress expires after seven inactive days. If a chapter’s temporary audio is damaged, choose **Delete progress for one chapter** after checking any charges. **Delete all audiobook progress** clears saved clips and retry warnings without deleting your finished files. Choose **Switch languages locally** to use your Kitten Mini preferences for this export independently of playback.
 
 ![Single M4B export with author, cover and a free quote](docs/audiobook.png)
 

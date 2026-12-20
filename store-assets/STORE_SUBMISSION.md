@@ -1,4 +1,4 @@
-# Tellry 4.7.0 — Chrome Web Store submission guide
+# Tellry 4.8.0 — Chrome Web Store submission guide
 
 Draft for the next submission. The export editor and M4B writer use the existing permissions. Check the final ZIP and dashboard declarations before submitting. The [reviewer notes](REVIEWER_NOTES.md) include a test that needs no account or paid service.
 
@@ -43,9 +43,9 @@ Make an audiobook
 
 With a supported voice, save a single MP3, a numbered MP3 for each chapter or one M4B audiobook with chapter markers. Add a title, author and cover to your audiobook. Tellry uses AAC for M4B when available. Otherwise it tells you before you start that the book will use MP3 audio, which some players cannot play.
 
-Preview the text chapter by chapter. Remove a repeated header or fix a name without changing the original document. Applying edits updates the estimate. Tellry tells you if the cost is unknown. When you start, an online voice or speech server receives the text to speak, including your edits.
+Find and replace a name across chapters, undo or redo edits and review the new estimate. Your source stays unchanged. Tellry tells you if the cost is unknown. When you start, an online voice or speech server receives the text to speak, including your edits.
 
-If you stop partway through an audiobook, reopen the same source, reapply any edits and choose the same voice and folder. Tellry checks what it can reuse and warns you if retrying an interrupted request could cost you twice. The draft closes with the export. You can clear temporary audiobook progress on this device without deleting finished files.
+Choose Save draft to keep edits encrypted in this Chrome profile. Load the draft after reopening the same text and chapter selection. If you stop partway through a book, use the same voice and folder. Tellry reuses matching audio and warns if retrying a request could cost you twice. Delete saved drafts and temporary audio separately without deleting finished files.
 
 Tellry is free and open source. It is an independent fork of Narro by swrdfish.
 
@@ -105,7 +105,7 @@ Saved titles, URLs, progress, collections, bookmarks and notes stay local. Reade
 
 **Export data and retention**
 
-- The editor holds a temporary copy in memory while the export is open. A separate quote can hold speech text in browser session storage for ten minutes. Closing the export discards the draft. Expiry of a quote alone does not discard the draft. Applying edits generates a new quote. Starting the export sends speech text, including edits, to the selected cloud provider or server if one is used.
+- The open editor keeps unsaved edits in memory. Save draft encrypts the title, save time and changed chapters in this Chrome profile with a profile-local key. A text fingerprint and revision identify the draft. The user can view, copy and delete edits under Saved drafts on this device. Drafts remain until deleted or extension data is cleared. Applying edits creates a new quote, which can hold speech text in session storage for ten minutes. Starting an export sends speech text, including edits, to the selected cloud provider or server if one is used.
 - Audiobook recovery uses encrypted clips, fingerprints and pending request markers in the current Chrome profile. Tellry clears temporary progress after verifying a numbered MP3 chapter or saving the complete M4B, or during cleanup after seven days of inactivity. **Delete all audiobook progress** clears saved clips and charge warnings. Drafts, quotes and temporary clips are excluded from preference backups and sync.
 - Chrome's folder picker grants access to the chosen folder. Tellry checks matching numbered MP3s there before resuming. The user chooses the folder again on reopening. Finished files can include chapter names, title, author and cover art. Numbered MP3s also include a track fingerprint. Cover art stays local. Files remain until the user deletes them.
 
@@ -113,7 +113,7 @@ Saved titles, URLs, progress, collections, bookmarks and notes stay local. Reade
 
 Publishing a GitHub release does not upload or submit anything to the Chrome Web Store.
 
-1. Download `tellry-4.7.0.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/jayjay181818/Tellry/releases). Compare the ZIP’s SHA-256 and run `gh attestation verify tellry-4.7.0.zip --repo jayjay181818/Tellry --signer-workflow jayjay181818/Tellry/.github/workflows/release.yml --source-ref refs/tags/v4.7.0`. Use the verified ZIP unchanged.
+1. Download `tellry-4.8.0.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/jayjay181818/Tellry/releases). Compare the ZIP’s SHA-256 and run `gh attestation verify tellry-4.8.0.zip --repo jayjay181818/Tellry --signer-workflow jayjay181818/Tellry/.github/workflows/release.yml --source-ref refs/tags/v4.8.0`. Use the verified ZIP unchanged.
 2. Check that the [public privacy policy](https://jayjay181818.github.io/Tellry/privacy.html) reflects the package. Review the listing, screenshots, permission justifications, disclosures and certifications together.
 3. Upload the verified ZIP as a draft, include the [reviewer notes](REVIEWER_NOTES.md) and submit for review manually.
 

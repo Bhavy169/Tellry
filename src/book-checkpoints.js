@@ -3,15 +3,17 @@
 // An interrupted paid request leaves its marker in place until explicitly retried.
 import { EXPORT_SAMPLE_RATE } from './audio-export.js';
 import { idbValue } from './idb-kv.js';
+import { packClip, unpackClip } from './book-pcm.js';
 
 export const BOOK_TTL = 7 * 86400_000;
 const DIR = 'tellry-audiobook-v1';
 const HEADER = 256;
 const invalid = () => Object.assign(new Error('Audiobook progress is damaged. Check any charges before clearing it.'), { code: 'checkpoint-invalid' });
 const changed = () => Object.assign(new Error('Saved audiobook progress changed. Review a new quote.'), { code: 'checkpoint-changed' });
-const cipher = (key, index, iv) => ({
+const cipher = (key, index, iv, format) => ({
   name: 'AES-GCM', iv: Uint8Array.from(iv),
-  additionalData: new TextEncoder().encode(JSON.stringify([DIR, key, index])),
+  additionalData: new TextEncoder().encode(JSON.stringify(format?.v === 2
+    ? [DIR, key, index, 2, format.count, format.step, format.bytes] : [DIR, key, index])),
 });
 
 async function directory(parent, name, create = false) {
@@ -43,14 +45,17 @@ async function read(folder, index, key) {
   catch { throw invalid(); }
   if (header?.key !== key || header.index !== index) throw invalid();
   if (typeof header.pending === 'string' && header.pending && file.size === HEADER) return header;
-  const { iv, ms, bytes } = header;
+  const { iv, ms, bytes, v, count, step } = header;
   if (!Array.isArray(iv) || iv.length !== 12 || !Number.isFinite(ms) || ms < 0 ||
-      !(bytes > 0) || bytes % 4 || file.size !== HEADER + bytes + 16) throw invalid();
-  return { file, iv, ms, bytes };
+      !Number.isSafeInteger(bytes) || bytes <= 0 || file.size !== HEADER + bytes + 16) throw invalid();
+  if (v === undefined && bytes % 4 === 0) return { file, iv, ms, bytes, count: bytes / 4 };
+  if (v !== 2 || !Number.isSafeInteger(count) || count < 1 || bytes > count * 2 ||
+      !Number.isFinite(step) || step <= 0) throw invalid();
+  return { file, iv, ms, bytes, v, count, step };
 }
 
 async function scan(folder, key, total) {
-  const state = { key, total, saved: 0, pending: null, bytes: 0, ms: 0 };
+  const state = { key, total, saved: 0, pending: null, bytes: 0, samples: 0, ms: 0 };
   if (!folder) return state;
   const names = new Set();
   for await (const name of folder.keys()) names.add(name);
@@ -61,7 +66,8 @@ async function scan(folder, key, total) {
     if (record.pending) state.pending = record.pending;
     else {
       state.saved++;
-      state.bytes += record.bytes;
+      state.bytes += record.file.size;
+      state.samples += record.count;
       state.ms += record.ms;
     }
   }
@@ -147,10 +153,14 @@ export function bookCheckpoints({ storage = navigator.storage, locks = navigator
           async load(index) {
             if (index === state.saved) return null;
             if (index > state.saved) throw invalid();
-            const { file, iv } = await read(folder, index, key);
+            const record = await read(folder, index, key);
+            const { file, iv } = record;
             if (!file) throw invalid();
             const bytes = await file.slice(HEADER).arrayBuffer();
-            try { return new Float32Array(await crypto.subtle.decrypt(cipher(key, index, iv), deviceKey, bytes)); }
+            try {
+              const data = await crypto.subtle.decrypt(cipher(key, index, iv, record), deviceKey, bytes);
+              return record.v === 2 ? unpackClip(data, record) : new Float32Array(data);
+            }
             catch { throw invalid(); }
           },
           async mark(index) {
@@ -161,8 +171,10 @@ export function bookCheckpoints({ storage = navigator.storage, locks = navigator
           async save(index, samples, ms) {
             if (index !== state.saved || !(samples instanceof Float32Array) || !samples.length) throw invalid();
             const iv = Array.from(crypto.getRandomValues(new Uint8Array(12)));
-            const encrypted = await crypto.subtle.encrypt(cipher(key, index, iv), deviceKey, samples);
-            await write(folder, index, { key, index, iv, bytes: samples.byteLength, ms }, encrypted);
+            const { data, count, step } = packClip(samples);
+            const record = { key, index, iv, bytes: data.byteLength, ms, v: 2, count, step };
+            const encrypted = await crypto.subtle.encrypt(cipher(key, index, iv, record), deviceKey, data);
+            await write(folder, index, record, encrypted);
             state.saved++;
           },
         });
@@ -217,4 +229,5 @@ export function bookCheckpoints({ storage = navigator.storage, locks = navigator
   };
 }
 
-export const sampleBytesPerSecond = EXPORT_SAMPLE_RATE * Float32Array.BYTES_PER_ELEMENT;
+export const estimatedClipBytes = (seconds, clips) =>
+  Math.ceil(seconds * EXPORT_SAMPLE_RATE) * Int16Array.BYTES_PER_ELEMENT + clips * (HEADER + 16);
