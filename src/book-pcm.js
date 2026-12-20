@@ -15,13 +15,15 @@ export function packClip(samples) {
   const gain = 1 / step;
   const count = samples.length;
   const packed = new Uint8Array(count * 2 + Math.ceil(count / BLOCK));
+  const words = new DataView(packed.buffer);
   const block = new Uint16Array(BLOCK);
   let pos = 0, previous = 0, slope = 0;
   for (let i = 0; i < count; i += BLOCK) {
     const length = Math.min(BLOCK, count - i);
     let mask = 0;
     for (let j = 0; j < length; j++) {
-      const value = Math.round(samples[i + j] * gain);
+      // Round ties upward and keep zero integral through the predictor.
+      const value = Math.floor(samples[i + j] * gain + 0.5) | 0;
       const delta = value - previous;
       const error = ((delta - slope) << 16) >> 16;
       previous = value;
@@ -32,21 +34,29 @@ export function packClip(samples) {
     }
     const width = 32 - Math.clz32(mask);
     packed[pos++] = width;
+    if (!width) continue;
+    // Each full block occupies exactly "width" 32-bit words. Keep the
+    // overflow of the last code for the next word, in the original bit order.
     let bits = 0, used = 0;
     for (let j = 0; j < length; j++) {
-      bits |= block[j] << used;
+      const code = block[j];
+      bits |= code << used;
       used += width;
-      while (used >= 8) {
-        packed[pos++] = bits;
-        bits >>>= 8;
-        used -= 8;
+      if (used >= 32) {
+        words.setUint32(pos, bits, true);
+        pos += 4;
+        used -= 32;
+        bits = code >>> (width - used);
       }
     }
-    if (used) packed[pos++] = bits;
+    for (; used > 0; used -= 8) {
+      packed[pos++] = bits;
+      bits >>>= 8;
+    }
   }
   if (pos < count * 2) return { data: packed.subarray(0, pos), step, count };
   const data = new Int16Array(count);
-  for (let i = 0; i < count; i++) data[i] = Math.round(samples[i] * gain);
+  for (let i = 0; i < count; i++) data[i] = Math.floor(samples[i] * gain + 0.5);
   return { data, step, count };
 }
 

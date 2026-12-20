@@ -46,14 +46,17 @@ export function bookAAC() {
   return {
     async encode(pcm) {
       const data = new Float32Array(pcm.length * 2);
-      for (let i = 0; i < pcm.length; i++) {
+      for (let i = 0; i < pcm.length - 1; i++) {
         data[2 * i] = pcm[i];
-        data[2 * i + 1] = (pcm[i] + (pcm[i + 1] ?? pcm[i])) / 2;
+        data[2 * i + 1] = (pcm[i] + pcm[i + 1]) / 2;
       }
+      data[data.length - 2] = data[data.length - 1] = pcm[pcm.length - 1];
+      // The upsampled buffer belongs only to this packet. Hand it to WebCodecs.
+      const numberOfFrames = data.length;
       const input = new AudioData({ format: 'f32', sampleRate: config.sampleRate, numberOfChannels: 1,
-        numberOfFrames: data.length, data, timestamp: Math.round(frames * 1e6 / config.sampleRate) });
+        numberOfFrames, data, transfer: [data.buffer], timestamp: Math.round(frames * 1e6 / config.sampleRate) });
       try { encoder.encode(input); } finally { input.close(); }
-      frames += data.length;
+      frames += numberOfFrames;
       while (!failure && encoder.encodeQueueSize > 2) await new Promise(resolve => setTimeout(resolve, 5));
       return drain();
     },

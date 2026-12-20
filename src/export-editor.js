@@ -18,7 +18,41 @@ export function exportEditor($, apply, changed, store) {
     status.dataset.error = String(error);
     status.textContent = message;
   }
-  const saved = draftControls($, report, store);
+  const win = panel.ownerDocument.defaultView;
+  // Only a completed save or an explicit load proves which text is on disk.
+  // Keep these references across re-quotes, never across unrelated exports.
+  const copies = new Map();
+  const saved = draftControls($, report, (id, changes) => {
+    for (const [index, item] of copies) if (item.id === id) copies.delete(index);
+    for (const { index, text } of changes) copies.set(index, { id, text });
+    protect();
+  }, store);
+  const unsaved = ({ index, text }) => copies.get(index)?.text !== text;
+  const appliedAtRisk = () => source?.edits?.some(unsaved);
+  // Compare real text, including incomplete edits that cannot yet be applied.
+  function workingAtRisk() {
+    return draft?.texts.some((value, i) => {
+      const { index, text, edit } = sections[i];
+      return value !== (edit ?? text) && value !== text && unsaved({ index, text: value });
+    });
+  }
+  function warnOnLeave(event) {
+    event.preventDefault();
+    event.returnValue = true;
+  }
+  function protect() {
+    // An open editor supersedes the applied text for its own chapters. Other
+    // chapters may still have unsaved changes outside the current selection.
+    const atRisk = draft
+      ? draft.texts.some((value, i) => value !== sections[i].text && unsaved({ index: sections[i].index, text: value }))
+        || (source.chapter && source.edits?.some(edit => edit.index !== source.chapter.index && unsaved(edit)))
+      : appliedAtRisk();
+    if (atRisk) win.addEventListener('beforeunload', warnOnLeave);
+    else win.removeEventListener('beforeunload', warnOnLeave);
+  }
+  function confirmDiscard() {
+    return !appliedAtRisk() || win.confirm('Discard unsaved edits to this export? Your saved drafts will stay on this device.');
+  }
 
   function validate() {
     report('');
@@ -32,6 +66,7 @@ export function exportEditor($, apply, changed, store) {
     undo.disabled = !draft.canUndo;
     redo.disabled = !draft.canRedo;
     saved.refresh();
+    protect();
   }
 
   function show(chapter = current()) {
@@ -106,7 +141,9 @@ export function exportEditor($, apply, changed, store) {
     panel.hidden = true;
   }
   function cancel() {
+    if (workingAtRisk() && !win.confirm('Discard your unsaved changes? Choose Cancel to keep editing or save a draft.')) return;
     close();
+    protect();
     changed();
     toggle.focus();
   }
@@ -198,10 +235,14 @@ export function exportEditor($, apply, changed, store) {
   return {
     get open() { return !!draft; },
     get available() { return !!sections.length; },
+    get unsaved() { return !!appliedAtRisk(); },
+    confirmDiscard,
     load(preview, next) {
       close();
+      if (!next || next.tabId !== source?.tabId) copies.clear();
       original = preview;
       source = next;
+      protect();
       const applied = new Map(source?.edits?.map(item => [item.index, item.text]));
       sections = (preview ?? []).filter(s => !source.chapter || s.index === source.chapter.index)
         .map(s => ({ ...s, edit: applied.get(s.index) }));

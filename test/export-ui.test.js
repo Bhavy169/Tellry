@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
+import { exportEditor } from '../src/export-editor.js';
 import { setUpExport, setUpExportEntry, money, saveName, lengthWords, duration, size, cleanTitle, EXPORT_REQUEST_KEY } from '../src/export-ui.js';
 
 // Quotes as export-client.js gives them.
@@ -128,6 +129,7 @@ test('the draft blocks Start, survives quote expiry and stays out of file histor
   await p.press('#export-edit');
   assert.equal(field.value, 'Only the edit.');
   await p.press('#edit-cancel');
+  p.window.confirm = () => true;
   await p.press('#export-dismiss');
   assert.equal(field.value, '');
   assert.doesNotMatch(JSON.stringify(p.stored), /Private source|Only the edit/);
@@ -139,6 +141,84 @@ async function editDraft(p, value) {
   field.value = value;
   field.dispatchEvent(new p.window.Event('input'));
 }
+
+test('discard protection follows actual unsaved text across a delayed save, undo, deletion and failed save', async () => {
+  const ready = Promise.withResolvers();
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const write = Promise.withResolvers();
+  let id;
+  const store = {
+    revision: async key => { id = key; ready.resolve(); return null; },
+    save: () => write.promise,
+    list: async () => [{ id, revision: '1', title: 'Book', savedAt: 1 }],
+    remove: async key => assert.equal(key, id),
+  };
+  const root = new JSDOM(readFileSync('src/options.html', 'utf8')).window;
+  const field = id => root.document.querySelector(id);
+  const guarded = () => !root.dispatchEvent(new root.Event('beforeunload', { cancelable: true }));
+  const edit = value => {
+    field('#edit-text').value = value;
+    field('#edit-text').dispatchEvent(new root.Event('input'));
+  };
+  const editor = exportEditor(field, () => {}, () => {}, store);
+  editor.load([{ index: 0, title: 'One', text: 'Original' }], { tabId: 1 });
+  field('#export-edit').click();
+  await ready.promise;
+  await settle();
+  assert.equal(guarded(), false);
+  edit(' ');
+  assert.ok(guarded(), 'invalid edits also need protection');
+  edit('First');
+  field('#edit-save').click();
+  edit('Second');
+  write.resolve('1');
+  await settle();
+  assert.ok(guarded(), 'saving an earlier snapshot must not mark later typing saved');
+  field('#edit-undo').click();
+  assert.equal(guarded(), false, 'undo exactly to the saved snapshot');
+  field('#edit-redo').click();
+  store.save = async () => { throw new DOMException('Full', 'QuotaExceededError'); };
+  root.confirm = () => true;
+  field('#edit-save').click();
+  await settle();
+  assert.match(field('#edit-status').textContent, /out of storage/);
+  assert.ok(guarded());
+  field('#edit-undo').click();
+  assert.equal(guarded(), false);
+  field('#saved-drafts').open = true;
+  field('#saved-drafts').dispatchEvent(new root.Event('toggle'));
+  await settle();
+  field('#draft-list button:last-of-type').click();
+  await settle();
+  assert.ok(guarded(), 'deleting the saved copy restores protection');
+  root.confirm = () => false;
+  field('#edit-cancel').click();
+  assert.equal(editor.open, true);
+  root.confirm = () => true;
+  field('#edit-cancel').click();
+  assert.equal(editor.open, false);
+  assert.equal(guarded(), false);
+  root.close();
+});
+
+test('a cancelled Start retains applied edits and their close warning during permission', async () => {
+  const preview = [{ index: 0, title: 'Page', text: 'Original.' }];
+  const fake = fakeClient({ quotes: [{ quote: FREE, preview }, { quote: FREE, preview }] });
+  const permission = Promise.withResolvers();
+  const p = await page({ fake, request: { tabId: 5 }, beforeStart: () => permission.promise });
+  await editDraft(p, 'Edited.');
+  await p.press('#edit-apply');
+  await p.press('#export-start');
+  await p.press('#export-cancel-start');
+  permission.resolve(true);
+  await p.settle();
+  assert.equal(fake.starts(), 0);
+  p.window.confirm = () => false;
+  await p.press('#export-dismiss');
+  assert.equal(p.view().card, true);
+  await p.press('#export-edit');
+  assert.equal(p.$('#edit-text').value, 'Edited.');
+});
 
 test('a closed source, a new popup and a remainder request cannot erase an open draft', async () => {
   let closed = false;
@@ -192,6 +272,10 @@ test('resetting edits keeps a single chapter selected', async () => {
   await p.settle();
   await editDraft(p, 'New ending.');
   await p.press('#edit-apply');
+  p.window.confirm = () => false;
+  await p.press('#edit-reset');
+  assert.equal(fake.calls.at(-1)[1].edits[0].text, 'New ending.');
+  p.window.confirm = () => true;
   await p.press('#edit-reset');
   assert.deepEqual(fake.calls.at(-1)[1].chapter, chapters[1]);
   assert.deepEqual(fake.calls.at(-1)[1].edits, []);
@@ -205,7 +289,7 @@ test('money, lengths and file names, in words', () => {
   assert.equal(lengthWords({ low: 0.2, likely: 0.25, high: 0.3 }), 'Under a minute');
   assert.equal(lengthWords({ low: 90, likely: 95, high: 100 }), 'About 1 h 35 min');
   assert.deepEqual([duration(5.3), duration(252), duration(3725)], ['5 s', '4 min 12 s', '1 h 2 min']);
-  assert.deepEqual([size(26_568), size(11_234_000)], ['27 KB', '11.2 MB']);
+  assert.deepEqual([size(26_568), size(11_234_000), size(10_737_418_240)], ['27 KB', '11.2 MB', '10.7 GB']);
   assert.equal(saveName({ title: 'Tokyo: 東京', part: 1 }, { file: { partial: false } }), 'Tokyo 東京.mp3');
   assert.equal(saveName({ title: 'Tokyo', part: 1 }, { file: { partial: true } }), 'Tokyo (part 1).mp3');
   assert.equal(saveName({ title: 'Tokyo', part: 2 }, { file: { partial: false } }), 'Tokyo (part 2).mp3');

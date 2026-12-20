@@ -12,6 +12,7 @@ const server = await startServer({ '/book': page });
 let app, settings, source;
 const errors = [];
 const value = () => settings.$eval('#edit-text', field => field.value);
+const guarded = () => settings.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true })));
 const click = async selector => {
   await settings.waitForSelector(selector + ':enabled', { visible: true });
   await settings.$eval(selector, el => el.scrollIntoView({ block: 'center' }));
@@ -82,6 +83,7 @@ try {
   await click('#edit-all');
   await click('#edit-replace-all');
   assert.match(await value(), /waterway/);
+  assert.ok(await guarded(), 'protect unsaved replacements');
   await settings.select('#edit-chapter', '2');
   assert.match(await value(), /The River/);
   await settings.focus('#edit-text');
@@ -89,6 +91,7 @@ try {
   await settings.keyboard.press('z');
   await settings.keyboard.up('Control');
   assert.match(await value(), /the river/);
+  assert.equal(await guarded(), false, 'undo to the original removes the warning');
   await click('#edit-all');
   await click('#edit-next');
   await click('#edit-next');
@@ -111,6 +114,7 @@ try {
   await settings.keyboard.up('Control');
   await settings.waitForSelector('#edit-load', { visible: true });
   assert.deepEqual(await inspect(), { count: 1, sealed: true, plaintext: false });
+  assert.equal(await guarded(), false, 'a saved draft survives closing');
   await capture('editor-narrow', 390, 'dark');
   await capture('editor', 1220, 'light');
   await app.close();
@@ -126,6 +130,7 @@ try {
   assert.match(await value(), /The waterway/);
   await click('#edit-apply');
   await settings.waitForSelector('#export-agree', { visible: true });
+  assert.equal(await guarded(), false, 're-quoting saved text does not create a warning');
   assert.ok(await settings.$eval('#export-start', button => button.disabled));
   assert.deepEqual(server.speech, []);
   assert.match(await source.$eval('main', el => el.textContent), /The River/);
@@ -141,7 +146,24 @@ try {
   await settings.type('#edit-text', 'Changed ');
   await settings.waitForSelector('#edit-save:enabled');
   assert.ok(await settings.$eval('#edit-load', el => el.hidden), 'never attach saved edits to changed text');
+  const beforeCancel = await value();
+  const leave = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(Error('Expected a Chrome leave-page prompt')), 8000);
+    settings.once('dialog', async dialog => {
+      clearTimeout(timer);
+      await dialog.dismiss();
+      resolve(dialog.type());
+    });
+  });
+  await settings.close({ runBeforeUnload: true });
+  assert.equal(await leave, 'beforeunload');
+  assert.equal(await value(), beforeCancel, 'declining a real tab close keeps the draft');
+  settings.once('dialog', d => d.dismiss());
   await click('#edit-cancel');
+  assert.equal(await value(), beforeCancel, 'declining Cancel keeps the draft');
+  settings.once('dialog', d => d.accept());
+  await click('#edit-cancel');
+  assert.equal(await guarded(), false);
   await settings.$eval('#saved-drafts', el => { el.open = true; });
   await click('#draft-list button');
   await settings.waitForSelector('.draft-copy');

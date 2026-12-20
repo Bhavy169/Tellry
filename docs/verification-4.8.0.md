@@ -11,6 +11,19 @@ Run `npm test`, `npm run build`, `npm run test:browser` and `npm run site`. The 
 - Closed Chrome and reopened the same text. The original appeared first. Loading the draft was reversible. Applying required a new estimate and agreement before loopback speech received either edit. The source stayed unchanged.
 - Changed the source and checked that Load draft was unavailable. Viewed the previous edits under Saved drafts on this device, confirmed deletion and verified removal from IndexedDB. Unit tests cover concurrent updates, storage failure, unreadable records and a record moved to the wrong source.
 - Reviewed light and dark layouts at 1,220 and 390 CSS pixels. The test checks that the editor fits without horizontal scrolling.
+- Declined Chrome’s real leave-page prompt in a disposable profile and declined the editor’s discard confirmation. Both kept the unsaved text. Undo back to the original or a completed save cleared the warning. Tests also cover delayed and failed saves, deletion of the saved copy, cancelling during permission and discarding already applied edits.
+
+## Edited M4B recovery and storage
+
+Run `node scripts/smoke-draft-book.mjs dist` after building, or use the browser suite. Repeat with `TELLRY_NO_AAC=1` for MP3 inside M4B. The test replaces the native folder picker with a real directory in the disposable Chrome profile. It makes no requests to paid services.
+
+1. Replace a word across two chapters, explicitly save the draft, apply it and accept the cost warning. Simulate a drop in available Chrome storage before Start. The test verifies that no file was created and no speech was requested. Restore space, recheck and renew consent.
+2. Shut down Chrome after writing the first chapter to the incomplete M4B. Restart with the same profile, load the edited draft and apply it. Two clips are reusable and two still require consent.
+3. Shut down a second time after writing the final movie index but before closing the output. Restart, reload the same draft and finish from all four saved clips. Each clip reached the loopback server once across the three sessions. Both chapter markers survived, and temporary clips were removed. Chrome decoded the AAC result. The forced fallback test checks the container and request counts.
+
+Both interruptions were between speech requests. The separate restart test interrupts a request in flight. That case can still incur a second charge if the user explicitly agrees to retry.
+
+The Chrome estimate covers the extra recovery clips and the current encoded chapter. The M4B streams to the selected folder. Existing clips are already included in Chrome’s reported usage. Tests cover low space at review and at Start, stale responses and unavailable estimates. No space is reserved. The estimate cannot guarantee free space on the chosen drive or account for later writes by other applications.
 
 ## Upgrades and interrupted exports
 
@@ -32,13 +45,17 @@ Ran `node scripts/stress-audiobook.mjs` with `TELLRY_BOOK_WAV` pointing to the s
 
 The finished M4B lasted 4 h 16 min 2.73 s. FFmpeg decoded the whole file. All chapter titles, start and end times and ten out-of-order seeks passed. The harness also checked the first minute of recovered samples, the pending marker after a quota failure, a successful subsequent write and cleanup after completion.
 
-| Measurement | 4.7.0 baseline | 4.8.0 measured run |
-| --- | ---: | ---: |
-| Encrypted clips before final save | 1,474,629,632 bytes | 388,127,828 bytes |
-| Largest temporary encoded chapter | 731,656 bytes | 731,656 bytes |
-| Finished AAC M4B | 187,295,972 bytes | 187,295,972 bytes |
-| Encoding, writing and cleanup | 52.6 s | 78.6 s |
+| Measurement | 4.7.0 baseline | 4.8.0 at 630e0cf | 4.8.0 optimized |
+| --- | ---: | ---: | ---: |
+| Encrypted clips before final save | 1,474,629,632 bytes | 388,127,828 bytes | 388,127,828 bytes |
+| Largest temporary encoded chapter | 731,656 bytes | 731,656 bytes | 731,656 bytes |
+| Finished AAC M4B | 187,295,972 bytes | 187,295,972 bytes | 187,295,972 bytes |
+| Median encoding, writing and cleanup | 52.6 s | 77.8 s | 76.4 s |
 
-The encrypted clips used 73.7% less space on this material. File sizes exclude filesystem overhead. Noisy samples can fall back to raw 16-bit storage, so the space estimate assumes that larger size. Compression adds processing time. The 4.7.0 timing is a three-run median. The 4.8.0 timing includes the new replay check and is one measurement, excluding synthesis, download and FFmpeg verification. These results do not predict the speed of a particular voice or the compression ratio for other recordings.
+The encrypted clips used 73.7% less space than 4.7.0 on this material. File sizes exclude filesystem overhead. Noisy samples can fall back to raw 16-bit storage, so the space estimate assumes that larger size.
+
+The two 4.8.0 versions ran in alternating order with the same narration and replay check. Times in seconds were 83.696, 77.751 and 75.384 before optimization, then 78.763, 68.954 and 76.390 for the corresponding optimized runs. All six files passed full decoding and ten seeks each. The median improvement for the whole export was small compared with run-to-run variation. These times exclude synthesis, download and FFmpeg verification. The older 4.7.0 measurements predate the replay check.
+
+For a separate Chrome timing of recovery compression alone, repeat the same 24 kHz narration to fill 1,440,000 mono samples, call `packClip` twelve times per batch and alternate the two versions. After one warm-up batch each, the three measured batches took 298, 298 and 299 ms at 630e0cf and 190, 186 and 182 ms with the optimized packer. The packed bytes matched. Unit tests compare every bit width and partial block length against independently constructed bytes.
 
 Before a store submission, check the final tagged ZIP, published privacy notice and dashboard declarations against the [submission guide](../store-assets/STORE_SUBMISSION.md).

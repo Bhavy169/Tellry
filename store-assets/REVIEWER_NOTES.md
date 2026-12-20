@@ -2,6 +2,8 @@
 
 ## Local feature checks
 
+- To check discard protection, change a word in the export editor, choose **Cancel** and decline the confirmation. The change should still be present. Undo back to the original text and cancel again. This time the editor should close without prompting.
+
 - In Reader, paste the sample below as plain text. Use a downloaded local voice. In **Save as audio**, choose **Preview and edit text**. Open **Find and replace**, search for “river”, enter “lake” and choose **Replace all** with **All chapters** checked. Verify **Undo** and **Redo** affect both chapters.
 
   ```text
@@ -19,7 +21,8 @@
 - Choose **One M4B audiobook with chapter markers**. Enter a title and author, choose a dedicated folder and press **Make audiobook**. Check that the first chapter says “lake” and that both chapter markers work in a compatible player. Tellry shows the audio codec before you start. When AAC encoding is unavailable, the M4B uses MP3 audio, which some players cannot play. Under **Saved drafts on this device**, view the saved edits and delete the draft. Confirm the finished book remains in the folder.
 
 - In Reading, open Voices and pronunciation by language. Try a sample using Listen locally. Under Voices, open Offline voices and Troubleshoot playback.
-- To test recovery, stop an audiobook after several clips. Reopen the same source with the same voice and folder to see reusable clips. Delete all audiobook progress clears temporary encrypted audio and pending request markers. This uses extension storage only. No new permissions are requested.
+- Check the estimated folder and temporary space against the separate Chrome storage estimate. If Chrome reports too little space for temporary files, **Make audiobook** stays disabled. Choose **Check space again** after freeing space.
+- To test recovery, save an edited draft and stop an audiobook after several clips. Reopen the same source, load and apply the draft, then choose the same voice and folder to see reusable clips. **Delete all audiobook progress** clears temporary encrypted audio and pending request markers. Saved drafts remain. No new permissions are requested.
 
 - Under Voices, compare A and B with the same sample. Local models may download on first use. Under Reading, daily totals are optional and can be cleared separately from Library progress.
 - Open a short text with two headings in Reader. Choose Save as audio and select numbered chapters. Choose a dedicated folder and review the estimate. Local multilingual speech uses Kitten Mini. Run again with the same settings and folder to skip completed chapters.

@@ -69,7 +69,7 @@ export async function reviewBook(plan, quote, folder, metadata) {
     if ((await existing(folder, name))?.size) throw new Error(name + ' already exists. Change the title or choose another folder.');
   }
   let saved = 0, clips = 0, characters = 0, billed = 0, output = 0, temporary = 0;
-  let recordedMs = 0, recordedSeconds = 0, stored = 0;
+  let recordedMs = 0, recordedSeconds = 0, stored = 0, retained = 0;
   let usd = { low: 0, likely: 0, high: 0 };
   for (const [i, track] of plan.entries()) {
     if (!metadata.m4b && folder && await inFolder(folder, metadata, track, i + 1, plan.length)) {
@@ -93,15 +93,19 @@ export async function reviewBook(plan, quote, folder, metadata) {
     stored += progress.bytes;
     const newSeconds = remaining.characters * 60 / CHARS_PER_MINUTE;
     const kbps = metadata.aac ? 96 : EXPORT_KBPS;
-    const encoded = Math.ceil((seconds + newSeconds + progress.total * BLOCK_PAUSE) * kbps * 125) + 1024;
+    const duration = seconds + newSeconds + progress.total * BLOCK_PAUSE;
+    const encoded = Math.ceil(duration * kbps * 125) + 1024;
     output += encoded + (metadata.m4b ? 0 : tags(metadata, track, i + 1, plan.length, encoded).size);
     const samples = estimatedClipBytes(newSeconds, progress.total - progress.saved);
-    // A single book keeps all its checkpoints until the last write succeeds.
-    temporary = metadata.m4b ? temporary + samples : Math.max(temporary, encoded + samples);
+    // Chrome holds one encoded chapter at a time. The M4B streams into
+    // the chosen folder, but its new recovery clips accumulate until close.
+    // Previously saved clips already count towards Chrome's current usage.
+    const packetTable = metadata.aac ? 4 * (1 + Math.ceil(duration * 48000 / 1024)) : 0;
+    temporary = Math.max(temporary, retained + samples + encoded + packetTable);
+    if (metadata.m4b) retained += samples;
   }
   if (metadata.m4b) {
     output += Math.ceil(output * 0.02) + (metadata.cover?.size ?? 0) + 4096;
-    temporary += output;
   }
   const measured = recordedSeconds > 0 && recordedMs > 0;
   const seconds = characters * 60 / CHARS_PER_MINUTE * (measured ? recordedMs / 1000 / recordedSeconds : 1);
