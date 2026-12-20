@@ -4,7 +4,7 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
-## 4.7.0 (unreleased)
+## 4.7.0 (20 December 2026)
 
 - Preview and edit the text of each chapter in **Save as audio**. Review the updated estimate before generating speech. Edits leave the source document unchanged.
 - Save an audiobook as a single M4B with chapter markers, title, author and optional cover. Tellry shows whether the browser can encode AAC or will use MP3 audio.
