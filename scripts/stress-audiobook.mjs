@@ -48,7 +48,9 @@ try {
       const store = api.bookCheckpoints();
       const key = 'b'.repeat(64) + '-0';
       try {
-        await store.run(await store.inspect(key, 1), checkpoint => checkpoint.save(0, new Float32Array(240000), 10));
+        // Silence now fits even in this quota. Use incompressible samples.
+        const noise = Float32Array.from({ length: 240000 }, () => Math.random() * 2 - 1);
+        await store.run(await store.inspect(key, 1), checkpoint => checkpoint.save(0, noise, 10));
       } catch (error) {
         const state = await store.inspect(key, 1);
         return { error: error.name, saved: state.saved, pending: !!state.pending };
@@ -91,7 +93,7 @@ try {
         const key = 'a'.repeat(64) + '-' + index;
         plan.push({ index, title, fingerprint: key, terms: 'test', progress: await store.inspect(key, 1, key) });
       }
-      let file, url, checkpointBytes = 0, maxTempBytes = 0;
+      let file, url, firstMinute, checkpointBytes = 0, maxTempBytes = 0;
       const start = performance.now();
       // Stand in for quote messages and a speech provider only. Re-encode
       // every minute and keep the actual OPFS checkpoints until finalisation.
@@ -109,10 +111,21 @@ try {
                 pcm[i] = i < rate || i >= pcm.length - rate
                   ? 0.25 * Math.sin(2 * Math.PI * frequencies[id] * i / rate) : input[(i - rate) % input.length];
               }
+              if (id === 0) firstMinute = pcm;
               return pcm;
             },
           }));
           if (!result.ok) throw new Error(result.message);
+          if (id === 0) {
+            const progress = await store.inspect(track.progress.key, 1);
+            const replay = await store.run(progress, checkpoint => checkpoint.load(0));
+            if (replay.length !== firstMinute.length) throw new Error('Recovery clip length changed.');
+            const peak = firstMinute.reduce((max, value) => Math.max(max, Math.abs(value)), 1);
+            for (let i = 0; i < replay.length; i++) {
+              if (!(Math.abs(replay[i] - firstMinute[i]) <= 0.51 * peak / 32767)) throw new Error('Unexpected recovery sample.');
+            }
+            firstMinute = null;
+          }
           file = result.file;
           url = URL.createObjectURL(file);
           maxTempBytes = Math.max(maxTempBytes, file.size);

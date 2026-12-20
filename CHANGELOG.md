@@ -4,6 +4,12 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
+## 4.8.0 (unreleased)
+
+- Find text in a chapter or across a book. Replace one match or all matches and undo or redo edits before applying them.
+- Save an encrypted draft on this device. Reopen the same text and load it into the editor to review your changes and get a fresh estimate.
+- Use less disk space for unfinished audiobooks. New recovery clips use compressed 16-bit audio. Existing recovery clips and pending charge warnings still work.
+
 ## 4.7.0 (20 December 2026)
 
 - Preview and edit the text of each chapter in **Save as audio**. Review the updated estimate before generating speech. Edits leave the source document unchanged.

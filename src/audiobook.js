@@ -1,7 +1,7 @@
 import { bookName, openBookFile } from './m4b.js';
-import { BLOCK_PAUSE, EXPORT_KBPS } from './audio-export.js';
+import { BLOCK_PAUSE, EXPORT_KBPS, EXPORT_SAMPLE_RATE } from './audio-export.js';
 import { CHARS_PER_MINUTE } from './export-quote.js';
-import { retryToken, sameProgress, sampleBytesPerSecond } from './book-checkpoints.js';
+import { estimatedClipBytes, retryToken, sameProgress } from './book-checkpoints.js';
 
 // ID3v2.4. Keep the audio file on disk, even while adding the tags.
 const utf8 = value => new TextEncoder().encode(value);
@@ -87,7 +87,7 @@ export async function reviewBook(plan, quote, folder, metadata) {
     billed += remaining.billed;
     if (!remaining.usd) usd = null;
     if (usd) for (const key of Object.keys(usd)) usd[key] += remaining.usd[key];
-    const seconds = progress.bytes / sampleBytesPerSecond;
+    const seconds = (progress.samples ?? progress.bytes / 4) / EXPORT_SAMPLE_RATE;
     recordedMs += progress.ms;
     recordedSeconds += seconds;
     stored += progress.bytes;
@@ -95,7 +95,7 @@ export async function reviewBook(plan, quote, folder, metadata) {
     const kbps = metadata.aac ? 96 : EXPORT_KBPS;
     const encoded = Math.ceil((seconds + newSeconds + progress.total * BLOCK_PAUSE) * kbps * 125) + 1024;
     output += encoded + (metadata.m4b ? 0 : tags(metadata, track, i + 1, plan.length, encoded).size);
-    const samples = newSeconds * sampleBytesPerSecond;
+    const samples = estimatedClipBytes(newSeconds, progress.total - progress.saved);
     // A single book keeps all its checkpoints until the last write succeeds.
     temporary = metadata.m4b ? temporary + samples : Math.max(temporary, encoded + samples);
   }

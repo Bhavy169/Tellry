@@ -1,8 +1,8 @@
-# Tellry 4.7.0 reviewer notes
+# Tellry 4.8.0 reviewer notes
 
 ## Local feature checks
 
-- In Reader, paste the sample below as plain text. Use a downloaded local voice. In **Save as audio**, choose **Preview and edit text**, change “river” to “lake” and apply the edit. Check the updated estimate and confirm the original still says “river”. The preview comes before pronunciation and skip rules.
+- In Reader, paste the sample below as plain text. Use a downloaded local voice. In **Save as audio**, choose **Preview and edit text**. Open **Find and replace**, search for “river”, enter “lake” and choose **Replace all** with **All chapters** checked. Verify **Undo** and **Redo** affect both chapters.
 
   ```text
   Chapter one
@@ -11,10 +11,12 @@
 
   Chapter two
 
-  Two friends cross the bridge.
+  Two friends cross the river.
   ```
 
-- Choose **One M4B audiobook with chapter markers**. Enter a title and author, choose a dedicated folder and press **Make audiobook**. Check that the first chapter says “lake” and that both chapter markers work in a compatible player. Tellry shows the audio codec before you start. When AAC encoding is unavailable, the M4B uses MP3 audio, which some players cannot play. Closing the export discards your edits. Reapply them to resume the same book.
+- Choose **Save draft**, close the export, then reopen the same text and chapter selection. In the editor, choose **Load draft** and **Apply and update cost**. Confirm the updated estimate and check the source still says “river”. Saved drafts remain encrypted in this Chrome profile until deleted or extension data is cleared.
+
+- Choose **One M4B audiobook with chapter markers**. Enter a title and author, choose a dedicated folder and press **Make audiobook**. Check that the first chapter says “lake” and that both chapter markers work in a compatible player. Tellry shows the audio codec before you start. When AAC encoding is unavailable, the M4B uses MP3 audio, which some players cannot play. Under **Saved drafts on this device**, view the saved edits and delete the draft. Confirm the finished book remains in the folder.
 
 - In Reading, open Voices and pronunciation by language. Try a sample using Listen locally. Under Voices, open Offline voices and Troubleshoot playback.
 - To test recovery, stop an audiobook after several clips. Reopen the same source with the same voice and folder to see reusable clips. Delete all audiobook progress clears temporary encrypted audio and pending request markers. This uses extension storage only. No new permissions are requested.

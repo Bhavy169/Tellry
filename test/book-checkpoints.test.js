@@ -6,6 +6,7 @@ import { createExportHandler } from '../src/export-flow.js';
 import { createExportRunner } from '../src/export-runner.js';
 import { createMessageExportClient } from '../src/export-client.js';
 import { makeBook, reviewBook, trackName } from '../src/audiobook.js';
+import { packClip, unpackClip } from '../src/book-pcm.js';
 
 // OPFS-like snapshots and atomic close. The root and the device key are the
 // only state handed across a simulated full Chrome restart.
@@ -354,4 +355,65 @@ test('a damaged chapter can be skipped if finished or removed without clearing o
   assert.equal((await app.client.clearBookProgress(saved.plan[0].progress)).ok, true);
   assert.ok((await app.checkpoints.inspect(other.key, 2)).pending);
   assert.equal((await app.batch(directory())).review.quote.clips, 3);
+});
+
+test('compact clips cover silent blocks, short tails, wrapping deltas, overshoot and noisy fallback', () => {
+  const noise = i => Math.sin((i + 19) ** 3);
+  const signal = i => [0, 0.1, -0.2, 1.3, -1.4, 0, 0.00001][i % 7];
+  for (const n of [1, 2, 7, 31, 32, 33, 61, 8001, 24000]) {
+    for (const fn of [noise, signal, () => 0, i => (i % 32) * 0.0001]) {
+      const original = Float32Array.from({ length: n }, (_, i) => fn(i));
+      const samples = original.slice();
+      const record = packClip(samples);
+      assert.deepEqual(samples, original);
+      assert.ok(record.data.byteLength <= n * 2);
+      const decoded = unpackClip(record.data.slice().buffer, record);
+      assert.equal(decoded.length, n);
+      for (let i = 0; i < n; i++) assert.ok(Math.abs(decoded[i] - samples[i]) <= record.step * 0.51);
+    }
+  }
+  const pcm = Float32Array.from({ length: 65536 }, (_, i) => (i - 32768) / 32768);
+  const record = packClip(pcm);
+  assert.deepEqual(unpackClip(record.data.slice().buffer, record), pcm);
+  assert.equal(packClip(new Float32Array(24000)).data.byteLength, 750);
+  assert.throws(() => packClip(Float32Array.of(NaN)));
+  assert.throws(() => unpackClip(Uint8Array.of(16).buffer, { count: 12, step: 1 }));
+});
+
+test('a 4.7 float checkpoint and a new compact clip replay together with correct duration and disk usage', async () => {
+  const disk = profile(), key = 'd'.repeat(64) + '-0';
+  const folder = await (await disk.root.getDirectoryHandle('tellry-audiobook-v1', { create: true })).getDirectoryHandle(key, { create: true });
+  const device = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  await disk.device.set(device);
+  const samples = new Float32Array(24000).fill(0.0123456);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const algorithm = { name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(JSON.stringify(['tellry-audiobook-v1', key, 0])) };
+  const legacy = await crypto.subtle.encrypt(algorithm, device, samples);
+  const header = JSON.stringify({ key, index: 0, iv: Array.from(iv), ms: 500, bytes: samples.byteLength });
+  const handle = await folder.getFileHandle('0', { create: true });
+  handle.file = new File([header.padEnd(256), legacy], '0');
+  const store = bookCheckpoints(disk);
+  const before = await store.inspect(key, 2);
+  await store.run(before, async cp => {
+    assert.deepEqual(await cp.load(0), samples);
+    await cp.save(1, new Float32Array(24000), 500);
+  });
+  const after = await store.inspect(key, 2);
+  const second = await folder.getFileHandle('1');
+  assert.equal(after.saved, 2);
+  assert.equal(after.samples, 48000);
+  assert.equal(after.bytes, handle.file.size + second.file.size);
+  assert.ok(second.file.size < 1100);
+  const track = { progress: after, remaining: { characters: 900, billed: 0 } };
+  const review = await reviewBook([track], {}, null, { m4b: true });
+  assert.equal(review.seconds, 30);
+  assert.equal(review.stored, after.bytes);
+  await store.run(after, async cp => {
+    assert.deepEqual(await cp.load(0), samples);
+    assert.deepEqual(await cp.load(1), new Float32Array(24000));
+  });
+  const info = JSON.parse(await second.file.slice(0, 256).text());
+  info.step *= 2;
+  second.file = new File([JSON.stringify(info).padEnd(256), second.file.slice(256)], '1');
+  await assert.rejects(store.run(after, cp => cp.load(1)), { code: 'checkpoint-invalid' });
 });
