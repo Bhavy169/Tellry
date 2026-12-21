@@ -117,12 +117,21 @@ export function suggestPack(settings, ready, webGpu, offline) {
   return available.find(sameVariant) ?? available.find((p) => p.engine === settings.engine) ?? available[0] ?? null;
 }
 
+/**
+ * Whether Auto runs Kokoro and Supertonic on the graphics card here, as the voice worker finds when it
+ * starts it (graphics.js): Chrome can offer a card that then won't start.
+ */
 export async function hasWebGpu() {
   if (!globalThis.navigator?.gpu) return false;
   let timer;
+  const starts = async () => {
+    const device = await (await navigator.gpu.requestAdapter())?.requestDevice();
+    device?.destroy();
+    return !!device;
+  };
   try {
-    const timeout = new Promise((resolve) => { timer = setTimeout(resolve, 1000, null); });
-    return !!(await Promise.race([navigator.gpu.requestAdapter(), timeout]));
+    const timeout = new Promise((resolve) => { timer = setTimeout(resolve, 1000, false); });
+    return await Promise.race([starts(), timeout]);
   } catch {
     return false;
   } finally {

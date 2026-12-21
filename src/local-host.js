@@ -24,13 +24,19 @@ export const cancelledError = () => Object.assign(new Error('cancelled'), { canc
  * The idle countdown starts when every request sent to the worker has been answered, and stops when
  * a new one is made. A cancelled request settles at once for its caller, but counts as work until the
  * worker answers it: a queued one is answered at once, a running one when it finishes.
+ *
+ * An answer with `graphicsFailed` means the graphics card wouldn't start, or stopped, which that worker
+ * can't recover from. Its unanswered requests go to a new worker, where the card is tried once more.
+ * If it fails there too, a voice whose Device is Auto uses the CPU (`avoidGraphics`) until the worker
+ * is next ended for being idle.
  */
 export function createLocalHost({ createWorker, setTimer = setTimeout, clearTimer = clearTimeout, onReclaim = () => {}, onCacheError = () => {}, allowDownload = modelDownloadAllowed }) {
   let worker = null;
   let nextId = 0;
   let idleMs = idleDelay(DEFAULT_MODEL_IDLE_MINUTES);
   let timer = null;
-  const callers = new Map(); // id -> { resolve, reject, onStatus, settle }: requests whose caller still waits
+  let graphicsFailures = 0; // since a worker was last ended for being idle
+  const callers = new Map(); // id -> { message, retries, resolve, reject, onStatus, settle }: requests whose caller still waits
   const outstanding = new Set(); // ids sent to the current worker and not yet answered
 
   function stopTimer() {
@@ -49,11 +55,37 @@ export function createLocalHost({ createWorker, setTimer = setTimeout, clearTime
     if (!worker || outstanding.size) return; // work arrived after all
     worker.terminate();
     worker = null;
+    graphicsFailures = 0;
     onReclaim();
   }
 
   function fail(error) {
     for (const caller of [...callers.values()]) caller.settle(() => caller.reject(error));
+  }
+
+  function send(id, caller) {
+    try {
+      const w = worker || start();
+      outstanding.add(id);
+      w.postMessage({ ...caller.message, id, ...(graphicsFailures > 1 && { avoidGraphics: true }) });
+    } catch (error) {
+      outstanding.delete(id);
+      caller.settle(() => caller.reject(error));
+      armTimer();
+    }
+  }
+
+  // Moves what's unanswered to a new worker, in the order it was asked for.
+  function replaceWorker() {
+    stopTimer();
+    worker.terminate();
+    worker = null;
+    outstanding.clear();
+    graphicsFailures += 1;
+    for (const [id, caller] of [...callers]) {
+      caller.retries += 1;
+      send(id, caller);
+    }
   }
 
   function start() {
@@ -75,6 +107,8 @@ export function createLocalHost({ createWorker, setTimer = setTimeout, clearTime
       }
       outstanding.delete(data.id);
       const caller = callers.get(data.id);
+      // The card, a fresh start of it, then (for Auto) the CPU.
+      if (data.graphicsFailed && !(caller?.retries >= (caller?.message.options?.device === 'auto' ? 2 : 1))) return replaceWorker();
       if (caller) caller.settle(() => (data.cancelled ? caller.reject(cancelledError()) : caller.resolve(data)));
       armTimer();
     };
@@ -100,10 +134,9 @@ export function createLocalHost({ createWorker, setTimer = setTimeout, clearTime
     stopTimer();
     return new Promise((resolve, reject) => {
       const id = ++nextId;
-      const w = worker || start();
       const onAbort = () => cancel(id);
       const caller = {
-        resolve, reject, onStatus,
+        message, retries: 0, resolve, reject, onStatus,
         settle(how) {
           if (callers.get(id) !== caller) return;
           callers.delete(id);
@@ -112,15 +145,8 @@ export function createLocalHost({ createWorker, setTimer = setTimeout, clearTime
         },
       };
       callers.set(id, caller);
-      outstanding.add(id);
       signal?.addEventListener('abort', onAbort, { once: true });
-      try {
-        w.postMessage({ ...message, id });
-      } catch (error) {
-        outstanding.delete(id);
-        caller.settle(() => reject(error));
-        armTimer();
-      }
+      send(id, caller);
     });
   }
 

@@ -5,6 +5,7 @@ import { pipeline, env as transformersEnv } from '@huggingface/transformers';
 import * as ort from 'onnxruntime-web';
 import { workerQueue } from './local-host.js';
 import { downloadProgress } from './progress.js';
+import { createGraphics, STARTER_MODEL } from './graphics.js';
 import { KITTEN_REPO, KITTEN_SAMPLE_RATE, KITTEN_TRIM_SAMPLES, KITTEN_VOICE_IDS, kittenChunks, kittenSpeed, kittenStyle, kittenTokens, readNpz } from './kitten.js';
 import { KITTEN2_MODELS, isKitten2, joinKitten2, kitten2Files, kitten2Frontend, kitten2Languages, kitten2Pins, kitten2Style, kitten2Tokens, trimKitten2 } from './kitten2.js';
 import { createVerifiedFetch, pinnedUrl, NO_CACHE } from './model-integrity.js';
@@ -74,9 +75,16 @@ transformersEnv.allowLocalModels = false;
 
 const verifiedBytes = async (url) => (await verifiedFetch(url)).arrayBuffer();
 
-async function useWebGpu(device) {
-  return device === 'webgpu' || (device === 'auto' && 'gpu' in navigator && !!(await navigator.gpu.requestAdapter()));
-}
+// The graphics card, started before a model is downloaded for it (see graphics.js). Transformers.js
+// then opens its models on the same ONNX Runtime, so on the device made here.
+const graphics = createGraphics({
+  gpu: navigator.gpu,
+  async start() {
+    const session = await ort.InferenceSession.create(STARTER_MODEL, { executionProviders: ['webgpu'] });
+    await session.release();
+    return ort.env.webgpu.device;
+  },
+});
 
 const progressReporter = (label) => downloadProgress(label, status);
 
@@ -102,8 +110,7 @@ function disposeTensors(map) {
 
 // --- Kokoro ---------------------------------------------------------------------------------------
 
-async function loadKokoro({ device }) {
-  const gpu = await useWebGpu(device);
+async function loadKokoro(options, gpu) {
   const tts = await withProgress('Kokoro model', () => KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {
     // q8 is fastest on CPU; WebGPU needs fp32 for correct output.
     dtype: gpu ? 'fp32' : 'q8',
@@ -123,8 +130,7 @@ async function loadKokoro({ device }) {
 
 const SUPERTONIC = 'onnx-community/Supertonic-TTS-2-ONNX';
 
-async function loadSupertonic({ device }) {
-  const gpu = await useWebGpu(device);
+async function loadSupertonic(options, gpu) {
   const tts = await withProgress('Supertonic model', () => pipeline('text-to-speech', SUPERTONIC, {
     dtype: 'fp32',
     device: gpu ? 'webgpu' : 'wasm',
@@ -335,6 +341,8 @@ async function loadKitten2({ model, language = 'en', weights = 'int8' }) {
 // Every voice but Supertonic and Kitten TTS 2's Japanese reads eSpeak's phonemes.
 const needsEspeak = (engine, options) => engine !== 'supertonic' && !(engine === 'kitten' && isKitten2(options.model) && options.language === 'ja');
 
+// `gpu`: whether to load the model for the graphics card, for the voices that can use one.
+const USES_GRAPHICS = new Set(['kokoro', 'supertonic']);
 const LOADERS = {
   kokoro: loadKokoro,
   supertonic: loadSupertonic,
@@ -351,9 +359,10 @@ function modelKey(engine, options) {
 }
 
 let loaded = null; // { key, generate: Promise<fn> }
+let onGraphics = false; // whether the model loaded, or being loaded, runs on the graphics card
 // Requests are handled one at a time; one cancelled before its turn is answered without running.
 self.onmessage = workerQueue(async (data) => {
-  const { id, engine, text, options, wasmPaths } = data;
+  const { id, engine, text, options, wasmPaths, avoidGraphics } = data;
   // Kitten TTS 2 by its model's name, since its models differ ("Kitten TTS 2 Mini: …").
   const name = engine === 'kitten' && isKitten2(options?.model) ? KITTEN2_MODELS[options.model].name : ENGINE_NAMES[engine] || engine;
   try {
@@ -364,6 +373,7 @@ self.onmessage = workerQueue(async (data) => {
       // Release the previous model's WASM/WebGPU buffers before allocating the new one.
       const previous = loaded;
       loaded = null;
+      onGraphics = false;
       if (previous) {
         try {
           const prevFn = await previous.generate.catch(() => null);
@@ -375,15 +385,21 @@ self.onmessage = workerQueue(async (data) => {
       if (!(engine === 'kitten' && options.language === 'ja')) japaneseG2P = null;
       // eSpeak NG loads beside the model, not after it; a failure shows when phonemes are needed.
       if (needsEspeak(engine, options)) allLanguagesEspeak().catch(() => {});
-      const generate = LOADERS[engine](options);
+      onGraphics = USES_GRAPHICS.has(engine) && await graphics.wanted(options.device, avoidGraphics);
+      if (onGraphics) await graphics.start();
+      const generate = LOADERS[engine](options, onGraphics);
       loaded = { key, generate };
       generate.catch(() => { if (loaded?.generate === generate) loaded = null; });
     }
     const generate = await loaded.generate;
     status('');
+    if (onGraphics) graphics.check();
     const { samples, sampleRate } = await generate(text, options);
+    if (onGraphics) graphics.check();
     postMessage({ type: 'result', id, samples, sampleRate }, [samples.buffer]);
   } catch (e) {
-    postMessage({ type: 'result', id, error: `${name}: ${e.message}` });
+    // local-host.js tries again in a new worker when the graphics card is what failed.
+    const graphicsFailed = onGraphics && await graphics.failed();
+    postMessage({ type: 'result', id, error: `${name}: ${e.message}`, ...(graphicsFailed && { graphicsFailed }) });
   }
 }, postMessage);

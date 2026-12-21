@@ -192,6 +192,68 @@ test('a crashed worker fails its requests and is replaced; its stray messages ar
   await next;
 });
 
+const posted = (worker) => worker.posted.filter((m) => m.type !== 'cancel');
+
+test('a graphics card that fails gets one fresh start, then Auto uses the CPU, with nothing lost', async () => {
+  const { host, workers, timers, fireTimers } = harness();
+  const auto = { engine: 'kokoro', options: { device: 'auto' } };
+  const heard = [];
+  const first = host.request({ ...auto, text: 'one' }).then((r) => heard.push(['one', r.id]));
+  const second = host.request({ ...auto, text: 'two', urgent: true }).then((r) => heard.push(['two', r.id]));
+  workers[0].answer(1, { error: 'Kokoro: no available backend found', graphicsFailed: true });
+  assert.equal(workers.length, 2);
+  assert.equal(workers[0].terminated, true);
+  assert.deepEqual(posted(workers[1]), [{ ...auto, text: 'one', id: 1 }, { ...auto, text: 'two', urgent: true, id: 2 }], 'both again, in order, on the card');
+  workers[0].answer(2); // too late: that worker is gone
+  workers[1].answer(1, { error: 'Kokoro: no available backend found', graphicsFailed: true });
+  assert.equal(workers.length, 3);
+  assert.deepEqual(posted(workers[2]).map((m) => [m.id, m.avoidGraphics]), [[1, true], [2, true]]);
+  workers[2].answer(1);
+  workers[2].answer(2);
+  await Promise.all([first, second]);
+  assert.deepEqual(heard, [['one', 1], ['two', 2]]);
+  // Later sentences stay on the CPU, until the worker is ended for being idle.
+  const third = host.request(auto);
+  assert.equal(posted(workers[2]).at(-1).avoidGraphics, true);
+  workers[2].answer(3);
+  await third;
+  assert.equal(timers.size, 1);
+  fireTimers();
+  const fourth = host.request(auto);
+  assert.equal('avoidGraphics' in posted(workers[3])[0], false);
+  workers[3].answer(4);
+  await fourth;
+});
+
+test('WebGPU chosen outright: one fresh start, then the error, and trying again really tries again', async () => {
+  const { host, workers } = harness();
+  const ask = () => host.request({ engine: 'kokoro', options: { device: 'webgpu' } });
+  const failure = { error: 'Kokoro: the graphics card stopped.', graphicsFailed: true };
+  const first = ask();
+  workers[0].answer(1, failure);
+  workers[1].answer(1, failure);
+  assert.equal((await first).error, failure.error);
+  assert.equal(workers.length, 2);
+  const again = ask();
+  workers[1].answer(2, failure);
+  assert.equal(workers.length, 3, 'a new worker, as the last one can no longer start the card');
+  workers[2].answer(2);
+  assert.equal((await again).error, undefined);
+});
+
+test('a graphics failure brings back no cancelled request, and starts no worker for nobody', async () => {
+  const { host, workers, timers } = harness();
+  const stop = new AbortController();
+  const request = host.request({ engine: 'kokoro', options: { device: 'auto' } }, { signal: stop.signal });
+  stop.abort();
+  await assert.rejects(request, { cancelled: true });
+  workers[0].answer(1, { error: 'x', graphicsFailed: true });
+  assert.equal(workers.length, 1);
+  assert.equal(workers[0].terminated, true);
+  assert.deepEqual(host.state, { running: false, outstanding: 0, waiting: 0, idleTimer: false });
+  assert.equal(timers.size, 0);
+});
+
 test('status from the worker reaches every waiting caller', async () => {
   const { host, workers } = harness();
   const seen = [];
