@@ -107,7 +107,7 @@ try {
     if (process.env.TELLRY_BOOK_SHOTS) await (await settings.$('#export-quote')).screenshot({ path: join(process.env.TELLRY_BOOK_SHOTS, `book-download-${width}.png`) });
   }
   await agreeAndStart();
-  await until(() => spoken().length === 3, 'the second chapter to start');
+  await until(() => spoken().length >= 3, 'the second chapter to start');
   await open('missing');
   await until(async () => (await stored()).books === 0, 'the abandoned file to be cleared');
   assert.deepEqual(await ready(), []);

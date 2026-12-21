@@ -1024,7 +1024,7 @@ export async function setUpExport({
       if (folder) return report('Could not open that folder. Tellry will keep using ' + folder.name + '.');
       pickerFailed = true;
       await updateBookReview();
-      say('Tellry could not open a folder. It will make one file for you to save instead.');
+      if (review) report('Tellry could not open a folder. It will make one file for you to save instead.');
     }
   });
   for (const id of ['#book-single', '#book-batch', '#book-m4b', '#book-local']) $(id).addEventListener('change', () => {

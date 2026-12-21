@@ -311,6 +311,7 @@ test('a picker that refuses to open offers one file, cancelling it changes nothi
   assert.equal(tab.start(), 'Make audiobook');
   assert.equal(tab.$('#book-download-note').hidden, false);
   assert.equal(tab.$('#book-folder').hidden, false, 'it can still be tried again');
+  assert.match(tab.$('#book-report').textContent, /could not open a folder.*one file/);
 
   const chosen = directory();
   chosen.name = 'Books';
