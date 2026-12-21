@@ -4,8 +4,11 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
-## 4.8.0 (unreleased)
+## 4.8.0 (21 December 2026)
 
+- Downloaded voices read up to four short table cells together, with a natural pause between rows. You can still follow the highlight and jump to individual cells.
+- Downloaded voices can prepare about five minutes of audio ahead at your listening speed. Jumps reuse finished audio when available. The buffer fills as your device generates speech.
+- Add, change or delete individual keys in **Settings → API keys**. If Tellry can't read remembered keys, try again before resetting. A confirmed reset removes all saved keys from this browser profile and keeps your other settings.
 - Find text in a chapter or across a book. Replace one match or all matches and undo or redo edits before applying them.
 - Save an encrypted draft on this device. Reopen the same text and load it into the editor to review your changes and get a fresh estimate.
 - Tellry warns before discarding unsaved edits. Saving stays optional.
