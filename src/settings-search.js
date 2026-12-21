@@ -29,7 +29,7 @@ const destinations = [
   ['display', 'Appearance', 'accent colour color theme text font sentence paragraph'],
   ['queue', 'Reading queue', 'next page playlist'],
   ['export', 'Save as audio', 'download mp3 m4b export quote audiobook chapters cover author multilingual preview edit text find replace undo redo save encrypted drafts'],
-  ['keys', 'API keys', 'credentials passphrase idle lock unlock session vault'],
+  ['keys', 'API keys', 'credentials passphrase idle lock unlock session vault add change replace delete reset retry unreadable'],
   ['shortcuts', 'Shortcuts and help', 'updates keys keyboard remap playback shortcuts support feedback'],
   ['usage', 'Usage and spending limit', 'budget cost price stop statistics csv monthly'],
   ['backups', 'Backups and sync', 'restore import export saved preferences servers'],

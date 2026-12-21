@@ -1147,9 +1147,9 @@ export function createPlayer(h) {
       if (clip.at !== null) clip.at = performance.now();
     },
     // `ready` of the `total` clips after the playing one are ready, holding `seconds` of speech.
-    setBuffer({ ready = 0, total = 0, seconds = 0 } = {}) {
+    setBuffer({ ready = 0, total = 0, seconds = 0, targetSeconds = 0 } = {}) {
       const gauge = $('.buffer');
-      const fraction = total ? ready / total : 1; // nothing after this clip: all of it is ready
+      const fraction = ready >= total ? 1 : targetSeconds ? Math.min(1, seconds / targetSeconds) : ready / total;
       gauge.querySelector('b').style.height = `${Math.round(fraction * 100)}%`;
       const text = !total ? 'Buffered to the end'
         : `Buffered ahead: ${Math.round(seconds)} s of speech${ready < total ? ', loading more' : ''}`;

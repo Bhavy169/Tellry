@@ -578,7 +578,7 @@
       <section class="panel" id="section-keys" role="tabpanel" aria-labelledby="tab-keys" hidden>
         <header class="panel-head">
           <h2>API keys</h2>
-          <p class="lead">Keys for cloud voices and your servers. Enter each with its engine under Voices. Tellry sends each key to its configured service, never to the page being read.</p>
+          <p class="lead">Manage keys for cloud voices and your servers. Tellry sends each key to its configured service, never to the page being read.</p>
         </header>
 
         <!-- How API keys are kept (key-storage.js). Hidden until the key vault answers. None of these
@@ -647,11 +647,21 @@
             <button type="button" class="link-button key-forgot" id="key-forgot">Forgot your passphrase?</button>
           </div>
 
+          <div class="key-panel" id="key-unreadable" role="group" aria-labelledby="key-unreadable-title" hidden>
+            <p class="key-panel-title" id="key-unreadable-title">Tellry can’t read your saved keys on this device</p>
+            <p class="note">Your keys are stored together. Try again before resetting them. Until Tellry can read them, you can’t change or delete individual keys.</p>
+            <div class="button-row">
+              <button type="button" class="secondary" id="key-retry">Try again</button>
+              <button type="button" class="secondary" id="key-recover">Reset saved keys…</button>
+            </div>
+          </div>
+
           <!-- Reset: deletes the saved keys and the passphrase, only with the box ticked. -->
           <div class="key-panel key-reset" id="key-reset" role="group" aria-labelledby="key-reset-title" hidden>
             <p class="key-panel-title" id="key-reset-title">Reset your keys</p>
-            <p class="note">Without the passphrase, the saved keys can't be decrypted. Resetting deletes the passphrase and every API key Tellry has saved: OpenAI, ElevenLabs, Google Gemini, OpenRouter and your local servers. Keys you enter afterwards are kept with Remember until you choose otherwise. This can't be undone.</p>
-            <label class="consent"><input type="checkbox" id="key-reset-consent"> Delete my saved API keys and passphrase</label>
+            <p class="note" id="key-reset-passphrase">Without the passphrase, the saved keys can't be decrypted. Resetting deletes the passphrase and every API key Tellry has saved: OpenAI, ElevenLabs, Google Gemini, OpenRouter and your local servers. Keys you enter afterwards are kept with Remember until you choose otherwise. This can't be undone.</p>
+            <p class="note" id="key-reset-remember" hidden>This permanently deletes all API keys saved by Tellry in this browser profile, including server keys. Your other settings will stay the same. You’ll need to enter your keys again.</p>
+            <label class="consent"><input type="checkbox" id="key-reset-consent"><span>Delete my saved API keys<span id="key-reset-and-passphrase"> and passphrase</span></span></label>
             <div class="button-row">
               <button type="button" class="danger" id="key-reset-confirm" disabled>Reset keys</button>
               <button type="button" class="secondary" id="key-reset-cancel">Cancel</button>
@@ -667,7 +677,15 @@
             <thead><tr><th scope="col">Service</th><th scope="col">Key</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
             <tbody id="saved-keys"></tbody>
           </table>
-          <p class="hint" id="saved-keys-note">A key is never shown here. Delete one to stop Tellry using it; enter a new one with its engine under Voices.</p>
+          <form id="key-editor" class="key-panel" hidden>
+            <label class="key-panel-title" for="key-value" id="key-editor-label"></label>
+            <div class="secret"><input id="key-value" type="password" autocomplete="off" spellcheck="false" required></div>
+            <div class="button-row">
+              <button type="submit" id="key-save" class="primary">Save key</button>
+              <button type="button" id="key-cancel" class="secondary">Cancel</button>
+            </div>
+          </form>
+          <p class="hint" id="saved-keys-note">Saved keys stay hidden here. Deleting a key removes it from Tellry without revoking it at the service.</p>
           <p class="hint" id="saved-keys-status" role="status" aria-live="polite"></p>
         </div>
       </section>

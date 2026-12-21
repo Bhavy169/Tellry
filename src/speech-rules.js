@@ -339,7 +339,14 @@ export function applySpeechRulesToChunkMapped(sentences, start, end, rules) {
     if (typeof raw !== 'string') continue;
     const mapped = transform(raw, cfg, cuts?.get(i) ?? []);
     if (!mapped.text) continue;
-    if (texts.length > 0) cursor += 1; // joining space
+    if (parts.length) {
+      // Short table cells can share a clip. Give the voice a boundary between
+      // values, without adding punctuation to the transcript or its word spans.
+      const newCell = sentences[parts.at(-1).sentence].blockIndex !== sentences[i].blockIndex;
+      const separator = newCell && !/[.,;:!?…。，；：！？]$/.test(texts.at(-1)) ? '; ' : ' ';
+      texts.push(separator);
+      cursor += separator.length;
+    }
     // Keep word offsets relative to the cell value, after its spoken label.
     const label = sentences[i].speechLabel;
     const prefix = label ? transform(label, cfg, []).text : '';
@@ -357,7 +364,7 @@ export function applySpeechRulesToChunkMapped(sentences, start, end, rules) {
     });
     cursor = spokenEnd;
   }
-  return { text: texts.join(' '), parts };
+  return { text: texts.join(''), parts };
 }
 
 /**

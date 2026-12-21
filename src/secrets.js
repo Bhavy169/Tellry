@@ -243,7 +243,7 @@ export class WrongPassphraseError extends Error {
 }
 
 export class SecretsUnreadableError extends Error {
-  constructor(message = "Your saved API keys can't be read on this device. Forget them and enter them again.") {
+  constructor(message = "Tellry can't read your saved keys on this device. Open Settings → API keys to try again or reset them.") {
     super(message);
     this.name = 'SecretsUnreadableError';
     this.code = 'unreadable';
@@ -409,19 +409,22 @@ export function indexedDbDeviceKeys({ subtle = crypto.subtle, idb = globalThis.i
     request.onsuccess = () => resolve(request.result ?? null);
     request.onerror = () => reject(request.error);
   }));
+  const get = async ({ fresh = false } = {}) => {
+    if (fresh || !cached) cached = await read();
+    return cached;
+  };
   return {
-    async get() {
-      if (!cached) cached = await read();
-      return cached;
-    },
+    get,
     async getOrCreate() {
-      if (!cached) cached = await read();
-      if (cached) return cached;
+      // A reset or restore can change the device key while a page is open.
+      // Don't save replacements with an obsolete in-memory copy.
+      const existing = await get({ fresh: true });
+      if (existing) return existing;
       const key = await subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
       await withStore('readwrite', (store) => { store.add(key, ID); });
-      cached = await read();
-      if (!cached) throw new Error("couldn't store the device key");
-      return cached;
+      const stored = await get({ fresh: true });
+      if (!stored) throw new Error("couldn't store the device key");
+      return stored;
     },
   };
 }
@@ -613,13 +616,17 @@ export function createSecretStore({
   const newRecordId = () => toBase64(randomBytes(12));
 
   async function openWithDeviceKey(box, kind) {
-    const key = await deviceKeys.get();
-    if (!key) throw new SecretsUnreadableError();
-    try {
-      return await openBox(key, box, associatedData(kind));
-    } catch {
-      throw new SecretsUnreadableError();
+    // On a mismatch, check IndexedDB once before reporting the keys as unreadable.
+    for (const fresh of [false, true]) {
+      const key = await deviceKeys.get({ fresh });
+      if (!key) break;
+      try {
+        return await openBox(key, box, associatedData(kind));
+      } catch {
+        if (fresh) break;
+      }
     }
+    throw new SecretsUnreadableError();
   }
 
   // The unlocked key of a passphrase record, from the session, or null while locked. Every use of the
@@ -1088,8 +1095,23 @@ export function createSecretStore({
      * Forgets every key, in every mode, and goes back to remembering them on this device. The idle
      * lock time is a preference, not a key, so it's kept.
      */
-    async reset() {
+    async reset({ onlyIfUnreadable = false } = {}) {
       await withLock(async () => {
+        // Recheck under the write lock. A retry or another tab may have restored access
+        // since the person agreed to discard the unreadable Remember record.
+        if (onlyIfUnreadable) {
+          const record = parseRecord(await readLocal());
+          let unreadable = false;
+          if (record.mode === 'remember') {
+            try {
+              await readValues(record);
+            } catch (error) {
+              if (!(error instanceof SecretsUnreadableError)) throw error;
+              unreadable = true;
+            }
+          }
+          if (!unreadable) throw new Error('Your saved keys changed. Nothing was deleted.');
+        }
         const { settings } = await local.get('settings');
         const changes = { [STORE_KEY]: { v: FORMAT, mode: 'remember', box: null } };
         if (hasSecretFields(settings)) changes.settings = withoutSecrets(settings);

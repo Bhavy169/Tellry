@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {
   createSecretStore, inProcessLocks, withEngineKey, secretIdFor, legacySecretsIn, withoutSecrets, hasSecretFields, isSecretId,
   profileSecretId, secrets, STORE_KEY, SESSION_KEY, POLICY_KEY, DEADLINE_KEY, KDF_DEFAULT_ITERATIONS, SecretsLockedError, WrongPassphraseError,
-  SecretsUnreadableError,
+  SecretsUnreadableError, indexedDbDeviceKeys,
 } from '../src/secrets.js';
-import { storageArea, memoryDeviceKeys, fakeClock } from './fake-chrome.js';
+import { storageArea, memoryDeviceKeys, fakeClock, fakeIndexedDB } from './fake-chrome.js';
 
 // Small work factors keep the tests quick; the real ones are checked separately.
 const KDF = { defaultIterations: 2000, minIterations: 1000 };
@@ -76,9 +76,27 @@ test('a lost device key makes remembered keys unreadable, never wrong; reset sta
   await assert.rejects(store.get('openai'), SecretsUnreadableError);
   await assert.rejects(store.set('gemini', 'g'), SecretsUnreadableError, "a new key doesn't silently replace the unreadable ones");
   assert.equal((await store.state()).unreadable, true);
-  await store.reset();
+  await store.reset({ onlyIfUnreadable: true });
   await store.set('gemini', 'g');
+  await assert.rejects(store.reset({ onlyIfUnreadable: true }), /Nothing was deleted/);
   assert.equal(await store.get('gemini'), 'g');
+});
+
+test('a warm page reads a replacement device key and cannot save new keys under the old one after reset', async () => {
+  let db = fakeIndexedDB();
+  const idb = { open: (...args) => db.open(...args) };
+  const { store, local, session, locks } = setup({ deviceKeys: indexedDbDeviceKeys({ idb }) });
+  const reopen = () => setup({ local, session, locks, deviceKeys: indexedDbDeviceKeys({ idb }) }).store;
+  await store.set('openai', 'first');
+  db = fakeIndexedDB();
+  const fresh = reopen();
+  await fresh.reset({ onlyIfUnreadable: true });
+  await fresh.set('openai', 'second');
+  assert.equal(await store.get('openai'), 'second', 'the warm page refreshes after a mismatch');
+  db = fakeIndexedDB();
+  await reopen().reset({ onlyIfUnreadable: true });
+  await store.set('openai', 'third');
+  assert.equal(await reopen().get('openai'), 'third', 'a new page can open the replacement');
 });
 
 test('keys saved by a newer Tellry are never overwritten', async () => {
@@ -86,6 +104,7 @@ test('keys saved by a newer Tellry are never overwritten', async () => {
   local.data.set(STORE_KEY, { v: 2, mode: 'remember', box: { future: true } });
   await assert.rejects(store.get('openai'), SecretsUnreadableError);
   await assert.rejects(store.set('openai', 'x'), SecretsUnreadableError);
+  await assert.rejects(store.reset({ onlyIfUnreadable: true }), SecretsUnreadableError);
   assert.equal(record(local).v, 2);
 });
 

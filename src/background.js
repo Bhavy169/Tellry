@@ -1,4 +1,4 @@
-import { forSpeech, IN_BROWSER_ENGINES, DEVICE_MESSAGE, deviceError } from './on-device.js';
+import { forSpeech, IN_BROWSER_ENGINES, LOCAL_AHEAD_CLIPS, DEVICE_MESSAGE, deviceError } from './on-device.js';
 import { chatHost, chatSettings, readChatPrefs } from './chat-prefs.js';
 // Service worker: routes messages between the page (content script), the offscreen audio
 // player, and chrome.tts. Kept stateless apart from chrome.storage.session so it survives restarts.
@@ -692,8 +692,13 @@ async function handleFromTab(msg, tabId, title, tabUrl) {
         // the turn is checked again once it's there, right before the sentence is sent.
         await ensureOffscreen();
         if (overtaken()) return { ok: true };
+        // Use the resolved voice here. A fallback or a settings change can redirect playback
+        // after the page has prepared a long list for a downloaded voice.
+        const local = IN_BROWSER_ENGINES.has(speech.engine);
         await sendOffscreen({
-          cmd: 'speak', tabId, seq: msg.seq, text: msg.text, prefetch: Array.isArray(msg.prefetch) ? msg.prefetch.slice(0, 3) : undefined,
+          cmd: 'speak', tabId, seq: msg.seq, text: msg.text,
+          prefetch: Array.isArray(msg.prefetch) ? msg.prefetch.slice(0, local ? LOCAL_AHEAD_CLIPS : 3) : undefined,
+          ...(msg.tablePlayback === true && local && { tablePlayback: true }),
           startAt: msg.startAt, title, settings: speech, lang: pageLang(msg.lang),
         });
       }

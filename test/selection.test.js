@@ -70,7 +70,7 @@ const PAGE = `
     <main><p>The article starts here and goes on for a good while. It has a second sentence too. And a third one, to be sure.</p></main>
     <aside><p>Sidebar tip one. Sidebar tip two. Sidebar tip three without a stop</p></aside>`;
 
-function fixture(body = PAGE) {
+function fixture(body = PAGE, settings = { engine: 'gemini' }, timer = null) {
   const dom = new JSDOM(`<!doctype html><html><head></head><body>${body}
   </body></html>`, { url: 'https://example.com/post', runScripts: 'outside-only', pretendToBeVisual: true });
   const { window } = dom;
@@ -86,17 +86,18 @@ function fixture(body = PAGE) {
   window.Element.prototype.attachShadow = function (options) { return attachShadow.call(this, { ...options, mode: 'open' }); };
   window.chrome = {
     runtime: {
-      id: 'narro',
+      id: 'narro', getURL: path => 'chrome-extension://narro/' + path,
       onMessage: { addListener: (listener) => listeners.add(listener), removeListener: (listener) => listeners.delete(listener) },
       sendMessage: async (message) => {
         messages.push(message);
+        if (message.type === 'sleep-timer-status') return { ok: true, timer };
         return message.type === 'cached' ? { index: -1 } : { ok: true };
       },
     },
-    storage: { local: { get: async () => ({ settings: { engine: 'gemini' } }), set: async (value) => { stored.push(value); } }, onChanged: { addListener() {} } },
+    storage: { local: { get: async () => ({ settings }), set: async (value) => { stored.push(value); } }, onChanged: { addListener() {} } },
   };
   window.eval(bundle);
-  const message = (value) => { for (const listener of listeners) listener(value, {}, () => {}); };
+  const message = (value, sender = {}) => { for (const listener of listeners) listener(value, sender, () => {}); };
   const speaks = () => messages.filter((m) => m.type === 'speak');
   const shadow = () => window.document.getElementById('ai-reader-host')?.shadowRoot;
   const info = () => shadow()?.querySelector('.info .text')?.textContent;
@@ -107,6 +108,115 @@ function fixture(body = PAGE) {
   };
   return { dom, window, message, messages, speaks, info, play, stored, shadow };
 }
+
+const TABLE = `<table>
+  <tr><th>Ignore Build</th><th>Released</th><th>Changes</th></tr>
+  <tr><td><a href="#">153</a></td><td hidden>Private</td><td>Monday noon</td><td>53</td></tr>
+  <tr><td>247</td><td>Tuesday morning</td><td>64 outside</td></tr>
+</table>`;
+
+async function selectTable(t, settings, timer) {
+  const context = fixture(TABLE, settings, timer);
+  t.after(() => {
+    context.message({ type: 'control', action: 'stop' });
+    context.window.close();
+  });
+  const { document, getSelection } = context.window;
+  getSelection().addRange(select(document, 'Build', 0, '64 outside', 2));
+  context.message({ type: 'control', action: 'selection' });
+  await until(() => context.speaks().length === 1, 'the selected table');
+  return context;
+}
+
+test('local speech groups selected cells by row, prefetches exactly what plays and still highlights each cell', async t => {
+  const { window, speaks, message, shadow } = await selectTable(t, { engine: 'kitten' });
+  const header = speaks()[0];
+  assert.equal(header.text, 'Build; Released; Changes');
+  assert.equal(header.tablePlayback, true);
+  assert.deepEqual([...header.prefetch], ['153; Monday noon; 53', '247; Tuesday morning; 64']);
+  const highlighted = () => window.CSS.highlights.get('ai-reader-sentence').ranges[0].toString();
+  assert.equal(highlighted(), 'Build');
+  message({ type: 'tts-event', event: 'started', seq: header.seq });
+  for (const [time, cell] of [[4, 'Released'], [9, 'Changes']]) {
+    message({ type: 'tts-event', event: 'progress', seq: header.seq, time, duration: 10 });
+    assert.equal(highlighted(), cell);
+  }
+  assert.equal(shadow().querySelector('.para').textContent, '¶ 3 / 9');
+  message({ type: 'tts-event', event: 'ended', seq: header.seq });
+  assert.equal(speaks().length, 1, 'keep the break after the row');
+  await until(() => speaks().length === 2, 'the first data row');
+  assert.equal(speaks()[1].text, header.prefetch[0]);
+  assert.equal(highlighted(), '153');
+  message({ type: 'control', action: 'next' });
+  await until(() => speaks().length === 3, 'a jump within the row');
+  assert.equal(speaks()[2].text, 'Monday noon; 53');
+  assert.equal(speaks()[2].startAt, 0);
+  assert.equal(highlighted(), 'Monday noon');
+  assert.deepEqual([...speaks()[2].prefetch], [header.prefetch[1]]);
+});
+
+test('a long selection offers ready-to-speak rows well ahead and a side-panel jump uses the same text', async t => {
+  const rows = Array.from({ length: 140 }, (_, i) => `<tr><td>Row ${i}</td><td>Value ${i}</td></tr>`);
+  const ctx = fixture('<table>' + rows.join('') + '</table>', { engine: 'kokoro' });
+  const { window, message, speaks, messages, shadow } = ctx;
+  t.after(() => {
+    message({ type: 'control', action: 'stop' });
+    window.close();
+  });
+  const range = window.document.createRange();
+  range.selectNodeContents(window.document.querySelector('table'));
+  window.getSelection().addRange(range);
+  message({ type: 'control', action: 'selection' });
+  await until(() => speaks().length === 1, 'the first row');
+  const [first] = speaks();
+  assert.equal(first.prefetch.length, 139);
+  assert.equal(first.prefetch[104], 'Row 105; Value 105');
+  message({ type: 'tts-event', event: 'buffer', seq: first.seq, total: 139, ready: 40, seconds: 150, targetSeconds: 300 });
+  assert.equal(shadow().querySelector('.buffer').getAttribute('aria-valuenow'), '0.50');
+  const { readingId } = messages.find(m => m.type === 'reader-transcript');
+  message({ type: 'listening', action: 'jump', index: 210, readingId }, { url: 'chrome-extension://narro/sidepanel.html' });
+  await until(() => speaks().length === 2, 'the requested row');
+  assert.equal(speaks()[1].text, first.prefetch[104]);
+  assert.deepEqual([...speaks()[1].prefetch], [...first.prefetch.slice(105)]);
+});
+
+test('table grouping stays local and respects a paragraph sleep timer', async t => {
+  for (const engine of ['kokoro', 'supertonic', 'piper']) {
+    const ctx = await selectTable(t, { engine });
+    assert.equal(ctx.speaks()[0].text, 'Build; Released; Changes', engine);
+  }
+  for (const engine of ['system', 'gemini', 'localServer']) {
+    const ctx = await selectTable(t, { engine });
+    assert.equal(ctx.speaks()[0].text, 'Build', engine);
+    assert.equal(ctx.speaks()[0].tablePlayback, undefined);
+    assert.equal(ctx.speaks()[0].prefetch[0], 'Released');
+  }
+  const timed = await selectTable(t, { engine: 'kokoro' }, { mode: 'paragraph' });
+  assert.equal(timed.speaks()[0].text, 'Build');
+  assert.equal(timed.speaks()[0].prefetch.length, 0);
+  timed.play(timed.speaks()[0]);
+  assert.ok(timed.messages.some(m => m.type === 'sleep-timer-clear'));
+  assert.equal(timed.messages.findLast(m => m.type === 'reader-state').status, 'paused');
+});
+
+test('a heading can start while the first local row generates, and languages stay independent', async t => {
+  const heading = fixture('<h2>Schedule</h2>' + TABLE, { engine: 'kokoro' });
+  t.after(() => heading.window.close());
+  const { document, getSelection } = heading.window;
+  getSelection().addRange(select(document, 'Schedule', 0, 'Changes', 7));
+  heading.message({ type: 'control', action: 'selection' });
+  await until(() => heading.speaks().length === 1, 'the heading');
+  const [first] = heading.speaks();
+  assert.equal(first.text, 'Schedule');
+  assert.deepEqual([...first.prefetch], ['Ignore Build; Released; Changes']);
+  assert.equal(first.tablePlayback, true);
+
+  const multi = await selectTable(t, { engine: 'kitten', switchLanguages: true });
+  const [cell] = multi.speaks();
+  assert.equal(cell.text, 'Build');
+  assert.equal(cell.localChat.lang, 'en');
+  assert.equal(cell.prefetch.length, 0);
+});
 
 test('reading the selection reads just that, even outside the article, then stops without moving the saved position', async () => {
   const context = fixture();

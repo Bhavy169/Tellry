@@ -1,5 +1,5 @@
 import { chatSettings } from './chat-prefs.js';
-import { IN_BROWSER_ENGINES, requireRemoteSpeech } from './on-device.js';
+import { IN_BROWSER_ENGINES, LOCAL_AHEAD_CLIPS, requireRemoteSpeech } from './on-device.js';
 // Offscreen document: synthesizes and plays audio. Driven by the background service worker.
 import { synthesize, cacheKey, providerWordTimings, clipAlignment, cancelLocalSpeech, hideKey } from './engines.js';
 import { previewText, previewKey, safeSampleUrl } from './previews.js';
@@ -22,6 +22,9 @@ import { exportDirectory, createExportFile, removeExportFile, clearExportFiles }
 // 3 MB a minute). The least recently played go first.
 const CACHE_LIMIT = 80;
 const CACHE_BYTES = 64 * 1024 * 1024;
+const LOCAL_AHEAD_SECONDS = 5 * 60;
+// Leave space for the playing clip and recent history even at high sample or playback rates.
+const LOCAL_AHEAD_BYTES = CACHE_BYTES * 0.75;
 // Seconds of audio (at the current speed) left when 'nearly-ended' is sent, so the reader can
 // prepare what comes next (e.g. turn a Kindle page) while the sentence finishes.
 const NEARLY_ENDED_LEAD = 1.5;
@@ -292,19 +295,33 @@ function reportBuffer() {
   if (!token?.ahead) return;
   let ready = 0;
   let seconds = 0;
+  let bytes = 0;
+  let total = token.ahead.length;
   for (const key of token.ahead) {
     if (!sizes.has(key)) break;
     ready++;
     seconds += durations.get(key) || 0;
+    bytes += sizes.get(key);
+    if (token.local && enoughAhead(seconds, bytes)) {
+      total = ready;
+      break;
+    }
   }
-  emit(token.tabId, token.seq, 'buffer', { ready, total: token.ahead.length, seconds });
+  emit(token.tabId, token.seq, 'buffer', { ready, total, seconds,
+    ...(token.local && { targetSeconds: LOCAL_AHEAD_SECONDS * rate }) });
+}
+
+function enoughAhead(seconds, bytes) {
+  return seconds >= LOCAL_AHEAD_SECONDS * rate || bytes >= LOCAL_AHEAD_BYTES;
 }
 
 function trimCache() {
+  // Hundreds of short table rows can fit in the same byte budget as a few long paragraphs.
+  const limit = CACHE_LIMIT + (current?.local ? LOCAL_AHEAD_CLIPS : 0);
   let bytes = 0;
   for (const size of sizes.values()) bytes += size;
   for (const key of cache.keys()) {
-    if (cache.size <= CACHE_LIMIT && bytes <= CACHE_BYTES) break;
+    if (cache.size <= limit && bytes <= CACHE_BYTES) break;
     if (cache.size === 1) break; // the clip just asked for stays, however large
     bytes -= sizes.get(key) || 0;
     forget(key);
@@ -471,14 +488,32 @@ function playbackFailed(clip) {
   emit(clip.tabId, clip.seq, 'error', { message: 'Audio playback failed.', code: 'playback' });
 }
 
+// Only one speculative synthesis at a time. On a jump the old loop can finish its
+// outstanding clip, but cannot queue any more ahead of the new playback position.
+async function fillAhead(token, generation, settings, texts, lang, next) {
+  let seconds = 0;
+  let bytes = 0;
+  for (let i = 0; i < texts.length; i++) {
+    if (current !== token || generation !== prefetchGeneration) return;
+    const blob = await (i === 0 ? next : getAudio(settings, texts[i], undefined, lang).catch(() => {}));
+    if (!token.local) continue;
+    if (!blob) return; // no useful continuous buffer beyond a failed clip
+    seconds += await clipSeconds(blob).catch(() => 0);
+    bytes += blob.size;
+    if (enoughAhead(seconds, bytes)) return;
+  }
+}
+
 // `startAt` (0–1): start partway into the clip, at the pause nearest that point, when a jump lands
 // on a sentence inside a cached clip.
-async function speak({ tabId, seq, text, prefetch = [], settings, startAt = 0, title, lang = 'en' }) {
+async function speak({ tabId, seq, text, prefetch = [], settings, startAt = 0, title, lang = 'en', tablePlayback = false }) {
   stopAudio();
   interruptPreview(); // reading starts: a preview playing gives way
   sessionFor(settings); // another voice than before: what was synthesizing for the old one stops
+  const local = IN_BROWSER_ENGINES.has(settings.engine);
+  const prefix = cacheKey(settings);
   current = {
-    tabId, seq, title, ready: false, ahead: prefetch.map((t) => keyOf(settings, t)),
+    tabId, seq, title, local, ready: false, ahead: prefetch.map((t) => `${prefix}|${t}`),
     engine: settings.engine, model: usageModel(settings.engine, settings[settings.engine]?.model), reportedMs: 0,
   };
   const token = current;
@@ -498,13 +533,10 @@ async function speak({ tabId, seq, text, prefetch = [], settings, startAt = 0, t
     if (prefetch.length && generation === prefetchGeneration) {
       // One request at a time, sharing the first promise with the startup gate.
       const next = getAudio(settings, prefetch[0], undefined, lang).catch(() => {});
-      next.then(async () => {
-        for (const t of prefetch.slice(1)) {
-          if (current !== token || generation !== prefetchGeneration) return;
-          await getAudio(settings, t, undefined, lang).catch(() => {});
-        }
-      });
-      if (buffering) {
+      void fillAhead(token, generation, settings, prefetch, lang, next);
+      // During local table playback a single clip can contain several cells.
+      // Start the heading or row as soon as it's ready while the next one generates.
+      if (buffering && !tablePlayback) {
         // Short headings, seeks and unknown lengths still wait. Never hold a ready
         // pair of clips for a slow decoder. Check the live rate after measuring.
         const minimum = Math.max(MIN_BUFFERED_MS, (performance.now() - requestedAt) * 1.5);
@@ -902,6 +934,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case 'rate':
       rate = msg.rate;
       audio.playbackRate = rate;
+      if (current?.local) reportBuffer();
       showPosition();
       break;
     case 'stop':

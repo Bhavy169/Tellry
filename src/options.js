@@ -136,6 +136,7 @@ function buildTabs() {
 
 function showSection(id, { updateHash = true } = {}) {
   const section = sections.find((s) => s.id === id) ?? sections[0];
+  if (section.id !== 'keys') closeKeyEditor();
   for (const other of sections) {
     const selected = other === section;
     const tab = document.getElementById(`tab-${other.id}`);
@@ -345,6 +346,7 @@ async function chooseEngine(next, applyLocalVoice) {
 function keyHint(engine) {
   if (!CLOUD_ENGINES.has(engine) || settings[engine].apiKey) return '';
   const name = ENGINE_NAMES[engine];
+  if (keyStatus?.unreadable) return ' Open API keys to retry or reset your saved keys.';
   if (!keyStatus?.locked && keysBlocked !== 'locked') return ` Enter your ${name} API key below to read with it.`;
   return keyStatus?.savedIds && !keyStatus.savedIds.includes(engine)
     ? ` Unlock your keys under API keys, then enter your ${name} API key below.`
@@ -643,7 +645,7 @@ async function loadKeys() {
   showKeyState();
   // Locked keys are explained under API keys and in each key field; any other reason goes here, and
   // is cleared once the keys can be read again.
-  const problem = blocked === 'locked' ? '' : blocked;
+  const problem = blocked === 'locked' || keyStatus?.unreadable ? '' : blocked;
   if (problem) setStatus(problem, true);
   else if (keyProblemShown) setStatus('');
   keyProblemShown = !!problem;
@@ -662,13 +664,15 @@ function refreshKeyInputs() {
 function showKeyState() {
   const locked = !!keyStatus?.locked || keysBlocked === 'locked';
   const problem = keysBlocked === 'locked' ? '' : keysBlocked;
+  if (locked || problem || keyStatus?.unreadable) closeKeyEditor();
   for (const input of keyInputs()) {
     input.dataset.placeholder ??= input.placeholder;
     const reveal = input.nextElementSibling?.classList.contains('reveal') ? input.nextElementSibling : null;
     if (locked) input.dispatchEvent(new Event('conceal')); // hide a key that was shown
-    input.disabled = locked || !!problem;
+    input.disabled = locked || !!problem || !!keyStatus?.unreadable;
     if (reveal) reveal.disabled = input.disabled;
-    input.placeholder = locked ? 'Locked. Unlock your keys under API keys.' : input.dataset.placeholder;
+    input.placeholder = locked ? 'Locked. Unlock your keys under API keys.'
+      : keyStatus?.unreadable ? 'Open API keys to retry or reset.' : input.dataset.placeholder;
     input.title = problem;
   }
 }
@@ -723,7 +727,9 @@ async function storeServerKey(id, { value, at }) {
   const { stored } = await updateSettingsAndKeys((now) => (serverKeyAt(id, now) === at ? { set: { [id]: value } } : undefined));
   if (!stored.includes(id)) {
     setStatus("A server's address changed elsewhere (a restore or Chrome sync) before its API key was saved. Enter the key again for the server as it is now.", true);
+    return false;
   }
+  return true;
 }
 
 function sendKey(id) {
@@ -732,7 +738,11 @@ function sendKey(id) {
   clearTimeout(edit.timer);
   keyEdits.delete(id);
   const write = (edit.at === null ? secrets.set(id, edit.value) : storeServerKey(id, edit))
-    .catch((error) => setStatus(`Couldn't save the API key: ${error.message}`, true))
+    .then((result) => result !== false)
+    .catch((error) => {
+      setStatus(`Couldn't save the API key: ${error.message}`, true);
+      return false;
+    })
     .finally(() => {
       if (keyWrites.get(id) !== write) return;
       keyWrites.delete(id);
@@ -771,14 +781,48 @@ async function followKeyStatus(status, reason, previous) {
   keyStatus = status;
   showKeyState();
   renderSavedKeys();
-  const changed = !previous || previous.locked !== status.locked || previous.mode !== status.mode || reason === 'reset';
+  const changed = !previous || previous.locked !== status.locked || previous.mode !== status.mode ||
+    previous.unreadable !== status.unreadable || reason === 'reset' || reason === 'retry';
   if (changed) {
     await loadKeys();
-    if (!status.locked) loadLiveLists();
+    if (!status.locked && !status.unreadable) loadLiveLists();
   }
 }
 
-// Every saved key, by service, never shown: Saved or Not set, with Delete.
+// A blank replacement field, separate from the active voice and its auto-saving inputs.
+// Remember the intended server at the time the editor opened, even for an inactive profile.
+let keyDraft = null;
+function closeKeyEditor() {
+  if (!keyDraft) return;
+  keyDraft = null;
+  $('#key-value').value = '';
+  $('#key-value').dispatchEvent(new Event('conceal'));
+  $('#key-editor').hidden = true;
+}
+
+function editKey(id, name, saved) {
+  closeKeyEditor();
+  keyDraft = { id, name, at: serverKeyAt(id) };
+  $('#saved-keys-status').textContent = '';
+  $('#key-editor-label').textContent = `${saved ? 'Replace' : 'Add'} the ${name} API key`;
+  $('#key-editor').hidden = false;
+  $('#key-editor').scrollIntoView?.({ block: 'nearest' });
+  $('#key-value').focus();
+}
+
+async function submitKey(event) {
+  event.preventDefault();
+  const value = $('#key-value').value.trim();
+  if (!keyDraft || !value) return;
+  const { id, name, at } = keyDraft;
+  closeKeyEditor();
+  clearTimeout(keyEdits.get(id)?.timer);
+  keyEdits.set(id, { value, at, timer: null });
+  const saved = await sendKey(id);
+  $('#saved-keys-status').textContent = saved ? `${name} API key saved.` : `Couldn't save the ${name} API key.`;
+  renderSavedKeys();
+}
+
 async function renderSavedKeys() {
   let state;
   try {
@@ -788,13 +832,15 @@ async function renderSavedKeys() {
   }
   const badge = $('#tab-keys .badge');
   if (badge) {
-    badge.hidden = !state.locked;
-    badge.textContent = 'Locked';
+    badge.hidden = !state.locked && !state.unreadable;
+    badge.textContent = state.unreadable ? 'Unreadable' : 'Locked';
   }
   const rows = [
     ...ENGINE_SECRET_IDS.map((id) => ({ id, name: ENGINE_NAMES[id], kind: '' })),
     ...(settings.localServerProfiles || []).map((profile) => ({ id: profileSecretId(profile.id), name: profileLabel(profile), kind: 'Your server' })),
   ];
+  if (keyDraft && (state.locked || state.unreadable || keyDraft.at !== serverKeyAt(keyDraft.id))) closeKeyEditor();
+  $('#saved-keys-note').hidden = !!state.unreadable;
   $('#saved-keys').replaceChildren(...rows.map(({ id, name, kind }) => {
     const row = document.createElement('tr');
     const service = document.createElement('td');
@@ -813,6 +859,15 @@ async function renderSavedKeys() {
     value.append(dot);
     const actions = document.createElement('td');
     actions.className = 'act';
+    if (!state.locked && !state.unreadable) {
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'btn small';
+      edit.textContent = saved ? 'Change' : 'Add';
+      edit.setAttribute('aria-label', `${edit.textContent} the ${name} API key`);
+      edit.addEventListener('click', () => editKey(id, name, saved));
+      actions.append(edit);
+    }
     if (saved) {
       const remove = document.createElement('button');
       remove.type = 'button';
@@ -829,6 +884,7 @@ async function renderSavedKeys() {
 
 async function deleteKey(id, name) {
   if (!confirm(`Delete your ${name} API key? Tellry can't use it until you enter it again.`)) return;
+  if (keyDraft?.id === id) closeKeyEditor();
   // A key typed for it and not yet sent would be saved again after the delete: drop it, and let a
   // save already on its way land first.
   clearTimeout(keyEdits.get(id)?.timer);
@@ -1554,11 +1610,16 @@ async function init() {
       await saveKeysNow();
       return vault.setMode(mode, options);
     },
-    reset: async () => {
+    reset: async (options) => {
       await dropKeyEdits();
-      return vault.reset();
+      return vault.reset(options);
     },
   }, { onStatus: followKeyStatus });
+  $('#key-editor').addEventListener('submit', submitKey);
+  $('#key-cancel').onclick = closeKeyEditor;
+  $('#key-editor').addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeKeyEditor();
+  });
   renderSavedKeys();
 
   $('#local-test').onclick = () => { testLocalServer(); };

@@ -254,7 +254,7 @@ test('API keys lists every saved key without showing it, and deletes one when as
   await until(() => page.$$('#saved-keys tr').length > 4 && page.$('#key-storage').dataset.mode, 'the keys to be listed');
   const rows = page.$$('#saved-keys tr').map((row) => [...row.cells].map((cell) => cell.textContent.trim()));
   assert.deepEqual(rows.slice(0, 4), [
-    ['OpenAI', 'Saved', 'Delete'], ['ElevenLabs', 'Not set', ''], ['Google Gemini', 'Saved', 'Delete'], ['OpenRouter', 'Not set', ''],
+    ['OpenAI', 'Saved', 'ChangeDelete'], ['ElevenLabs', 'Not set', 'Add'], ['Google Gemini', 'Saved', 'ChangeDelete'], ['OpenRouter', 'Not set', 'Add'],
   ]);
   assert.equal(rows[4][0].endsWith('Your server'), true, 'each saved server has a row');
   assert.equal(page.document.body.innerHTML.includes('sk-secret-openai'), false);
@@ -272,8 +272,8 @@ test('API keys lists every saved key without showing it, and deletes one when as
 
   // Not without saying yes.
   const kept = await openPage('options.html', { hash: '#keys', keys: { openai: 'sk-1' }, confirm: () => false });
-  await until(() => !!kept.$('#saved-keys button'), 'the keys to be listed');
-  kept.$('#saved-keys button').click();
+  await until(() => !!kept.$('[aria-label="Delete the OpenAI API key"]'), 'the keys to be listed');
+  kept.$('[aria-label="Delete the OpenAI API key"]').click();
   await wait();
   assert.equal(await kept.profile.keyStore.get('openai'), 'sk-1');
 });

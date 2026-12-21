@@ -26,7 +26,7 @@ import {
  *   rejects with code 'locked' while locked.
  * @property {(passphrase: string) => Promise<void>} unlock  Rejects with code 'wrong-passphrase'.
  * @property {() => Promise<void>} lock
- * @property {() => Promise<void>} reset  Deletes every saved key and the passphrase; mode becomes Remember.
+ * @property {(options?: {onlyIfUnreadable: boolean}) => Promise<void>} reset  Deletes every saved key and the passphrase; mode becomes Remember.
  * @property {(minutes: number) => Promise<void>} setIdleLockMinutes  0: only when the browser closes.
  * @property {(listener: (status: KeyVaultStatus) => void) => (() => void)} subscribe
  *   Called when the status changes elsewhere (the idle lock, another Tellry page); returns an unsubscribe.
@@ -35,7 +35,7 @@ import {
 /**
  * Why the status changed, passed to `onStatus`: 'load', 'mode', 'unlock', 'lock', 'reset', 'idle'
  * (the lock time), or 'external' (from subscribe, or read again after the vault refused a change).
- * @typedef {'load' | 'mode' | 'unlock' | 'lock' | 'reset' | 'idle' | 'external'} KeyStatusReason
+ * @typedef {'load' | 'mode' | 'unlock' | 'lock' | 'reset' | 'retry' | 'idle' | 'external'} KeyStatusReason
  */
 
 /**
@@ -111,7 +111,7 @@ export function setUpKeyStorage(root, vault, {
     // A panel waiting for confirmation shows its choice; otherwise the vault's mode is checked.
     const shown = pending ?? mode;
     for (const input of radios) input.checked = input.value === shown;
-    $('key-modes').disabled = locked;
+    $('key-modes').disabled = locked || !!status.unreadable;
     $('key-modes-locked').hidden = !locked;
 
     $('key-setup').hidden = pending !== 'passphrase';
@@ -129,17 +129,24 @@ export function setUpKeyStorage(root, vault, {
     $('key-unlocked-actions').hidden = locked;
     $('key-forgot').hidden = !locked || resetOpen;
     fillIdleChoices(status.idleLockMinutes);
-    $('key-reset').hidden = !(resetOpen && passphrase && !popup);
+    $('key-unreadable').hidden = !status.unreadable || resetOpen || popup;
+    $('key-reset').hidden = !resetOpen || popup;
+    $('key-reset-passphrase').hidden = !passphrase;
+    $('key-reset-and-passphrase').hidden = !passphrase;
+    $('key-reset-remember').hidden = passphrase;
     // Reset is the one button that waits for consent: the box must be ticked first.
-    $('key-reset-confirm').disabled = !$('key-reset-consent').checked;
+    $('key-reset-confirm').disabled = !resetOpen || !$('key-reset-consent').checked;
   }
 
   function take(next, reason) {
     const previous = status;
     status = normaliseStatus(next);
-    if (status.mode !== 'passphrase' || !status.locked) resetOpen = false;
+    if ((!status.locked && !status.unreadable) || status.mode !== previous?.mode) {
+      resetOpen = false;
+      $('key-reset-consent').checked = false;
+    }
     // A change made elsewhere (another mode, or the idle lock) settles any choice still waiting here.
-    if (status.locked || (reason === 'external' && previous && status.mode !== previous.mode)) closePending();
+    if (status.locked || status.unreadable || (reason === 'external' && previous && status.mode !== previous.mode)) closePending();
     render();
     onStatus(status, reason, previous);
   }
@@ -151,6 +158,7 @@ export function setUpKeyStorage(root, vault, {
       // Nothing is drawn from a status that couldn't be read; the section stays as it was.
       if (!status) root.hidden = true;
       announce(keyErrorText(error, 'read how your keys are kept'));
+      return null;
     }
     return status;
   }
@@ -196,7 +204,7 @@ export function setUpKeyStorage(root, vault, {
   }
 
   async function choose(mode) {
-    if (!status || status.locked || busy) return render();
+    if (!status || status.locked || status.unreadable || busy) return render();
     announce('');
     if (mode === status.mode) {
       closePending();
@@ -303,11 +311,19 @@ export function setUpKeyStorage(root, vault, {
 
   // --- Reset ---
 
+  async function retry() {
+    if (busy || !status?.unreadable) return;
+    const next = await refresh('retry');
+    if (next) announce(next.unreadable ? "Still can't read your keys. Nothing was deleted." : 'Key status updated.');
+  }
+
   function openReset() {
+    if (busy || (!status?.locked && !status?.unreadable)) return;
     if (popup) {
       openSettings();
       return;
     }
+    announce('');
     resetOpen = true;
     $('key-reset-consent').checked = false;
     render();
@@ -318,12 +334,13 @@ export function setUpKeyStorage(root, vault, {
     resetOpen = false;
     $('key-reset-consent').checked = false;
     render();
-    $('key-forgot').focus();
+    $(status.unreadable ? 'key-recover' : 'key-forgot').focus();
   }
 
   async function reset() {
-    if (busy || !$('key-reset-consent').checked) return;
-    const done = await act(() => vault.reset(), 'reset', 'reset your keys');
+    if (busy || popup || !resetOpen || !$('key-reset-consent').checked) return;
+    const recovering = !!status.unreadable;
+    const done = await act(() => vault.reset({ onlyIfUnreadable: recovering }), 'reset', 'reset your keys');
     if (!done) {
       $('key-reset-consent').focus();
       return;
@@ -331,7 +348,7 @@ export function setUpKeyStorage(root, vault, {
     resetOpen = false;
     $('key-reset-consent').checked = false;
     render();
-    announce('Your saved API keys and passphrase are deleted. Enter a key again to use a voice that needs one.');
+    announce(recovering ? 'Saved keys deleted. Add a key below to use it again.' : 'Your saved API keys and passphrase are deleted. Enter a key again to use a voice that needs one.');
     radio(status.mode)?.focus();
   }
 
@@ -346,6 +363,8 @@ export function setUpKeyStorage(root, vault, {
     [[$('key-lock-now')], 'click', lockNow],
     [[$('key-idle')], 'change', setIdle],
     [[$('key-forgot')], 'click', openReset],
+    [[$('key-recover')], 'click', openReset],
+    [[$('key-retry')], 'click', retry],
     [[$('key-reset-consent')], 'change', render],
     [[$('key-reset-confirm')], 'click', reset],
     [[$('key-reset-cancel')], 'click', closeReset],

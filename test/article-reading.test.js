@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { automaticText } from '../src/reading-scope.js';
 import { sentencesOf } from '../src/text.js';
+import { chunkEnd, readingClips } from '../src/chunks.js';
 import { readerBlocks } from '../src/reader-doc.js';
 import { applySpeechRulesToChunkMapped, locateInSpokenChunk } from '../src/speech-rules.js';
 
@@ -33,6 +34,40 @@ test('spanning cells do not acquire a guessed header', t => {
   const { blocks } = article(t, '<table><tr><th>A</th><th>B</th></tr><tr><td colspan="2">Both.</td></tr></table>', { tableLabels: true });
   assert.ok(blocks.some(b => b.text === 'Both.'));
   assert.ok(blocks.every(b => !b.speechLabel));
+});
+
+test('table clips keep spoken labels and pronunciation offsets without reading hidden or skipped cells', t => {
+  const { blocks, options } = article(t, '<table><tr><th>Day</th><th>Price</th><th>Count</th><th>Place</th></tr>' +
+    '<tr><td>Monday</td><td>12</td><td>skip</td><td>UK<span hidden>hidden</span></td></tr></table>', { tableLabels: true });
+  const list = sentencesOf(blocks, { ...options, skipIncompleteLast: false });
+  const end = chunkEnd(list, 4, { tableRows: true });
+  assert.equal(end, 7);
+  const spoken = applySpeechRulesToChunkMapped(list, 4, end, {
+    replacements: [{ find: 'skip', replace: '' }, { find: 'UK', replace: 'United Kingdom' }],
+  });
+  assert.equal(spoken.text, 'Day: Monday; Price: 12; Place: United Kingdom');
+  const place = spoken.text.indexOf('Place');
+  assert.equal(locateInSpokenChunk(spoken, place, place + 5), null);
+  assert.deepEqual(locateInSpokenChunk(spoken, spoken.text.indexOf('United'), spoken.text.length),
+    { sentence: 7, start: 0, end: 2 });
+  assert.equal(list[7].range.toString(), 'UK');
+  assert.equal(readingClips(list).length, 8, 'exports keep their existing clip boundaries');
+});
+
+test('table batches are bounded and keep longer prose, paragraphs and different rows apart', t => {
+  const { blocks, options } = article(t, '<p>Before.</p><table>' +
+    '<tr><td>One</td><td>Two</td><td>Three</td><td>Four</td><td>Five</td></tr>' +
+    '<tr><td>Six</td><td>Seven</td><td>Longer prose. Second sentence.</td><td>Eight</td>' +
+    '<td>' + 'some words '.repeat(10) + '</td></tr></table><p>After.</p>');
+  const list = sentencesOf(blocks, { ...options, skipIncompleteLast: false });
+  const clips = [];
+  for (let i = 0; i < list.length;) {
+    const end = chunkEnd(list, i, { tableRows: true });
+    clips.push(list.slice(i, end + 1).map(s => s.text));
+    i = end + 1;
+  }
+  assert.deepEqual(clips, [['Before.'], ['One', 'Two', 'Three', 'Four'], ['Five'], ['Six', 'Seven'],
+    ['Longer prose.', 'Second sentence.'], ['Eight'], ['some words '.repeat(10).trim()], ['After.']]);
 });
 
 test('lessons keep inline code, visible values and transcripts without control text or hidden answers', t => {

@@ -16,15 +16,45 @@ export function chunkLimits(settings) {
   return settings?.engine === 'openai' && isRealtimeModel(settings.openai?.model || '') ? PARAGRAPH_LIMITS : CHUNK_LIMITS;
 }
 
+// A short table entry can share an utterance with its neighbours. Use only the
+// sentences already extracted (and possibly cut to a selection), never row text.
+// Keep prose, including cells containing several sentences, on its normal path.
+function shortCell(sentences, i) {
+  const s = sentences[i];
+  if (s.text.length + (s.speechLabel?.length || 0) > 80 ||
+      sentences[i - 1]?.blockIndex === s.blockIndex || sentences[i + 1]?.blockIndex === s.blockIndex) return null;
+  return s.el?.closest?.('td,th');
+}
+
+function tableRowEnd(sentences, start) {
+  let cell = shortCell(sentences, start);
+  const row = cell?.parentElement;
+  if (row?.tagName !== 'TR') return start;
+  let end = start;
+  while (end + 1 < sentences.length && end + 1 - start < CHUNK_MAX_SENTENCES) {
+    const next = shortCell(sentences, end + 1);
+    if (next?.parentElement !== row || next === cell || sentences[end + 1].root !== sentences[start].root) break;
+    cell = next;
+    end++;
+  }
+  return end;
+}
+
 /**
  * Index of the last sentence in the chunk starting at `start`.
  * `first`: the first chunk after starting or jumping is one sentence, so speech begins quickly.
  * `single`: one sentence per request (engines that don't report playback progress).
+ * `tableRows`: group short cells from the requested cell, even at the start of a selection.
  * Otherwise the chunk ends where the regular chunk holding `start` ends (see chunkBounds), so the
  * clips after a jump are the same as before it and can come from the cache.
  */
-export function chunkEnd(sentences, start, { first = false, single = false, limits = CHUNK_LIMITS } = {}) {
-  if (first || single) return start;
+export function chunkEnd(sentences, start, { first = false, single = false, limits = CHUNK_LIMITS, tableRows = false } = {}) {
+  if (single) return start;
+  if (tableRows) {
+    const end = tableRowEnd(sentences, start);
+    if (end > start) return end;
+  }
+  if (first) return start;
   return chunkBounds(sentences, start, limits)[1];
 }
 

@@ -10,7 +10,7 @@
  * (the names, never the keys: 'openai', 'profile:<id>'), or is null when the vault can't tell.
  * `lockAt` is when the idle lock is due (ms since 1970), or null when no idle lock is running.
  * @typedef {{ mode: KeyMode, locked: boolean, hasKeys: boolean, idleLockMinutes: number,
- *   savedIds: string[] | null, lockAt: number | null }} KeyVaultStatus
+ *   savedIds: string[] | null, lockAt: number | null, unreadable?: boolean }} KeyVaultStatus
  */
 
 export const KEY_MODES = {
@@ -71,6 +71,7 @@ export function normaliseStatus(status) {
   const lockAt = Number(status?.lockAt);
   return {
     mode,
+    ...(status?.mode === 'remember' && status.unreadable === true && { unreadable: true }),
     locked: mode === 'passphrase' && status?.locked === true,
     hasKeys: status?.hasKeys === true,
     idleLockMinutes: Number.isFinite(minutes) && minutes >= 0 ? minutes : DEFAULT_IDLE_LOCK_MINUTES,
