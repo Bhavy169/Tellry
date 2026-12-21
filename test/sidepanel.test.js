@@ -193,6 +193,7 @@ async function openSidePanel({
   privateWindow = false,
   openTabs = null,
   queueView = { active: false, current: null, items: [] },
+  tabReply,
   reply = null,
 } = {}) {
   profile ??= await browserProfile({ settings, readerState });
@@ -240,6 +241,7 @@ async function openSidePanel({
       },
     },
     tabs: {
+      sendMessage: tabReply,
       query: async (q) => {
         if (q?.active) return activeTab ? [activeTab] : [];
         return tabsList;
@@ -267,6 +269,42 @@ async function openSidePanel({
   await wait(20);
   return { window, document, $, $$, press, profile, record, close: () => window.close() };
 }
+
+test('while paused, buffer updates refresh the active panel without trusting another tab or polling', async t => {
+  let buffered = 10, requests = 0;
+  const transcript = {
+    tabId: 7, readingId: 'a'.repeat(32), title: 'Builds', url: 'https://example.com/builds',
+    source: 'selection', truncated: false, totalSentences: 2,
+    sentences: [{ text: 'Header', paragraphIndex: 0 }, { text: 'Row', paragraphIndex: 1 }],
+  };
+  const sp = await openSidePanel({
+    transcript, readerState: { tabId: 7, status: 'paused', title: 'Builds' },
+    tabReply: async (id, msg) => {
+      assert.equal(id, 7);
+      assert.equal(msg.readingId, transcript.readingId);
+      requests++;
+      return { buffered, elapsed: 2, remaining: 136, percent: 1 };
+    },
+  });
+  t.after(() => sp.close());
+  const label = () => sp.$('#sp-buffer').textContent;
+  assert.equal(label(), '0:10 ready');
+  const before = requests;
+  const notify = (tabId, url = 'chrome-extension://narro/offscreen.html') => {
+    for (const listener of sp.record.listeners) {
+      listener({ type: 'tts-event', event: 'buffer', tabId, seconds: 999 }, { id: 'narro', url });
+    }
+  };
+  buffered = 65.8;
+  notify(8);
+  notify(7, 'https://example.com');
+  await wait(350);
+  assert.equal(requests, before);
+  notify(7);
+  notify(7);
+  await until(() => label() === '1:05 ready', 'a coalesced update while paused');
+  assert.equal(requests, before + 1);
+});
 
 test('private panels block both queue inputs, and a regular panel checks the resolved tab again', async () => {
   for (const privateWindow of [true, false]) {

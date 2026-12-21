@@ -97,7 +97,11 @@ function fixture(body = PAGE, settings = { engine: 'gemini' }, timer = null) {
     storage: { local: { get: async () => ({ settings }), set: async (value) => { stored.push(value); } }, onChanged: { addListener() {} } },
   };
   window.eval(bundle);
-  const message = (value, sender = {}) => { for (const listener of listeners) listener(value, sender, () => {}); };
+  const message = (value, sender = {}) => {
+    let reply;
+    for (const listener of listeners) listener(value, sender, data => { reply = data; });
+    return reply;
+  };
   const speaks = () => messages.filter((m) => m.type === 'speak');
   const shadow = () => window.document.getElementById('ai-reader-host')?.shadowRoot;
   const info = () => shadow()?.querySelector('.info .text')?.textContent;
@@ -155,9 +159,60 @@ test('local speech groups selected cells by row, prefetches exactly what plays a
   assert.deepEqual([...speaks()[2].prefetch], [header.prefetch[1]]);
 });
 
+test('custom sentence and paragraph pauses split playback and prefetch alike, with no stale advance after stop', async t => {
+  const { window, speaks, message, play } = fixture(
+    '<p>First sentence. Second sentence. Third sentence. Fourth sentence.</p><p>Another paragraph.</p>',
+    { engine: 'piper', sentencePauseMs: 750, paragraphPauseMs: 1500 },
+  );
+  t.after(() => window.close());
+  window.getSelection().addRange(select(window.document, 'First', 0, 'Another paragraph.', 18));
+  message({ type: 'control', action: 'selection' });
+  await until(() => speaks().length === 1, 'first sentence');
+  assert.deepEqual([...speaks()[0].prefetch], ['Second sentence.', 'Third sentence.', 'Fourth sentence.', 'Another paragraph.']);
+  const timers = [];
+  const original = window.setTimeout.bind(window);
+  window.setTimeout = (fn, ms, ...args) => {
+    if (ms === 750 || ms === 1500) return timers.push({ fn, ms });
+    return original(fn, ms, ...args);
+  };
+  for (let i = 0; i < 4; i++) {
+    play(speaks()[i]);
+    assert.equal(speaks().length, i + 1);
+    const timer = timers.shift();
+    assert.equal(timer.ms, i === 3 ? 1500 : 750);
+    if (i === 3) message({ type: 'control', action: 'stop' });
+    timer.fn();
+    if (i < 3) {
+      await until(() => speaks().length === i + 2, 'after the sentence break');
+      assert.equal(speaks()[i + 1].text, speaks()[0].prefetch[i]);
+    }
+  }
+  await wait(10);
+  assert.equal(speaks().length, 4);
+});
+
+test('table row pauses are independent of paragraph and sentence breaks, even across the table header', async t => {
+  const { window, speaks, play } = await selectTable(t, {
+    engine: 'kitten', sentencePauseMs: 500, paragraphPauseMs: 100, rowPauseMs: 2000,
+  });
+  assert.equal(speaks()[0].text, 'Build; Released; Changes');
+  let advance;
+  const original = window.setTimeout.bind(window);
+  window.setTimeout = (fn, ms, ...args) => {
+    if (ms === 2000) { advance = fn; return 1; }
+    return original(fn, ms, ...args);
+  };
+  play(speaks()[0]);
+  assert.equal(typeof advance, 'function');
+  assert.equal(speaks().length, 1);
+  advance();
+  await until(() => speaks().length === 2, 'next grouped row');
+  assert.equal(speaks()[1].text, '153; Monday noon; 53');
+});
+
 test('a long selection offers ready-to-speak rows well ahead and a side-panel jump uses the same text', async t => {
   const rows = Array.from({ length: 140 }, (_, i) => `<tr><td>Row ${i}</td><td>Value ${i}</td></tr>`);
-  const ctx = fixture('<table>' + rows.join('') + '</table>', { engine: 'kokoro' });
+  const ctx = fixture('<table>' + rows.join('') + '</table>', { engine: 'kokoro', rate: 2 });
   const { window, message, speaks, messages, shadow } = ctx;
   t.after(() => {
     message({ type: 'control', action: 'stop' });
@@ -173,9 +228,15 @@ test('a long selection offers ready-to-speak rows well ahead and a side-panel ju
   assert.equal(first.prefetch[104], 'Row 105; Value 105');
   message({ type: 'tts-event', event: 'buffer', seq: first.seq, total: 139, ready: 40, seconds: 150, targetSeconds: 300 });
   assert.equal(shadow().querySelector('.buffer').getAttribute('aria-valuenow'), '0.50');
+  assert.equal(shadow().querySelector('.buffer-time').textContent, '1:15 ready');
   const { readingId } = messages.find(m => m.type === 'reader-transcript');
+  const progress = () => message({ type: 'listening', action: 'progress', readingId }, { url: 'chrome-extension://narro/sidepanel.html' });
+  assert.equal(progress().buffered, 75);
+  assert.ok(progress().remaining > 75, 'prepared audio plus the unprepared tail cannot be shorter than the buffer');
   message({ type: 'listening', action: 'jump', index: 210, readingId }, { url: 'chrome-extension://narro/sidepanel.html' });
   await until(() => speaks().length === 2, 'the requested row');
+  assert.equal(progress().buffered, undefined, 'an old position is never shown as ready after a jump');
+  assert.equal(shadow().querySelector('.buffer-time').textContent, '');
   assert.equal(speaks()[1].text, first.prefetch[104]);
   assert.deepEqual([...speaks()[1].prefetch], [...first.prefetch.slice(105)]);
 });

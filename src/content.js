@@ -8,7 +8,8 @@ import { chatScope, followReplies, speaker } from './smart-chat.js';
 import { anchored, relocate } from './rebind.js';
 import { readerBlocks } from './reader-doc.js';
 import { languageReader, languageRules, sentenceLanguageHint } from './language-reading.js';
-import { IN_BROWSER_ENGINES, LOCAL_AHEAD_CLIPS } from './on-device.js';
+import { IN_BROWSER_ENGINES } from './on-device.js';
+import { aheadWindow } from './playback-settings.js';
 import { documentVoice, resolveDocumentSpeech } from './document-speech.js';
 import { getSettings, GEMINI_VOICES, KITTEN_VOICES, KOKORO_VOICES, OPENAI_VOICES, SUPERTONIC_VOICES } from './settings.js';
 import { voiceIdentity } from './voice-targets.js';
@@ -17,7 +18,7 @@ import { selectScreenRegion, findTargetImage, visibleImageRect, waitTwoFrames } 
 import { ocrResultToSentences } from './ocr-text.js';
 import { docKey, docTitle, googleDocAt, legacyDocKey, readGoogleDoc, sameDoc } from './google-docs.js';
 import { createDocsHighlighter } from './google-docs-highlight.js';
-import { chunkBounds, chunkEnd, chunkLimits, chunkText, sentenceAtFraction, sentenceEndFraction, startsNewBlock } from './chunks.js';
+import { chunkBounds, chunkEnd, chunkLimits, chunkText, pauseBefore, sentenceAtFraction, sentenceEndFraction, startsNewBlock } from './chunks.js';
 import { pageKey, positionEntry, findPosition, fingerprint } from './positions.js';
 import { usesFragmentRoute } from './page-identity.js';
 import { CONSENT } from './daily-listening.js';
@@ -51,7 +52,6 @@ const EARLY_TURN_LEAD = 1.5;
 // The background limits remote providers to three clips. Downloaded voices can look much
 // further ahead, bounded here by both the number of clips and the size of the message.
 const PREFETCH_CHUNKS = 4;
-const LOCAL_AHEAD_CHARS = 24000;
 // Clips of one sentence when starting or jumping. The second is ready long before the first ends,
 // and the full clip after it is synthesized while that plays, so there's no wait between them.
 const QUICK_START_CLIPS = 2;
@@ -805,8 +805,6 @@ function main() {
     if (legacy) send({ type: 'write-position', key: legacy, entry: null });
   }
 
-  const BLOCK_PAUSE_MS = 250; // silence between blocks of text
-
   // The voice reading: a backup's once one has taken over (its engine and speech settings, no key).
   function chatVoice(index) {
     if (state.languageRoute) return state.languageRoute.choice;
@@ -824,20 +822,25 @@ function main() {
   const singleSentence = () => readingSettings()?.engine === 'system';
   const limits = () => chunkLimits(readingSettings());
   // A paused clip can be reused only with the voice, language and rules that produced it.
-  const audioKey = (lang) => JSON.stringify([voiceIdentity(readingSettings()), lang, state.settings.speechRules]);
+  const audioKey = (lang) => JSON.stringify([voiceIdentity(readingSettings()), lang, state.settings.speechRules,
+    state.settings.sentencePauseMs > 0]);
 
   // Playback and prefetch must form identical clips. Keep cell boundaries when
   // a timer or a change of language or voice can stop playback at one.
   const groupTableRows = () => IN_BROWSER_ENGINES.has(readingSettings()?.engine) && !state.languageReader &&
     !returnsAt('paragraph') && state.sleepTimer?.mode !== 'paragraph' && state.sleepTimer?.mode !== 'chapter';
   function playbackEnd(sentences, start, first, tableRows = groupTableRows()) {
-    return chunkEnd(sentences, start, { first, single: singleSentence(), limits: limits(), tableRows });
+    // Explicit sentence breaks require separate clips. Keep short cells in
+    // the same row together, including during quick start.
+    return chunkEnd(sentences, start, { first: first || state.settings.sentencePauseMs > 0,
+      single: singleSentence(), limits: limits(), tableRows });
   }
 
   // Short table entries are grouped even during quick start. A heading right
   // before a table should not wait for the entire first row to be generated.
-  function chunksFrom(sentences, from, count, quick = 0) {
+  function chunksFrom(sentences, from, count, quick = 0, maxChars = Infinity) {
     const texts = [];
+    const ends = [];
     let firstIsRow = false;
     let chars = 0;
     const stopAtParagraph = returnsAt('paragraph') || state.sleepTimer?.mode === 'paragraph';
@@ -845,28 +848,30 @@ function main() {
     const tableRows = groupTableRows();
     // A sliding window of regular clips. Apply pronunciation rules to each new chunk once
     // as the window advances. A new reading snapshot, rules or row boundaries invalidate it.
-    const book = count === LOCAL_AHEAD_CLIPS ? layout() : null;
+    const book = Number.isFinite(maxChars) ? layout() : null;
     const rules = state.settings?.speechRules;
+    const split = state.settings.sentencePauseMs > 0;
     const previous = book?.ahead;
-    const reuse = previous && previous.rules === rules && previous.tableRows === tableRows;
+    const reuse = previous && previous.rules === rules && previous.tableRows === tableRows && previous.split === split;
     const clips = book && new Map();
-    for (let start = from; texts.length < count && start < sentences.length && (!book || chars < LOCAL_AHEAD_CHARS);) {
+    for (let start = from; texts.length < count && start < sentences.length && chars < maxChars;) {
       if ((stopAtParagraph && startsNewBlock(sentences, start)) || (stopAtChapter && stopAtChapter.has(start))) break;
       const first = texts.length < quick;
       const cached = !first && reuse && previous.clips.get(start);
       const end = cached ? cached.end : playbackEnd(sentences, start, first, tableRows);
       const spoken = cached ? cached.spoken : spokenChunk(sentences, start, end);
       if (spoken) {
-        if (book && chars + spoken.length > LOCAL_AHEAD_CHARS) break;
+        if (chars + spoken.length > maxChars) break;
         if (clips && !first) clips.set(start, { end, spoken });
         chars += spoken.length;
         if (!texts.length) firstIsRow = sentences[start].blockIndex !== sentences[end].blockIndex;
         texts.push(spoken);
+        ends.push(end);
       }
       start = end + 1;
     }
-    if (book) book.ahead = { rules, tableRows, clips };
-    return { texts, firstIsRow };
+    if (book) book.ahead = { rules, tableRows, split, clips };
+    return { texts, ends, firstIsRow };
   }
 
   // Speaks sentences from `i` as one clip (a chunk); the highlight follows playback progress.
@@ -1008,7 +1013,7 @@ function main() {
     // A row always starts at the requested cell. Do not seek into a cached
     // recording of earlier cells by character count (especially for numbers).
     const tableRow = state.sentences[i].blockIndex !== state.sentences[end].blockIndex;
-    if (first && !singleSentence() && !localChat && !tableRow) {
+    if (first && !singleSentence() && !state.settings.sentencePauseMs && !localChat && !tableRow) {
       // Jumping into a clip that's still cached (going back, say): play it from this sentence.
       const clip = await cachedClip(i);
       if (seq !== state.seq || state.status === 'paused' || expireThread()) return;
@@ -1031,8 +1036,11 @@ function main() {
       startAt += fraction * Math.max(0, until - startAt);
     }
     // Never prefetch across a speaker boundary, or through the default provider for local chat.
-    const ahead = IN_BROWSER_ENGINES.has(readingSettings()?.engine) && !state.languageReader ? LOCAL_AHEAD_CLIPS : PREFETCH_CHUNKS;
-    const { texts: prefetch, firstIsRow } = localChat ? { texts: [] } : chunksFrom(state.sentences, end + 1, ahead, state.quick);
+    const ahead = IN_BROWSER_ENGINES.has(readingSettings()?.engine) && !state.languageReader
+      ? aheadWindow(state.settings) : { clips: PREFETCH_CHUNKS };
+    const { texts: prefetch, ends, firstIsRow } = localChat ? { texts: [] }
+      : chunksFrom(state.sentences, end + 1, ahead.clips, state.quick, ahead.chars);
+    state.chunk.aheadEnds = ends;
     const main = state.toMain;
     state.toMain = false;
     const lang = state.languageRoute?.choice.lang || readingLang();
@@ -1719,7 +1727,8 @@ function main() {
     }
     if (msg.action === 'jump') return seekSentence(msg.index);
     const times = book.times ??= listeningTimes(book.sentences);
-    const current = playbackTime(times, index, state.chunk, clockNow());
+    const clipTime = clockNow();
+    const current = playbackTime(times, index, state.chunk, clipTime);
     const rate = state.rate || 1;
     if (msg.action === 'skip') {
       const target = timeJump(times, current, msg.seconds, rate, singleSentence());
@@ -1730,8 +1739,17 @@ function main() {
     if (msg.action !== 'progress') return { error: 'Unknown listening action.' };
     const total = times[times.length - 1];
     const chapters = book.chapters ??= chaptersOf(book.sentences);
+    // A spoken number can take much longer than one estimated word. Use
+    // measured audio for the prepared part and estimate only the unseen tail.
+    const chunk = state.chunk;
+    let remaining = total - current;
+    if (chunk?.bufferEnd != null && chunk.bufferEnd < book.sentences.length) {
+      const currentLeft = chunk.duration > 0 ? Math.max(0, chunk.duration - clipTime) : times[chunk.end + 1] - current;
+      remaining = currentLeft + chunk.bufferSeconds + (total - times[chunk.bufferEnd + 1]);
+    }
     return { chapterRemaining: chapterRemaining(chapters, times, index, current, rate),
-      elapsed: current / rate, remaining: (total - current) / rate, percent: Math.floor(current / total * 100),
+      elapsed: current / rate, remaining: remaining / rate, percent: Math.floor(current / total * 100),
+      ...(state.chunk?.bufferSeconds != null && { buffered: state.chunk.bufferSeconds / rate }),
       key: canSave ? positionKey() : null };
   }
   function textReady(signal) {
@@ -2717,7 +2735,11 @@ function main() {
         if (isRanged() && !anchored(state.sentences[state.idx])) scheduleCheck();
         break;
       case 'buffer':
-        ui.setBuffer(msg);
+        if (state.chunk) {
+          state.chunk.bufferSeconds = msg.total ? msg.seconds : null;
+          state.chunk.bufferEnd = msg.targetSeconds && msg.ready ? state.chunk.aheadEnds?.[msg.ready - 1] : undefined;
+        }
+        ui.setBuffer(msg, state.rate);
         break;
       case 'ended': {
         if (started != null) track(false); // Exclude the silence between paragraphs.
@@ -2747,16 +2769,16 @@ function main() {
           ui.setInfo('Stopped at end of page');
           break;
         }
-        if (!startsNewBlock(state.sentences, next)) {
+        if (startsNewBlock(state.sentences, next)) goBackAt('paragraph');
+        const delay = pauseBefore(state.sentences, next, state.settings);
+        if (!delay) {
           play(next, { first: false });
           break;
         }
-        // A short pause between blocks (heading to paragraph, paragraph to paragraph…), like a reader takes.
-        goBackAt('paragraph');
         const seq = state.seq;
         setTimeout(() => {
           if (seq === state.seq && state.status !== 'paused' && state.status !== 'idle') play(next, { first: false });
-        }, BLOCK_PAUSE_MS);
+        }, delay);
         break;
       }
       case 'status':

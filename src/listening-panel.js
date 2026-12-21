@@ -46,10 +46,11 @@ export function listeningPanel({ privateWindow, feedback, follow }) {
     $('#sp-save').title = saved ? 'In your library' : 'Save to your library on this device';
   }
 
-  // Only refresh the clock while the side panel is visible and playing.
+  // Only run the clock while the side panel is visible and playing.
   // Each response belongs to one reading, even after a fast tab switch.
   async function progress() {
     clearTimeout(timer);
+    timer = null;
     const generation = ++tick;
     if (!active || document.hidden) return;
     try {
@@ -58,6 +59,8 @@ export function listeningPanel({ privateWindow, feedback, follow }) {
       $('#sp-times').textContent = '≈ ' + listeningClock(data.elapsed) + ' elapsed · ' +
         listeningClock(data.remaining) + ' left · ' + data.percent + '%' +
         (data.chapterRemaining == null ? '' : ' · ≈ ' + listeningClock(data.chapterRemaining) + ' left in chapter');
+      $('#sp-buffer').textContent = Number.isFinite(data.buffered)
+        ? listeningClock(Math.floor(data.buffered)) + ' ready' : '';
       $('#sp-timing progress').value = data.percent;
       $('#sp-timing').hidden = false;
       if (!privateWindow && data.key && identity?.key !== data.key) {
@@ -94,6 +97,14 @@ export function listeningPanel({ privateWindow, feedback, follow }) {
     progress();
   }
   document.addEventListener('visibilitychange', progress);
+  // Audio can finish generating while paused. Coalesce notifications, then
+  // ask the reading tab for its current position just as the clock does.
+  chrome.runtime.onMessage.addListener((msg, sender) => {
+    if (msg.type !== 'tts-event' || msg.event !== 'buffer' || !active || active.playing ||
+        document.hidden || timer != null || msg.tabId !== active.tabId ||
+        sender?.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('offscreen.html')) return;
+    timer = setTimeout(progress, 300);
+  });
   interval.onchange = () => {
     for (const [id, sign, label] of [['rewind', '−', 'Back'], ['forward', '+', 'Forward']]) {
       const button = $('#sp-' + id);

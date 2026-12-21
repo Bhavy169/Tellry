@@ -109,6 +109,24 @@ export function startsNewBlock(sentences, index) {
   return index > 0 && index < sentences.length && sentences[index].blockIndex !== sentences[index - 1].blockIndex;
 }
 
+// Use one boundary only. A wide row can require several clips, and the
+// header and body of a single table may be in different row groups.
+export function pauseBefore(sentences, index, settings) {
+  if (index <= 0 || index >= sentences.length) return 0;
+  if (!startsNewBlock(sentences, index)) return settings.sentencePauseMs;
+  const cell = i => sentences[i].el?.closest?.('td,th');
+  const a = cell(index - 1), b = cell(index);
+  if (a && b && a !== b && sentences[index - 1].root === sentences[index].root) {
+    const prev = a.parentElement, next = b.parentElement;
+    if (prev?.tagName === 'TR' && next?.tagName === 'TR') {
+      if (prev === next) return 0;
+      const table = prev.closest('table');
+      if (table && table === next.closest('table')) return settings.rowPauseMs;
+    }
+  }
+  return settings.paragraphPauseMs;
+}
+
 export function chunkText(sentences, start, end) {
   return sentences.slice(start, end + 1).map((sentence) => sentence.text).join(' ');
 }

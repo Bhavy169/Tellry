@@ -35,6 +35,7 @@ import { setUpKeyStorage } from './key-storage.js';
 import { keyVaultAdapter } from './key-vault-adapter.js';
 import { secrets, secretIdFor, profileSecretId, withoutSecrets, serverEndpoints, ENGINE_SECRET_IDS } from './secrets.js';
 import { modelIdleMinutes, modelIdleOptions } from './model-idle.js';
+import { AHEAD_MINUTES, PAUSE_MS } from './playback-settings.js';
 import { setUpNowReading } from './now-reading.js';
 import {
   ENGINE_ORDER, ENGINE_FILTERS, ENGINE_NAMES, CLOUD_ENGINES, IN_BROWSER_ENGINES, engineFacts, deviceFor,
@@ -1552,6 +1553,14 @@ async function init() {
   // Styled dropdowns over the native selects; they follow the options and values set below.
   setUpLanguages($('#language-settings'));
   setUpOcrLanguage($('#ocr-language'), $('#ocr-language-status'));
+  for (const select of $$('#reading-pace select')) {
+    const minutes = select.dataset.key === 'readAheadMinutes';
+    for (const value of minutes ? AHEAD_MINUTES : PAUSE_MS) {
+      const label = minutes ? (value === 1 ? '1 minute' : `${value} minutes`)
+        : value === 0 ? 'No extra pause' : value < 1000 ? `${value} ms` : `${value / 1000} s`;
+      select.add(new Option(label, String(value)));
+    }
+  }
   enhanceSelects(document);
   settings = await getSettingsForOptions();
   copy = settingsCopy(settings);

@@ -2,9 +2,23 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
-import { chunkBounds, chunkEnd, chunkLimits, chunkText, sentenceAtFraction, sentenceEndFraction, startsNewBlock, CHUNK_MAX_SENTENCES, CHUNK_LIMITS, PARAGRAPH_LIMITS } from '../src/chunks.js';
+import { chunkBounds, chunkEnd, chunkLimits, chunkText, pauseBefore, sentenceAtFraction, sentenceEndFraction, startsNewBlock, CHUNK_MAX_SENTENCES, CHUNK_LIMITS, PARAGRAPH_LIMITS } from '../src/chunks.js';
 
 const s = (...texts) => texts.map((text) => ({ text }));
+
+test('a wide table only gets a row break between its rows, never at a clip split or another table', () => {
+  const { document } = new JSDOM(`<table><thead><tr><th>Header</th></tr></thead>
+    <tbody><tr><td>A</td><td>B</td><td>C</td><td>D</td><td>E</td></tr></tbody></table>
+    <table><tr><td>Another table</td></tr></table>`).window;
+  const cells = [...document.querySelectorAll('td,th')].map((el, blockIndex) => ({ el, blockIndex, text: el.textContent }));
+  const settings = { sentencePauseMs: 100, rowPauseMs: 500, paragraphPauseMs: 1000 };
+  assert.equal(pauseBefore(cells, 0, settings), 0);
+  assert.equal(pauseBefore(cells, 1, settings), 500);
+  assert.equal(chunkEnd(cells, 1, { tableRows: true }), 4);
+  assert.equal(pauseBefore(cells, 5, settings), 0);
+  assert.equal(pauseBefore(cells, 6, settings), 1000);
+  assert.equal(pauseBefore(cells, 7, settings), 0);
+});
 
 test('chunks group up to the sentence limit and never split a sentence', () => {
   const sentences = s('One.', 'Two.', 'Three.', 'Four.', 'Five.', 'Six.');

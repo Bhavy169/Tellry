@@ -204,6 +204,9 @@ dialog header, #sp-search { display: flex; align-items: center; justify-content:
   background: var(--bg);
 }
 
+.sp-position { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; }
+.sp-position:has(+ #sp-timing[hidden]) #sp-buffer, #sp-buffer:empty { display: none; }
+#sp-buffer { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--green-text); }
 .sp-counter {
   font-size: 12px;
   color: var(--muted);

@@ -3,6 +3,7 @@
 import { secrets, withoutSecrets, serverKeysToForget } from './secrets.js';
 import { settingsPatch, applySettingsPatch, rebaseSettings } from './settings-patch.js';
 import { DEFAULT_MODEL_IDLE_MINUTES, modelIdleMinutes } from './model-idle.js';
+import { playbackSettings } from './playback-settings.js';
 import { syncProfiles } from './local-profiles.js';
 import { serverTransport } from './server-transport.js';
 import { DISPLAY_DEFAULTS, displayOf } from './reading-display.js';
@@ -21,6 +22,7 @@ export const DEFAULT_SETTINGS = {
   skipIncompleteLast: true,
   autoScroll: true,
   rewindOnResume: false,
+  ...playbackSettings(),
   tableLabels: false,
   skipNotes: false,
   skipRepeatedHeaders: false,
@@ -288,6 +290,7 @@ export function bringUpToDate(settings, today = new Date()) {
   }
   // A wait that isn't a number of minutes in range unloads after the default instead.
   settings.modelIdleMinutes = modelIdleMinutes(settings.modelIdleMinutes);
+  Object.assign(settings, playbackSettings(settings));
   // Display choices it doesn't know (from a later version, or edited by hand) are the defaults.
   settings.display = displayOf(settings.display);
   settings.speechRules = normalizeSpeechRules(settings.speechRules);

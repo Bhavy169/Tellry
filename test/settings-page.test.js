@@ -305,6 +305,24 @@ test('with the keys locked, API keys says so, and unlocking there fills the key 
   assert.equal(page.$('#status').textContent, '');
 });
 
+test('Reading offers bounded numeric read-ahead and pause settings, defaulting invalid values safely', async () => {
+  const page = await openPage('options.html', { hash: '#reading', settings: {
+    readAheadMinutes: 99, paragraphPauseMs: '100', sentencePauseMs: -1, rowPauseMs: 50,
+  } });
+  await wait();
+  const fields = page.$$('#reading-pace select');
+  assert.deepEqual(fields.map(el => el.value), ['5', '0', '250', '250']);
+  assert.deepEqual([...fields[0].options].map(el => el.value), ['1', '5', '10', '15']);
+  const values = [15, 500, 0, 1000];
+  fields.forEach((el, i) => {
+    el.value = String(values[i]);
+    el.dispatchEvent(new page.window.Event('input', { bubbles: true }));
+  });
+  await wait(SAVE_DELAY);
+  const saved = await page.stored();
+  assert.deepEqual(fields.map(el => saved[el.dataset.key]), values);
+});
+
 // --- Following changes made elsewhere ---
 
 test('a voice or speed changed in the popup shows here at once', async () => {

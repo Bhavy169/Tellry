@@ -182,6 +182,7 @@ body { background: var(--canvas); }
 .group .switch-row { min-height: 28px; }
 /* A line of settings stays short enough to read across. */
 .group > .field, .group > .switch-row { max-width: 680px; }
+.pause-lengths { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 16px; max-width: 680px; }
 .profile-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .profile-controls > :first-child { flex: 1 1 15rem; min-width: 0; max-width: 22rem; }
 #reading-profiles summary { cursor: pointer; font-weight: 550; }
