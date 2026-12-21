@@ -69,6 +69,11 @@ export function checkManifest(manifest) {
       directives(policy?.sandbox) !== "connect-src https://api.github.com; default-src 'none'; sandbox allow-scripts; script-src 'self'") {
     throw new Error('Review the extension and sandbox content security policies.');
   }
+  // Isolated pages can share memory between threads. Without both, ONNX Runtime silently runs the
+  // downloaded voices on one CPU thread, which can be slower than the speech they make.
+  if (manifest.cross_origin_embedder_policy?.value !== 'require-corp' || manifest.cross_origin_opener_policy?.value !== 'same-origin') {
+    throw new Error('Keep the extension cross-origin isolated: downloaded voices need it to use several CPU threads.');
+  }
 }
 
 // Look for executable URLs and loading operations, not arbitrary https: strings. Model files,

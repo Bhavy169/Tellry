@@ -6,6 +6,7 @@ explains the fork's changes in more depth.
 
 ## 4.9.0 (unreleased)
 
+- Downloaded voices use up to four CPU threads instead of one, so speech is ready sooner and playback waits less. In our tests on one PC, Kitten TTS 2 Mini went from slower than real time to about twice real time. The gain depends on the voice and your processor. No new permissions.
 - The player and side panel show the listening time ready after the current clip at your chosen speed.
 - Under **Settings → Reading**, prepare about 1, 5, 10 or 15 minutes of audio with a downloaded voice. The default is still 5 minutes. The buffer responds to speed changes while you listen.
 - Set separate pauses between sentences, paragraphs and table rows. Short cells in a row still play together. Adding a sentence pause can increase the number of requests to a paid voice.

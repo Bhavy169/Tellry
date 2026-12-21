@@ -171,6 +171,9 @@ variation between machines. Most of it is the speech runtime the three engines s
 a small Piper voice needs about as much as Kokoro. Kokoro and Supertonic use WebGPU when **Device** is
 **Auto** and the browser supports it. Open **Settings → Voices** for the figures for your setup.
 
+On the CPU, in-browser voices use half of the processor's logical cores, up to four threads. More
+threads would help some voices and leave less of the computer for everything else.
+
 ### Reading
 
 - **Find a setting.** Press `/` in Settings, type a topic and press Enter. Use the arrow keys to choose another result. Escape closes search.
