@@ -26,9 +26,20 @@ function chatFallback(doc) {
   return [main.contains(root) ? root : main];
 }
 
-// With less text than this beside its comments, a page is there for them (a link to talk about).
+// With less text than this before its comments, a page is there for them: a link to talk about, or a
+// thread whose first post is among them (a Forgejo issue), whatever stands beside or after it.
 const LITTLE_TEXT = 300;
 const lengthOf = (blocks) => blocks.reduce((sum, block) => sum + block.text.trim().length, 0);
+
+const precedes = (a, b) => {
+  const position = a.compareDocumentPosition(b);
+  return !!(position & 4 /* FOLLOWING */) && !(position & 1 /* DISCONNECTED */);
+};
+// Whether `blocks`, read without `sections` of comments, hold an article for them to be about.
+function hasArticle(blocks, sections) {
+  const last = sections.reduce((a, b) => (precedes(a, b) ? b : a));
+  return lengthOf(blocks.filter((block) => precedes(block.el, last))) >= LITTLE_TEXT;
+}
 
 // The article of a page Tellry has no rules for. The article is picked as if comments were read, so
 // leaving them out can only take text away. Only where they were picked as the article themselves, being
@@ -43,16 +54,18 @@ function articleText(doc, settings, skipComments) {
   };
   const root = pick();
   if (skipComments) {
-    let found = false;
-    const skip = { skipElement: (el) => isCommentSection(el) && (found = true) };
-    const within = inComments(root);
-    let text = within ? null : read(root, skip);
-    if (text && !found) return text;
-    if (within || lengthOf(text.blocks) < LITTLE_TEXT) {
+    const sections = [];
+    const skip = { skipElement: (el) => isCommentSection(el) && !!sections.push(el) };
+    let text = null;
+    if (!inComments(root)) {
+      text = read(root, skip);
+      if (!sections.length) return text;
+    }
+    if (!text || !hasArticle(text.blocks, sections)) {
       const other = pick(skip);
       text = other === doc.body ? null : read(other, skip);
     }
-    if (text && lengthOf(text.blocks) >= LITTLE_TEXT) return { ...text, commentsSkipped: true };
+    if (text && hasArticle(text.blocks, sections)) return { ...text, commentsSkipped: true };
   }
   return read(root);
 }
@@ -64,9 +77,9 @@ function articleText(doc, settings, skipComments) {
  */
 export function commentsOn(doc, location, settings) {
   if (chatSite(location) || siteRule(location, doc) || isDiscussion(doc, location)) return null;
-  const article = automaticText(doc, location, null, { ...settings, skipComments: true });
-  if (!article.commentsSkipped) return null;
-  const characters = lengthOf(automaticText(doc, location, null, { ...settings, skipComments: false }).blocks) - lengthOf(article.blocks);
+  if (!automaticText(doc, location, null, { ...settings, skipComments: true }).commentsSkipped) return null;
+  const { blocks } = automaticText(doc, location, null, { ...settings, skipComments: false });
+  const characters = lengthOf(blocks.filter((block) => inComments(block.el)));
   return characters > 0 ? { characters, skipped: !!settings.skipComments } : null;
 }
 

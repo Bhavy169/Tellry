@@ -15,9 +15,10 @@ const WORDPRESS_RE = /(?:^|\s)comment\s(?:.*\s)?depth-\d+(?:\s|$)/;
 const NEVER = /^(?:HTML|BODY|MAIN|H[1-6]|A|CODE|PRE)$/i;
 
 // Sites where the comments are what people come for, besides those with their own rules (site-rules.js).
-// Lemmy and Mbin run on many addresses, so they're known by what they call their own page.
+// Lemmy, Mbin and Bugzilla run on many addresses, so they're known by what they call their own page. (A
+// Bugzilla bug's description is the first of its comments.)
 const DISCUSSION_HOSTS = /(?:^|\.)(?:lobste\.rs|tildes\.net|slashdot\.org|metafilter\.com)$/i;
-const DISCUSSION_PAGE = '#app.lemmy-site, body[data-controller~="mbin"]';
+const DISCUSSION_PAGE = '#app.lemmy-site, body[data-controller~="mbin"], body.bz_bug';
 
 /** Whether the page is on a discussion site, whose comments are always read. */
 export const isDiscussion = (doc, location) => DISCUSSION_HOSTS.test(location?.hostname ?? '') || !!doc.querySelector(DISCUSSION_PAGE);

@@ -75,6 +75,16 @@ test('a page that is there for its comments is read in full', (t) => {
   assert.match(page.text(ON), /Reader 12 asks/);
 });
 
+test('a thread whose first post is among the comments is read in full, whatever is beside it', (t) => {
+  const thread = `<div class="content-left comment-list"><div class="comment first"><div class="comment-container">${LESSON}</div></div><ul>${REPLIES}</ul></div>`;
+  const aside = `<div class="details"><p>${'Labels, dates and people. '.repeat(20)}</p></div>`;
+  for (const body of [`<h1>It stops too soon</h1>${thread}${aside}`, `<h1>It stops too soon</h1><div class="row">${thread}${aside}</div><p>${'About this tracker. '.repeat(30)}</p>`]) {
+    const page = open(t, `<main>${body}</main>`);
+    same(page);
+    assert.match(page.text(ON), /Lesson paragraph 1[^]*Reader 12 asks/);
+  }
+});
+
 test('a wrapper named for comments that also holds the article is read', (t) => {
   for (const inside of [`<h1>Loops</h1>${LESSON}`, `<div itemprop="articleBody">${LESSON}</div>`, `<main>${LESSON}</main>`]) {
     // With enough text beside it that leaving the wrapper out would pass for an article.
@@ -89,6 +99,8 @@ test('comments longer than the article are not read in its place', (t) => {
   assert.match(page.text(OFF), /Reader 1 asks/);
   assert.doesNotMatch(page.text(ON), /Reader \d+ asks/);
   assert.match(page.text(ON), /Lesson paragraph 6/);
+  // Save as audio says how much was left out, though the two readings are of different places.
+  assert.deepEqual(page.comments(ON), { characters: page.text(OFF).replace(/\n/g, '').length, skipped: true });
 });
 
 test('leaving out comments never makes another part of the page the article', (t) => {
@@ -114,6 +126,9 @@ test('discussion sites are read in full, however long the post', (t) => {
     assert.equal(page.comments(ON), null, url);
   }
   same(open(t, `<div id="app" class="lemmy-site">${body}</div>`, 'https://lemmy.test/post/1'));
+  const bug = open(t, body, 'https://bugs.test/show_bug.cgi?id=1');
+  bug.document.body.className = 'bugs-test bz_bug bz_status_NEW';
+  same(bug);
   const mbin = open(t, body, 'https://mbin.test/m/tech/t/1');
   mbin.document.body.setAttribute('data-controller', 'mbin notifications');
   same(mbin);
