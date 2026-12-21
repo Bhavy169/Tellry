@@ -231,6 +231,15 @@ test('low quota blocks a paid book, rechecking resets consent and a stale estima
     assert.equal(tab.$('#export-notice').hidden, true);
     assert.equal(tab.start(), 'Make audiobook (disabled)');
   }
+
+  // Brave's fixed figure must not refuse a long book.
+  estimate = full;
+  tab.window.navigator.brave = {};
+  await tab.press('#book-folder');
+  assert.match(tab.$('#export-facts').textContent, /Free space unknown/);
+  await tab.press('#book-retry');
+  await tab.press('#export-agree');
+  assert.equal(tab.start(), 'Make audiobook');
 });
 
 // A profile's private storage, and the temporary MP3s the page fetches while it builds a book.

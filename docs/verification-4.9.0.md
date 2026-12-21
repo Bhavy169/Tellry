@@ -43,4 +43,6 @@ Issue [#79](https://github.com/jayjay181818/Tellry/issues/79) reports that choos
 
 `scripts/smoke-book-download.mjs` runs this in Chrome for Testing, with the picker removed and then with a picker that refuses. It closes Chrome during the second chapter and checks that the unfinished file is cleared and the first chapter isn't requested again. The finished ZIP is still listed after a restart, downloads with both chapters intact and playable, and is scheduled for deletion after seven days. The M4B downloads with its chapter markers. The ZIP also opened in PowerShell, File Explorer, tar and Python. Unit tests cover the 4 GB limit, low space, cancelling, and two pages open at once.
 
-These checks simulate Brave. They were not run in Brave itself, and no ZIP near the 4 GB limit was made.
+The same export was then run in Brave 1.101.67 on Windows, with its settings unchanged and a new profile. Its `showDirectoryPicker` is undefined. A ZIP and an M4B were each made, saved and checked. Brave always reports 2 GB of storage but accepted 2.3 GB, so Tellry shows free space as unknown there instead of refusing books over about ten hours.
+
+The report came from Brave Origin in a Linux Flatpak, which was not tested. No ZIP near the 4 GB limit was made.

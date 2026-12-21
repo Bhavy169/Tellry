@@ -112,6 +112,8 @@ export function size(bytes) {
 // This is the extension's own quota. The destination folder can be on
 // another device. An unavailable estimate must never be reported as zero.
 async function availableSpace(win) {
+  // Brave always reports a quota of 2 GB, whatever is free, and lets a page store more.
+  if (win.navigator.brave) return null;
   try {
     const { quota, usage } = await win.navigator.storage.estimate();
     if (Number.isFinite(quota) && quota >= 0 && Number.isFinite(usage) && usage >= 0) {
