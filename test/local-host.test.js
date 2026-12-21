@@ -204,6 +204,25 @@ test('status from the worker reaches every waiting caller', async () => {
 
 // --- The host with the worker's real queue between them ------------------------------------------
 
+test('playback can overtake speculative work without interrupting inference or losing cancellations', async () => {
+  const ran = [], replies = [];
+  const busy = Promise.withResolvers(), idle = Promise.withResolvers();
+  const queue = workerQueue(async ({ id }) => {
+    ran.push(id);
+    if (id === 1) await busy.promise;
+    if (id === 6) idle.resolve();
+  }, result => replies.push(result));
+  queue({ data: { id: 1 } });
+  await Promise.resolve();
+  for (const id of [2, 3, 4, 5, 6]) queue({ data: { id, urgent: [3, 4, 5].includes(id) } });
+  queue({ data: { type: 'cancel', id: 4 } });
+  assert.deepEqual(ran, [1]);
+  busy.resolve();
+  await idle.promise;
+  assert.deepEqual(ran, [1, 3, 5, 2, 6]);
+  assert.deepEqual(replies, [{ type: 'result', id: 4, cancelled: true }]);
+});
+
 test('with the real queue: a cancelled queued request never runs, and the worker is reclaimed after', async () => {
   const ran = [];
   let release; // holds the first request "running" until released

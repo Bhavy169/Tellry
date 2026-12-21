@@ -9,6 +9,7 @@
 
 import { ENGINES, KITTEN2_MODEL_IDS, KITTEN_MODEL_NAMES, KITTEN_VOICES, KOKORO_VOICES, SUPERTONIC_VOICES } from './settings.js';
 import { levelsAt } from './levels.js';
+import { listeningClock } from './listening.js';
 import { accentCss } from './accent-colours.js';
 import { barSegments, layoutKey, paragraphIndexAt, readingFraction, segmentFills, segmentIndexOf, segmentKeyTarget, segmentLabel } from './paragraphs.js';
 import { recoveryFor } from './diagnostics.js';
@@ -199,6 +200,9 @@ const STYLE = `
   .seek { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 0 4px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .pos, .para { white-space: nowrap; min-width: 44px; }
   .para { text-align: right; }
+  .seek-end { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+  .buffer-time { color: var(--fg); }
+  .buffer-time:empty { display: none; }
   .pbar { display: flex; gap: 2px; align-items: center; min-width: 0; height: 22px; }
   .pbar:empty { height: 6px; border-radius: 3px; background: var(--track); opacity: .6; }
   .pseg { flex: 1 1 0; min-width: 3px; width: auto; height: 22px; padding: 0; border-radius: 4px; display: flex; align-items: center; }
@@ -283,10 +287,21 @@ const STYLE = `
     .sep, .slower, .faster, .viz, .buffer { display: none; }
     .full { padding: 6px 8px 8px; }
   }
-  @media (max-width: 390px) {
-    .row { flex-wrap: wrap; row-gap: 4px; }
+  @media (max-width: 480px) {
+    .row { flex-wrap: wrap; gap: 4px 1px; justify-content: space-between; }
+    .row button.icon:not(.active) { width: 28px; }
+    .row .pick { width: 28px; height: 28px; }
+    .row .sleep.active { order: 11; }
+    .row:has(.sleep.active) .info { flex-basis: calc(100% - 124px); }
     .info { flex: 1 1 100%; order: 10; height: auto; min-height: 22px; padding: 2px 4px; }
     .pos, .para { min-width: 0; }
+    .seek-end { flex-direction: column; align-items: end; gap: 0; }
+    .pbar { gap: 1px; }
+    .pseg { min-width: 1px; }
+  }
+  @media (max-width: 345px) {
+    .row button.icon:not(.active) { width: 24px; }
+    .row .pick { width: 24px; height: 24px; }
   }
   @media (prefers-reduced-motion: reduce) {
     .spin { animation: none; }
@@ -351,7 +366,7 @@ const TEMPLATE = `
     <div class="seek">
       <span class="pos" aria-hidden="true"></span><span class="sr pos-long"></span>
       <div class="pbar" role="group" aria-label="Jump to a paragraph"></div>
-      <span class="para" aria-hidden="true"></span>
+      <span class="seek-end"><span class="buffer-time"></span><span class="para" aria-hidden="true"></span></span>
     </div>
   </div>
   <div class="mini" role="region" aria-label="Tellry player, minimised" hidden>
@@ -1147,13 +1162,16 @@ export function createPlayer(h) {
       if (clip.at !== null) clip.at = performance.now();
     },
     // `ready` of the `total` clips after the playing one are ready, holding `seconds` of speech.
-    setBuffer({ ready = 0, total = 0, seconds = 0, targetSeconds = 0 } = {}) {
+    setBuffer({ ready = 0, total = 0, seconds = 0, targetSeconds = 0 } = {}, rate = 1) {
       const gauge = $('.buffer');
+      const label = $('.buffer-time');
+      const duration = listeningClock(Math.floor(seconds / rate));
+      label.textContent = total && (seconds || targetSeconds) ? `${duration} ready` : '';
       const fraction = ready >= total ? 1 : targetSeconds ? Math.min(1, seconds / targetSeconds) : ready / total;
       gauge.querySelector('b').style.height = `${Math.round(fraction * 100)}%`;
       const text = !total ? 'Buffered to the end'
-        : `Buffered ahead: ${Math.round(seconds)} s of speech${ready < total ? ', loading more' : ''}`;
-      gauge.title = text;
+        : `${duration} of audio ready after this clip at the current speed${ready < total ? ', loading more' : ''}`;
+      label.title = gauge.title = text;
       gauge.setAttribute('aria-valuenow', fraction.toFixed(2));
       gauge.setAttribute('aria-valuetext', text);
     },

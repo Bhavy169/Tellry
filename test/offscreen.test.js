@@ -134,9 +134,12 @@ async function downloadedVoice(t) {
   globalThis.Worker = class {
     constructor() { worker = this; }
     terminate() {}
-    postMessage({ id, text, type }) {
-      if (type === 'cancel') return;
-      work.push({ text, finish: (seconds = 1) => this.onmessage({ data: {
+    postMessage({ id, text, type, urgent }) {
+      if (type === 'cancel') {
+        work.find(w => w.id === id).cancelled = true;
+        return;
+      }
+      work.push({ id, text, urgent, finish: (seconds = 1) => this.onmessage({ data: {
         type: 'result', id, samples: new Float32Array(1000 * seconds), sampleRate: 1000,
       } }) });
     }
@@ -198,6 +201,63 @@ test('five minutes of measured short clips stay available for jumps beyond the o
   assert.equal(work.length, 122, 'no further synthesis after stop');
 });
 
+test('a longer target and speed changes refill the local buffer without replaying or duplicating work', async t => {
+  const { send, events, voice, work } = await downloadedVoice(t);
+  await send('speak', { settings: { ...voice, readAheadMinutes: 1 }, text: 'Now', prefetch: ['A', 'B', 'C', 'D', 'E'] });
+  await flush();
+  for (const seconds of [12, 60]) {
+    work.at(-1).finish(seconds);
+    await flush();
+  }
+  assert.equal(work.length, 2);
+  assert.equal(events('buffer').at(-1).targetSeconds, 60);
+  await send('rate', { rate: 2 });
+  await flush();
+  assert.equal(work.at(-1).text, 'B');
+  await send('read-ahead', { readAheadMinutes: 15 });
+  await send('rate', { rate: 1 });
+  await flush();
+  assert.equal(work.length, 3, 'a single active fill');
+  work[2].finish(540);
+  await flush();
+  assert.equal(events('buffer').at(-1).targetSeconds, 900);
+  assert.equal(work[3].text, 'C');
+  await send('read-ahead', { readAheadMinutes: 10 });
+  work[3].finish(10);
+  await flush();
+  assert.equal(work.length, 4, 'a shorter target takes effect before the next job');
+  const buffer = events('buffer').at(-1);
+  assert.deepEqual([buffer.targetSeconds, buffer.seconds], [600, 610]);
+  assert.equal(events('started').length, 1);
+  await send('clear-cache');
+  await send('rate', { rate: 3 });
+  await flush();
+  assert.equal(work.length, 4, 'invalidated work cannot be restarted');
+});
+
+test('local playback prioritises the immediate gap, shares pending audio and resumes before the next short clip', async t => {
+  const { send, events, voice, work } = await downloadedVoice(t);
+  await send('speak', { settings: voice, text: 'Heading', prefetch: ['Line', 'Body', 'Later'] });
+  await flush();
+  work[0].finish(12);
+  await flush();
+  assert.equal(events('started').length, 1);
+  await send('speak', { seq: 2, settings: voice, text: 'Line', prefetch: ['Body', 'Later'] });
+  await flush();
+  assert.equal(work.length, 2);
+  assert.ok(!work[1].cancelled);
+  work[1].finish(1);
+  await flush();
+  assert.equal(events('started').at(-1).seq, 2, 'no second buffering gate');
+  work[2].finish(12);
+  await flush();
+  assert.deepEqual(work.map(w => [w.text, w.urgent]), [
+    ['Heading', true], ['Line', true], ['Body', true], ['Later', false],
+  ]);
+  work[3].finish(2);
+  await flush();
+});
+
 test('a jump overrides pending local read-ahead and the new speed sets the target', async t => {
   const { send, events, voice, work } = await downloadedVoice(t);
   await send('speak', { settings: voice, text: 'Reading', prefetch: ['Old next', 'Never requested'] });
@@ -209,6 +269,7 @@ test('a jump overrides pending local read-ahead and the new speed sets the targe
   work[1].finish();
   await flush();
   assert.deepEqual(work.map(w => w.text), ['Reading', 'Old next', 'Jump']);
+  assert.equal(work[1].cancelled, true, 'stale work gives way to a cold jump');
   for (const seconds of [1, 250, 230, 125]) {
     work.at(-1).finish(seconds);
     await flush();

@@ -4,6 +4,13 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
+## 4.9.0 (unreleased)
+
+- The player and side panel show the listening time ready after the current clip at your chosen speed.
+- Under **Settings → Reading**, prepare about 1, 5, 10 or 15 minutes of audio with a downloaded voice. The default is still 5 minutes. The buffer responds to speed changes while you listen.
+- Set separate pauses between sentences, paragraphs and table rows. Short cells in a row still play together. Adding a sentence pause can increase the number of requests to a paid voice.
+- Downloaded voices prioritise playback and the next few seconds of speech. After a gap, playback resumes as soon as the missing clip is ready.
+
 ## 4.8.0 (21 December 2026)
 
 - Downloaded voices read up to four short table cells together, with a natural pause between rows. You can still follow the highlight and jump to individual cells.

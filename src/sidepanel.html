@@ -39,7 +39,10 @@
         <button type="button" class="btn small ghost sp-jump-tab" id="sp-jump-tab" title="Switch to the tab that's reading"></button>
       </div>
 
-      <p class="sp-counter" id="sp-counter"></p>
+      <div class="sp-position">
+        <p class="sp-counter" id="sp-counter"></p>
+        <span id="sp-buffer" title="Audio ready after this clip at the current speed"></span>
+      </div>
       <div id="sp-timing" hidden>
         <progress max="100" value="0" aria-label="Estimated listening progress"></progress>
         <div id="sp-times"></div>

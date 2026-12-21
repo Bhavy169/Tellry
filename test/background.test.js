@@ -580,9 +580,12 @@ test('on-device mode takes precedence over system speech, prefetch and saved bac
 });
 
 test('only downloaded voices get the long read-ahead list and fast table start', async () => {
-  const prefetch = Array.from({ length: 600 }, (_, i) => 'Row ' + i);
-  for (const [engine, count] of [['kokoro', 512], ['openai', 3], ['localServer', 3]]) {
-    await local.set({ settings: { engine } });
+  const prefetch = Array.from({ length: 1600 }, (_, i) => 'Row ' + i);
+  for (const [engine, count, readAheadMinutes] of [
+    ['kokoro', 512], ['kokoro', 1024, 10], ['kokoro', 1536, 15], ['kokoro', 512, 999],
+    ['openai', 3, 15], ['localServer', 3, 15],
+  ]) {
+    await local.set({ settings: { engine, readAheadMinutes } });
     const reply = await send({ type: 'speak', seq: 32, text: 'Table.', tablePlayback: true, prefetch }, senders.tab(9));
     assert.equal(reply.ok, true, engine);
     const call = fake.runtimeMessages.findLast(m => m.cmd === 'speak');

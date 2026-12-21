@@ -296,6 +296,20 @@
           <label class="switch-row">Smart rewind after interruptions. Restart the sentence after a 10-second pause, or the previous sentence after a minute. Reopen saved readings about 5 seconds back at a sentence boundary. <input type="checkbox" role="switch" data-key="rewindOnResume"></label>
           <label class="switch-row">Scroll to follow the reading <input type="checkbox" role="switch" data-key="autoScroll"></label>
         </div>
+        <div class="group" id="reading-pace">
+          <h3>Read-ahead and pauses</h3>
+          <label class="field">
+            <span>Prepare audio ahead</span>
+            <select data-key="readAheadMinutes" data-type="number" aria-describedby="read-ahead-note"></select>
+          </label>
+          <p class="note" id="read-ahead-note">Downloaded voices only. A longer buffer helps when you skip ahead, but uses more memory and battery. How much is ready depends on your device and playback speed.</p>
+          <div class="pause-lengths">
+            <label class="field"><span>Between sentences</span><select data-key="sentencePauseMs" data-type="number" aria-describedby="pause-note"></select></label>
+            <label class="field"><span>Between paragraphs</span><select data-key="paragraphPauseMs" data-type="number"></select></label>
+            <label class="field"><span>Between table rows</span><select data-key="rowPauseMs" data-type="number"></select></label>
+          </div>
+          <p class="note" id="pause-note">Pauses add to the voice’s natural rhythm. Only one pause applies at each break. Sentence pauses split speech into shorter clips and can increase requests to paid voices.</p>
+        </div>
         <div class="group">
           <h3>Listening statistics</h3>
           <label class="switch-row">Keep daily listening time on this device<input type="checkbox" id="track-time" disabled></label>

@@ -529,9 +529,9 @@ const localHost = createLocalHost({
   createWorker: () => new Worker(chrome.runtime.getURL('local-worker.js'), { type: 'module' }),
 });
 
-async function localSpeech(engine, options, text, { onStatus, signal, idleMinutes } = {}) {
+async function localSpeech(engine, options, text, { onStatus, signal, idleMinutes, urgent } = {}) {
   const data = await localHost.request(
-    { engine, text, options, wasmPaths: chrome.runtime.getURL('ort/') },
+    { engine, text, options, wasmPaths: chrome.runtime.getURL('ort/'), urgent },
     { onStatus, signal, idleMinutes },
   );
   if (data.error) throw Object.assign(new Error(data.error), { code: 'local-voice' });
@@ -641,7 +641,7 @@ export function cacheKey(settings) {
  * `alignment`: word timings are wanted, so a voice that can send them is asked to (ElevenLabs);
  * `lang` is the text's language, for finding words. `singleAttempt`: no retries (an export's clip).
  */
-export async function synthesize(settings, text, { onStatus, signal, onAttemptFailed, beforeRetry, alignment = false, lang = 'en', singleAttempt = false } = {}) {
+export async function synthesize(settings, text, { onStatus, signal, onAttemptFailed, beforeRetry, alignment = false, lang = 'en', singleAttempt = false, urgent = false } = {}) {
   const options = { onStatus, signal, onAttemptFailed, beforeRetry, singleAttempt };
   if (signal?.aborted) throw cancelledError(ENGINE_LABELS[settings.engine] || 'Speech');
   switch (settings.engine) {
@@ -707,7 +707,7 @@ export async function synthesize(settings, text, { onStatus, signal, onAttemptFa
     case 'kitten': {
       // Kitten: a saved model, language or voice that no longer exists falls back to one that does.
       const options = settings.engine === 'kitten' ? kittenUpToDate({ ...settings.kitten }, KITTEN_VOICES) : settings[settings.engine];
-      return localSpeech(settings.engine, options, text, { onStatus, signal, idleMinutes: settings.modelIdleMinutes })
+      return localSpeech(settings.engine, options, text, { onStatus, signal, urgent, idleMinutes: settings.modelIdleMinutes })
         .catch((error) => {
           // The worker failing to load or run the model, whatever its words: the in-browser voice is at fault.
           if (error instanceof Error && !error.cancelled && !error.code) error.code = 'local-voice';

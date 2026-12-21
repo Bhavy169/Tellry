@@ -27,6 +27,7 @@
 import { ENGINES, SUPERTONIC_LANGUAGES, KITTEN2_MODEL_IDS } from './settings.js';
 import { serverAddress, declaredCost } from './local-profiles.js';
 import { MODEL_IDLE_MAX_MINUTES } from './model-idle.js';
+import { AHEAD_MINUTES, PAUSE_MS } from './playback-settings.js';
 import { GO_BACK, costTier, fallbackPrefs, normaliseFallbacks } from './fallback.js';
 import { normaliseTarget } from './voice-targets.js';
 import { previewPrefs } from './previews.js';
@@ -59,7 +60,7 @@ export function oversizedInstructions(settings, limit = MAX_STYLE_INSTRUCTIONS) 
 }
 
 const bool = () => (value) => (typeof value === 'boolean' ? value : undefined);
-const oneOf = (values) => (value) => (typeof value === 'string' && values.includes(value) ? value : undefined);
+const oneOf = (values) => (value) => (values.includes(value) ? value : undefined);
 const number = (min, max, step) => (value) => {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) return undefined;
   if (!step) return value;
@@ -183,6 +184,10 @@ export const PREFERENCES = Object.freeze({
   skipIncompleteLast: { check: bool(), sync: true },
   autoScroll: { check: bool(), sync: true },
   rewindOnResume: { check: bool(), sync: true },
+  readAheadMinutes: { check: oneOf(AHEAD_MINUTES), sync: false },
+  sentencePauseMs: { check: oneOf(PAUSE_MS), sync: false },
+  paragraphPauseMs: { check: oneOf(PAUSE_MS), sync: true },
+  rowPauseMs: { check: oneOf(PAUSE_MS), sync: true },
   tableLabels: { check: bool(), sync: true },
   skipNotes: { check: bool(), sync: true },
   skipRepeatedHeaders: { check: bool(), sync: true },

@@ -155,16 +155,21 @@ export function workerQueue(run, post) {
   let queue = Promise.resolve();
   const queued = new Set();
   const cancelled = new Set();
+  const urgent = [], normal = [];
   return ({ data }) => {
     if (data.type === 'cancel') {
       if (queued.has(data.id)) cancelled.add(data.id);
       return;
     }
     queued.add(data.id);
+    (data.urgent ? urgent : normal).push(data);
     queue = queue.then(async () => {
-      queued.delete(data.id);
-      if (cancelled.delete(data.id)) post({ type: 'result', id: data.id, cancelled: true });
-      else await run(data);
+      // Choose at dispatch, never interrupt an inference. Preserve order
+      // within each group, including when a queued request was cancelled.
+      const next = urgent.shift() ?? normal.shift();
+      queued.delete(next.id);
+      if (cancelled.delete(next.id)) post({ type: 'result', id: next.id, cancelled: true });
+      else await run(next);
     }).catch(() => {}); // `run` answers its own errors; the queue carries on regardless
   };
 }

@@ -1,4 +1,5 @@
-import { forSpeech, IN_BROWSER_ENGINES, LOCAL_AHEAD_CLIPS, DEVICE_MESSAGE, deviceError } from './on-device.js';
+import { forSpeech, IN_BROWSER_ENGINES, DEVICE_MESSAGE, deviceError } from './on-device.js';
+import { aheadWindow, playbackSettings } from './playback-settings.js';
 import { chatHost, chatSettings, readChatPrefs } from './chat-prefs.js';
 // Service worker: routes messages between the page (content script), the offscreen audio
 // player, and chrome.tts. Kept stateless apart from chrome.storage.session so it survives restarts.
@@ -697,7 +698,7 @@ async function handleFromTab(msg, tabId, title, tabUrl) {
         const local = IN_BROWSER_ENGINES.has(speech.engine);
         await sendOffscreen({
           cmd: 'speak', tabId, seq: msg.seq, text: msg.text,
-          prefetch: Array.isArray(msg.prefetch) ? msg.prefetch.slice(0, local ? LOCAL_AHEAD_CLIPS : 3) : undefined,
+          prefetch: Array.isArray(msg.prefetch) ? msg.prefetch.slice(0, local ? aheadWindow(speech).clips : 3) : undefined,
           ...(msg.tablePlayback === true && local && { tablePlayback: true }),
           startAt: msg.startAt, title, settings: speech, lang: pageLang(msg.lang),
         });
@@ -1145,6 +1146,17 @@ async function loadGeminiLibrary({ refresh, personal }) {
 
 let systemPreview = false; // a preview is speaking through chrome.tts
 let previewVersion = 0;
+
+// The offscreen player has no storage access. Retarget the current local
+// reading without interrupting it or starting an idle player.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !changes.settings) return;
+  const { oldValue, newValue } = changes.settings;
+  const { readAheadMinutes } = playbackSettings(newValue);
+  if (readAheadMinutes !== playbackSettings(oldValue).readAheadMinutes) {
+    toOffscreen({ cmd: 'read-ahead', readAheadMinutes }, { create: false }).catch(() => {});
+  }
+});
 
 // Stop pending requests and discard old backup approvals when protection is enabled.
 // The tab independently updates its effective voice at the current sentence.

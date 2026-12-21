@@ -22,7 +22,7 @@ test('progress touches only its row, keeps focus and details, and handles comple
   await editLibrary(local, await libraryId('reader:other'), 'save', { title: 'Other' });
   const dom = new JSDOM(readFileSync(new URL('../src/sidepanel.html', import.meta.url), 'utf8'));
   const { document, Option, MutationObserver } = dom.window;
-  const chrome = { storage: { local, onChanged: local.onChanged } };
+  const chrome = { storage: { local, onChanged: local.onChanged }, runtime: { onMessage: { addListener() {} } } };
   for (const [key, value] of Object.entries({ document, Option, chrome })) {
     const old = Object.getOwnPropertyDescriptor(globalThis, key);
     Object.defineProperty(globalThis, key, { value, configurable: true });
