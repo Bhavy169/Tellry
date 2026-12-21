@@ -65,6 +65,20 @@ test("export-flow.js's quotes, as the page sees them", async () => {
   assert.deepEqual(chrome.sent.at(-1), { type: 'export-quote', sentences: [{ text: 'A.', blockIndex: 0 }, { text: 'B.', blockIndex: 1 }] });
 });
 
+test('the choice about comments goes with the tab, and what the page has comes back', async () => {
+  const comments = { characters: 9200, skipped: false };
+  const chrome = fakeChrome(() => ({ quote: PER_MINUTE, comments }));
+  const client = createMessageExportClient(chrome);
+  assert.deepEqual((await client.quote({ tabId: 1, skipComments: false })).comments, comments);
+  assert.deepEqual(chrome.sent.at(-1), { type: 'export-quote', tabId: 1, skipComments: false });
+  await client.quote({ tabId: 1, skipComments: true, batch: true });
+  assert.equal(chrome.sent.at(-1).skipComments, true);
+  await client.quote({ tabId: 1 });
+  assert.deepEqual(chrome.sent.at(-1), { type: 'export-quote', tabId: 1 }, 'no choice made: the setting decides');
+  await client.quote({ remainderOf: 'q1', skipComments: true });
+  assert.deepEqual(chrome.sent.at(-1), { type: 'export-quote', remainderOf: 'q1' });
+});
+
 test("export-flow.js's quote for the rest of an export, and when there's none", async () => {
   let rest = true;
   const chrome = fakeChrome((m) => (rest ? { quote: { ...PER_MINUTE, id: 'q9' } } : { error: 'The unfinished part of this export is unavailable.', code: 'no-remainder' }));

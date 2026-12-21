@@ -1491,6 +1491,7 @@ async function priceTable() {
 // The reading list an export quote is for: sentences a page sent (a PDF's), or the tab's. A tab Tellry
 // can't read says why, by its code: needs-access (no access to its site: the popup's button gives it
 // until the tab moves on), unreadable, or pdf (a PDF in Chrome's viewer, whose text reader view reads).
+// Where the page has comments under its article, { sentences, comments } (reading-scope.js commentsOn).
 async function sentencesFrom(msg) {
   if (Array.isArray(msg.sentences) && !Object.hasOwn(msg, 'tabId')) return msg.sentences;
   if (!Number.isInteger(msg.tabId)) throw Object.assign(new Error('Say which tab, or which sentences, to export.'), { code: 'no-source' });
@@ -1507,9 +1508,10 @@ async function sentencesFrom(msg) {
     throw refuse(noSiteAccess(error) ? 'needs-access' : 'unreadable', error.message);
   }
   if (page?.pdf) throw refuse('pdf', pdf);
-  const res = await chrome.tabs.sendMessage(msg.tabId, { type: 'reading-sentences', ...(msg.multilingual && { multilingual: true }) }).catch((error) => { throw refuse('unreadable', error.message); });
+  const res = await chrome.tabs.sendMessage(msg.tabId, { type: 'reading-sentences', ...(msg.multilingual && { multilingual: true }),
+    ...(typeof msg.skipComments === 'boolean' && { skipComments: msg.skipComments }) }).catch((error) => { throw refuse('unreadable', error.message); });
   if (res?.error) throw Object.assign(new Error(res.error), { code: res.code });
-  return res?.sentences ?? [];
+  return res?.comments ? { sentences: res.sentences ?? [], comments: res.comments } : res?.sentences ?? [];
 }
 
 const checkpoints = bookCheckpoints();

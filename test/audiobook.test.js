@@ -30,6 +30,43 @@ test('a changed track or price stops before Start, and existing files are protec
   await assert.rejects(makeBook({ ...job, folder }), /already exists/);
 });
 
+test('comments left in or out of an audiobook stay so in every chapter', async () => {
+  const session = { get: async () => ({}), set: async () => {}, remove: async () => {} };
+  const settings = { engine: 'kokoro', skipComments: true };
+  const asked = [];
+  const handle = createExportHandler({ session, getSettings: async () => settings, hydrate: async (s) => s, priceTable: async () => ({}),
+    sentencesFrom: async (msg) => {
+      const skipped = msg.skipComments ?? settings.skipComments;
+      asked.push(msg.skipComments);
+      const text = [['Start.', 'Start'], ['One.'], ['End.', 'End'], ...(skipped ? [] : [['A reader replies.']])];
+      return { sentences: text.map(([line, chapterTitle], blockIndex) => ({ text: line, blockIndex, ...(chapterTitle && { chapterTitle }) })),
+        comments: { characters: 17, skipped, extra: 'not passed on' } };
+    },
+    toOffscreen: async () => ({ started: true }),
+  });
+  const plans = [];
+  for (const choice of [undefined, true, false]) {
+    const chosen = choice === undefined ? {} : { skipComments: choice };
+    const book = await handle({ type: 'export-quote', tabId: 1, batch: true, ...chosen });
+    assert.deepEqual(book.comments, { characters: 17, skipped: choice !== false });
+    plans.push(book.plan.map((track) => track.fingerprint));
+    const last = await handle({ type: 'export-quote', tabId: 1, track: true, chapter: book.chapters[1], ...chosen });
+    assert.deepEqual(last.identity, book.plan[1]);
+    // makeBook asks for each chapter with the book's own choice.
+    let source;
+    const client = { quote: async (s) => { source = s; return { quote: { supported: true, id: 'x' }, identity: {} }; }, dismiss: async () => {} };
+    const absent = async () => { throw new DOMException('', 'NotFoundError'); };
+    await assert.rejects(makeBook({ plan: book.plan, metadata, source: { tabId: 1, hasChapters: true, ...chosen }, signal: new AbortController().signal,
+      report() {}, client, folder: { getFileHandle: absent } }), /changed/);
+    assert.equal(source.skipComments, choice);
+    assert.equal('skipComments' in source, choice !== undefined);
+  }
+  assert.deepEqual(plans[0], plans[1]);
+  assert.notDeepEqual(plans[0], plans[2]);
+  assert.deepEqual(asked, [undefined, undefined, true, true, false, false]);
+  assert.deepEqual(settings, { engine: 'kokoro', skipComments: true });
+});
+
 test('batch and chapter quotes match, keep local routes and avoid a cloud key', async () => {
   const data = {};
   const session = { get: async () => data, set: async v => Object.assign(data,v), remove: async k => delete data[k] };

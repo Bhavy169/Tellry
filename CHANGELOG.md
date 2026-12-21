@@ -4,6 +4,12 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
+## 4.10.0 (unreleased)
+
+- Leave out the comments under an article. **Settings → Reading → Skip comments** is on from this version, for existing users too. Turn it off there to have comments read by default.
+- **Save as audio** says when a page has comments, and lets you put them in or leave them out of one file without changing the setting.
+- Only comments that a page marks clearly are skipped. Discussion sites such as Reddit, Hacker News, Stack Overflow, GitHub and Lemmy are still read in full. Select a comment to hear it, or choose **Read aloud from here** to carry on through the comments.
+
 ## 4.9.0 (unreleased)
 
 - Downloaded voices use up to four CPU threads instead of one, so speech is ready sooner and playback waits less. In our tests on one PC, Kitten TTS 2 Mini went from slower than real time to about twice real time. The gain depends on the voice and your processor. No new permissions.

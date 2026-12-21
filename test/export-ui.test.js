@@ -282,6 +282,62 @@ test('resetting edits keeps a single chapter selected', async () => {
   assert.equal(p.$('#export-chapter').value, '1');
 });
 
+test('comments can be put in or left out of one file, both ways', async () => {
+  const has = (skipped) => ({ quote: FREE, comments: { characters: 92345, skipped }, preview: [{ index: 0, title: 'Page', text: 'Lesson.' }] });
+  const fake = fakeClient({ quotes: [has(true), has(false), has(false), has(true), { quote: FREE }] });
+  const p = await page({ fake, request: { tabId: 5, title: 'Lesson' } });
+  const box = p.$('#export-comments');
+  const shown = () => !p.$('#export-comments-row').hidden;
+  const asked = () => fake.calls.filter(([what]) => what === 'quote').map(([, source]) => source);
+  assert.ok(shown());
+  assert.equal(box.checked, true);
+  assert.equal(p.$('#export-comments-note').textContent, 'This page has about 92,000 characters of comments. They won’t be in the file.');
+  assert.equal('skipComments' in asked()[0], false, 'the setting decides until something is chosen');
+
+  await p.press('#export-comments');
+  assert.equal(asked()[1].skipComments, false);
+  assert.equal(box.checked, false);
+  assert.equal(p.$('#export-comments-note').textContent, 'The file includes about 92,000 characters of comments.');
+  assert.equal(p.window.document.activeElement, box, 'focus stays on it');
+  assert.equal(p.view().start, 'Make the MP3');
+
+  // Edits belong to the text as it was, so they're asked about first.
+  await editDraft(p, 'My lesson.');
+  assert.equal(shown(), false, 'not while the text is open');
+  await p.press('#edit-apply');
+  assert.deepEqual([asked().at(-1).skipComments, asked().at(-1).edits.length], [false, 1], 'an edit keeps the choice');
+  p.window.confirm = () => false;
+  await p.press('#export-comments');
+  assert.equal(asked().length, 3);
+  assert.equal(box.checked, false, 'back as it was');
+  p.window.confirm = () => true;
+  await p.press('#export-comments');
+  assert.deepEqual([asked().at(-1).skipComments, asked().at(-1).edits], [true, []]);
+  assert.equal(box.checked, true);
+  assert.deepEqual(Object.keys(p.stored).filter((key) => key === 'settings'), [], 'the setting is left alone');
+
+  // Another page, without comments: nothing to choose, and the choice isn't carried to it.
+  p.stored[EXPORT_REQUEST_KEY] = { tabId: 6, title: 'Other' };
+  for (const listener of p.storageListeners) listener({ [EXPORT_REQUEST_KEY]: { newValue: p.stored[EXPORT_REQUEST_KEY] } }, 'session');
+  await p.settle();
+  assert.equal(asked().at(-1).tabId, 6);
+  assert.equal('skipComments' in asked().at(-1), false);
+  assert.equal(shown(), false);
+});
+
+test('the choice about comments is for the whole page, not one chapter', async () => {
+  const chapters = [{ index: 0, title: 'Start' }, { index: 1, title: 'End' }];
+  const reply = { quote: FREE, chapters, comments: { characters: 400, skipped: false } };
+  const fake = fakeClient({ quotes: [reply, reply, reply] });
+  const p = await page({ fake, request: { tabId: 5 } });
+  await p.press('#export-comments');
+  p.$('#export-chapter').value = '1';
+  p.$('#export-chapter').dispatchEvent(new p.window.Event('change'));
+  await p.settle();
+  assert.equal(p.$('#export-comments-row').hidden, true);
+  assert.equal(fake.calls.at(-1)[1].skipComments, true, 'the chapter is read with the same choice');
+});
+
 test('money, lengths and file names, in words', () => {
   assert.deepEqual([money(0), money(0.0016), money(0.009), money(0.6), money(1234.5)], ['$0.00', '<$0.01', '<$0.01', '$0.60', '$1,234.50']);
   assert.equal(lengthWords({ low: 0.86, likely: 1, high: 1.2 }), 'About 1 minute');

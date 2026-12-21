@@ -9,6 +9,7 @@
 
 import { articleOptions, articleBlocks } from './article-reading.js';
 import { chatSite, messageBodies, readOptions } from './chat.js';
+import { inComments, isCommentSection, isDiscussion } from './comments.js';
 import { chatScope } from './smart-chat.js';
 import { siteReadOptions, siteRoots, siteRule } from './site-rules.js';
 import { composedClosest, EDITABLE, extractBlocks, findContentRoot } from './text.js';
@@ -25,9 +26,54 @@ function chatFallback(doc) {
   return [main.contains(root) ? root : main];
 }
 
+// With less text than this beside its comments, a page is there for them (a link to talk about).
+const LITTLE_TEXT = 300;
+const lengthOf = (blocks) => blocks.reduce((sum, block) => sum + block.text.trim().length, 0);
+
+// The article of a page Tellry has no rules for. The article is picked as if comments were read, so
+// leaving them out can only take text away. Only where they were picked as the article themselves, being
+// longer than it, is it picked again without them, and only another article will do, not the whole page.
+function articleText(doc, settings, skipComments) {
+  const pick = (skip) => findContentRoot(doc, articleOptions({ skipEditable: true, skipBoilerplate: true, includeIframes: true, ...skip }, settings));
+  const read = (root, skip) => {
+    const editing = doc.designMode === 'on' || !!composedClosest(root, EDITABLE);
+    const options = articleOptions({ skipEditable: !editing, skipClipped: true, skipBoilerplate: true, includeIframes: true, ...skip }, settings);
+    const blocks = articleBlocks(extractBlocks(root, options), settings);
+    return { blocks, roots: [root], options, site: null, siteRule: null, chat: false };
+  };
+  const root = pick();
+  if (skipComments) {
+    let found = false;
+    const skip = { skipElement: (el) => isCommentSection(el) && (found = true) };
+    const within = inComments(root);
+    let text = within ? null : read(root, skip);
+    if (text && !found) return text;
+    if (within || lengthOf(text.blocks) < LITTLE_TEXT) {
+      const other = pick(skip);
+      text = other === doc.body ? null : read(other, skip);
+    }
+    if (text && lengthOf(text.blocks) >= LITTLE_TEXT) return { ...text, commentsSkipped: true };
+  }
+  return read(root);
+}
+
+/**
+ * The comments on a page, for a choice about them: { characters (about how many), skipped (whether
+ * `settings` leave them out) }, or null where there are none, or Skip comments has no say (a chat, a
+ * discussion site, or a site with its own rules: site-rules.js).
+ */
+export function commentsOn(doc, location, settings) {
+  if (chatSite(location) || siteRule(location, doc) || isDiscussion(doc, location)) return null;
+  const article = automaticText(doc, location, null, { ...settings, skipComments: true });
+  if (!article.commentsSkipped) return null;
+  const characters = lengthOf(automaticText(doc, location, null, { ...settings, skipComments: false }).blocks) - lengthOf(article.blocks);
+  return characters > 0 ? { characters, skipped: !!settings.skipComments } : null;
+}
+
 /**
  * The page's own text: { blocks (text.js extractBlocks), roots, options (how they were read: see
- * text.js isSkipped), site (chat.js, or null), chat (whether its messages were found) }.
+ * text.js isSkipped), site (chat.js, or null), chat (whether its messages were found),
+ * commentsSkipped (whether the page's comments were left out; absent if not) }.
  */
 export function automaticText(doc = document, location = doc.defaultView?.location, prefs, settings) {
   const site = chatSite(location);
@@ -57,8 +103,5 @@ export function automaticText(doc = document, location = doc.defaultView?.locati
     const fallbackOptions = editing ? { ...options, skipEditable: false } : options;
     return { blocks: extract(root, fallbackOptions), roots: [root], options: fallbackOptions, site: null, siteRule: rule, chat: false };
   }
-  const root = findContentRoot(doc, articleOptions({ skipEditable: true, skipBoilerplate: true, includeIframes: true }, settings));
-  const editing = doc.designMode === 'on' || !!composedClosest(root, EDITABLE);
-  const options = articleOptions({ skipEditable: !editing, skipClipped: true, skipBoilerplate: true, includeIframes: true }, settings);
-  return { blocks: extract(root, options), roots: [root], options, site: null, siteRule: null, chat: false };
+  return articleText(doc, settings, !!settings?.skipComments && !isDiscussion(doc, location));
 }

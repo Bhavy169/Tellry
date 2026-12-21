@@ -25,6 +25,7 @@ export const DEFAULT_SETTINGS = {
   ...playbackSettings(),
   tableLabels: false,
   skipNotes: false,
+  skipComments: true, // the comments under an article (comments.js)
   skipRepeatedHeaders: false,
   readCodeBlocks: false,
   readMath: false,

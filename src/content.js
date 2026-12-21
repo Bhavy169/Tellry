@@ -1,7 +1,8 @@
 // Content script: builds the reading list, drives sentence-by-sentence playback,
 // highlights the current sentence and shows the floating player.
 import { buildSentences, extractBlocks, isCompleteSentence, sentenceAt, sentencesIn, sentencesOf, trailingClosures } from './text.js';
-import { automaticText } from './reading-scope.js';
+import { automaticText, commentsOn } from './reading-scope.js';
+import { inComments } from './comments.js';
 import { chatSite } from './chat.js';
 import { chatKey, chatSettings, readChatPrefs } from './chat-prefs.js';
 import { chatScope, followReplies, speaker } from './smart-chat.js';
@@ -625,10 +626,11 @@ function main() {
     return { sentences, scope, dropped };
   }
 
-  function build(prefs = state.scope?.prefs, mode = null) {
-    const { sentences, scope, dropped } = pageSentences(state.settings, prefs, mode);
+  // `chosen`: settings this reading differs in.
+  function build(prefs = state.scope?.prefs, mode = null, chosen = state.scope?.chosen) {
+    const { sentences, scope, dropped } = pageSentences({ ...state.settings, ...chosen }, prefs, mode);
     state.sentences = sentences;
-    state.scope = { selection: false, root: null, site: scope.site, chat: scope.chat, options: scope.options, prefs, mode, href: location.href };
+    state.scope = { selection: false, root: null, site: scope.site, chat: scope.chat, options: scope.options, prefs, mode, chosen, href: location.href };
     state.heldBack = dropped.map((s) => s.text);
     pageChanged = false;
   }
@@ -1364,7 +1366,7 @@ function main() {
     const read = (blocks, options) => sentencesOf(blocks, { lang: pageLang(), skipIncompleteLast: false, ...options });
     if (roots) return read(extractBlocks(roots, scope.options), scope.options);
     if (scope.selection) return read(extractBlocks(scope.root?.isConnected ? scope.root : document.body, scope.options), scope.options);
-    const text = automaticText(document, location, scope.prefs, state.settings);
+    const text = automaticText(document, location, scope.prefs, { ...state.settings, ...scope.chosen });
     return read(text.blocks, text.options);
   }
 
@@ -1868,7 +1870,9 @@ function main() {
           if (chatMode !== 'auto') ui.setInfo('The message changed. Read it again when ready.');
           return false;
         }
-        build(prefs, chatMode);
+        // Started from a place in the comments: they're read this time, though Skip comments is on.
+        const inside = !chatMode && !forPick && isRanged() && inComments(selectedRange()?.startContainer);
+        build(prefs, chatMode, inside ? { skipComments: false } : null);
       }
       controller.signal.throwIfAborted();
       state.selectionOnly = !!selection || !!chatMode;
@@ -2605,13 +2609,16 @@ function main() {
         }
         expireSelection();
         let sentences = state.sentences;
+        let comments = null;
         if (isRanged() || !sentences.length) {
           if (kindle) return { error: "Kindle pages are read as they're turned, so they can't be exported.", code: 'kindle' };
           // A PDF in Chrome's viewer: its text isn't in this page. Tellry's reader view reads it.
           if (isPdf()) return { error: 'This is a PDF: open it in reader view to save it as audio.', code: 'pdf', url: location.href };
           await textReady();
-          const settings = forThisPage(await getSettings());
+          // Whether comments are read can be chosen for one file: it leaves the setting as it is.
+          const settings = { ...forThisPage(await getSettings()), ...(typeof msg.skipComments === 'boolean' && { skipComments: msg.skipComments }) };
           sentences = pageSentences(settings, chat ? await preferences() : null).sentences;
+          comments = commentsOn(document, location, settings);
         }
         const chapters = new Map(chaptersOf(sentences).map(({ index, title }) => [index, title]));
         return { sentences: sentences.map(({ text, blockIndex, trailingClosures, speechLabel }, index) => ({
@@ -2619,7 +2626,7 @@ function main() {
           ...(msg.multilingual && { languageTag: sentenceLanguageHint(sentences[index]), pageLang: pageLang() }),
           ...(chapters.size > 1 && chapters.has(index) && { chapterTitle: chapters.get(index) }),
           text, blockIndex, ...(trailingClosures && { trailingClosures }),
-        })), title: document.title };
+        })), title: document.title, ...(comments && { comments }) };
       })().then(sendResponse, (error) => sendResponse({ error: error.message }));
       return true;
     }

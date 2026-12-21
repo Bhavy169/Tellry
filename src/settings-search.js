@@ -18,6 +18,7 @@ const destinations = [
   ['reading', 'Scroll to follow', 'automatic scroll', '[data-key="autoScroll"]'],
   ['reading', 'Say row and column headings with table values', 'article content tables', '[data-key="tableLabels"]'],
   ['reading', 'Skip footnotes and references', 'bibliography', '[data-key="skipNotes"]'],
+  ['reading', 'Skip comments', 'article readers discussion replies questions answers', '[data-key="skipComments"]'],
   ['reading', 'Skip repeated headings', 'headers', '[data-key="skipRepeatedHeaders"]'],
   ['reading', 'Read code blocks', 'skip programming', '[data-key="readCodeBlocks"]'],
   ['reading', 'Read mathematical expressions as text', 'math formulas skip equations', '[data-key="readMath"]'],

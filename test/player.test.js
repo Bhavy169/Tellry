@@ -879,6 +879,47 @@ test('an aside ending in a filtered fragment stays silent in reading and export'
   assert.deepEqual(context.spoken(), ['Start here.']);
 });
 
+test('comments are left out of reading and export, unless one file is asked to have them or one is selected', async (t) => {
+  const context = fixture({ stored: { settings: { engine: 'kokoro', skipComments: true } } });
+  t.after(() => context.dom.window.close());
+  const { document } = context.window;
+  document.body.innerHTML = `<main><h1>Loops</h1>${'<p>A loop repeats its steps until there is nothing left to do.</p>'.repeat(6)}
+    <div id="comments" class="comments-area"><div class="comment-body"><p id="reply">Why does mine never stop?</p></div></div></main>`;
+  const read = async (extra) => {
+    const reply = await context.request({ type: 'reading-sentences', ...extra });
+    return { has: reply.sentences.some((s) => s.text === 'Why does mine never stop?'), count: reply.sentences.length, comments: reply.comments && { ...reply.comments } };
+  };
+  const skipped = { characters: 25, skipped: true };
+  assert.deepEqual(await read(), { has: false, count: 7, comments: skipped });
+  assert.deepEqual(await read({ skipComments: false }), { has: true, count: 8, comments: { ...skipped, skipped: false } });
+  // Only a yes or a no is a choice. The one above was for that file alone.
+  assert.deepEqual(await read({ skipComments: 'no' }), { has: false, count: 7, comments: skipped });
+  context.message({ type: 'control', action: 'start' });
+  await until(() => context.spoken().length, 'reading');
+  assert.equal(context.spoken()[0], 'Loops');
+  assert.deepEqual(await read({ skipComments: false }), { has: true, count: 8, comments: { ...skipped, skipped: false } }, 'also while the page is being read');
+  context.message({ type: 'control', action: 'stop' });
+  const selected = document.createRange();
+  selected.selectNodeContents(document.querySelector('#reply'));
+  context.window.getSelection().removeAllRanges();
+  context.window.getSelection().addRange(selected);
+  const before = context.spoken().length;
+  context.message({ type: 'control', action: 'selection' });
+  await until(() => context.spoken().length > before, 'the selection');
+  assert.equal(context.spoken().at(-1), 'Why does mine never stop?');
+  // "Read from here" in a comment starts there, not at the top of the article without it.
+  for (const [action, first] of [['from-selection', 'Why does mine never stop?'], ['toggle', 'Loops']]) {
+    context.message({ type: 'control', action: 'stop' });
+    if (action === 'toggle') context.window.getSelection().removeAllRanges();
+    const spoken = context.spoken().length;
+    context.message({ type: 'control', action });
+    await until(() => context.spoken().length > spoken, action);
+    assert.equal(context.spoken()[spoken], first);
+    assert.equal(context.spoken().slice(spoken).includes('Why does mine never stop?'), action === 'from-selection');
+  }
+  context.message({ type: 'control', action: 'stop' });
+});
+
 test('speechRules transform TTS text without touching visible DOM and skip empty sentences cleanly', async () => {
   const context = fixture({
     stored: {
