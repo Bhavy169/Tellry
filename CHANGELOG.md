@@ -8,6 +8,8 @@ explains the fork's changes in more depth.
 
 - Find text in a chapter or across a book. Replace one match or all matches and undo or redo edits before applying them.
 - Save an encrypted draft on this device. Reopen the same text and load it into the editor to review your changes and get a fresh estimate.
+- Tellry warns before discarding unsaved edits. Saving stays optional.
+- Check available temporary storage when reviewing an audiobook and again before starting. If Chrome reports too little space, you can free space and recheck without requesting speech.
 - Use less disk space for unfinished audiobooks. New recovery clips use compressed 16-bit audio. Existing recovery clips and pending charge warnings still work.
 
 ## 4.7.0 (20 December 2026)

@@ -7,7 +7,7 @@ function reason(error) {
 }
 
 // No lookup or decryption of draft text on a normal read or quote.
-export function draftControls($, report, store = exportDrafts()) {
+export function draftControls($, report, remember, store = exportDrafts()) {
   const save = $('#edit-save'), load = $('#edit-load'), shelf = $('#saved-drafts');
   const list = $('#draft-list'), status = $('#draft-status');
   const doc = shelf.ownerDocument;
@@ -54,6 +54,7 @@ export function draftControls($, report, store = exportDrafts()) {
       refresh();
       if (writing) {
         entry.revision = await store.save(id, revision, title, edits);
+        if (active === entry) remember(id, edits);
         if (active === entry) report(entry.version === version
           ? 'Draft saved on this device. Save again after further edits.'
           : 'Draft saved. Save again to include your latest edits.');
@@ -63,6 +64,7 @@ export function draftControls($, report, store = exportDrafts()) {
         if (active !== entry) return;
         if (entry.version !== version) return report('Your edits changed while loading. Choose Load draft again to replace them.', true);
         entry.restore(saved.edits);
+        remember(id, saved.edits);
         report('Draft loaded. Review the changes and apply them for a new estimate. Undo restores your previous text.');
       }
     } catch (error) {
@@ -136,6 +138,7 @@ export function draftControls($, report, store = exportDrafts()) {
       row.append(button('Delete…', async () => {
         if (!confirm('Delete this saved draft? This cannot be undone. Open edits and audiobook progress will stay.')) return;
         await store.remove(id, revision);
+        remember(id, []);
         if (active?.id === id && active.revision === revision) {
           active.revision = null;
           refresh();

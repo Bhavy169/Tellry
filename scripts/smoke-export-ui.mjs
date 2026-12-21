@@ -483,6 +483,7 @@ try {
   await click(settings, '#export-notice-action');
   await settings.waitForFunction(() => document.querySelector('#book-report').textContent.includes('already exists'));
   assert.ok(await settings.$eval('#export-start', el => el.disabled));
+  settings.once('dialog', d => d.accept());
   await click(settings, '#export-dismiss');
 
   // --- This month's spending limit reached: a server marked Paid is sent nothing, and the limit is a
@@ -536,6 +537,10 @@ try {
   const revised = await quoted();
   assert.notEqual(revised.text, quote.text);
   assert.equal(revised.start, 'Make the MP3 (disabled)', 'editing requires a fresh agreement');
+  settings.once('dialog', d => d.dismiss());
+  await click(settings, '#export-dismiss');
+  assert.ok((await view()).name, 'declining discard keeps applied edits');
+  settings.once('dialog', d => d.accept());
   await click(settings, '#export-dismiss');
   assert.equal((await view()).name, null, 'the quote closed');
   await setVoice({ engine: 'openai', openai: { model: 'gpt-4o-mini-tts', voice: 'alloy' } });

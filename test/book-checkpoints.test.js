@@ -380,6 +380,49 @@ test('compact clips cover silent blocks, short tails, wrapping deltas, overshoot
   assert.throws(() => unpackClip(Uint8Array.of(16).buffer, { count: 12, step: 1 }));
 });
 
+test('packed words keep the old bit order at all widths and every partial-block length', () => {
+  for (let width = 1; width <= 16; width++) {
+    for (let length = 1; length <= 32; length++) {
+      // A silent prefix forces the packed format even for a 16-bit tail.
+      const samples = new Float32Array(64 + length);
+      const codes = [];
+      let slope = 0, value = 0;
+      for (let i = 0; i < length; i++) {
+        const code = ((1 << width) - 1) & (i ? i * 7919 : 65535);
+        codes.push(code);
+        slope += (code >>> 1) ^ -(code & 1);
+        value = ((value + slope) << 16) >> 16;
+        samples[64 + i] = value / 32768;
+      }
+      const bytes = new Uint8Array(3 + Math.ceil(length * width / 8));
+      bytes[2] = width;
+      for (let bit = 0; bit < length * width; bit++) {
+        const code = codes[Math.floor(bit / width)];
+        bytes[3 + (bit >>> 3)] |= ((code >>> (bit % width)) & 1) << (bit % 8);
+      }
+      const packed = packClip(samples);
+      assert.deepEqual(packed.data, bytes);
+      assert.deepEqual(unpackClip(bytes.buffer, packed), samples);
+    }
+  }
+});
+
+test('M4B needs new recovery clips plus one temporary chapter, independent of the destination cover', async () => {
+  const track = { progress: { total: 1, saved: 0, ms: 0, samples: 0, bytes: 0 }, remaining: { characters: 900, billed: 0 } };
+  const details = { m4b: true, aac: true };
+  const one = await reviewBook([track], {}, null, details);
+  const two = await reviewBook([track, track], {}, null, { ...details, cover: { size: 2000000 } });
+  assert.equal(two.temporary - one.temporary, 60 * 24000 * 2 + 256 + 16);
+  assert.ok(two.output > one.output + 2000000);
+  const saved = { progress: { total: 1, saved: 1, ms: 10, samples: 60 * 24000, bytes: 1000000 },
+    remaining: { characters: 0, billed: 0 } };
+  const replay = await reviewBook([saved, saved], {}, null, details);
+  assert.equal(replay.stored, 2000000);
+  assert.equal(replay.temporary, one.temporary - (two.temporary - one.temporary));
+  const mp3 = await reviewBook([track], {}, null, metadata);
+  assert.equal((await reviewBook([track, track], {}, null, metadata)).temporary, mp3.temporary);
+});
+
 test('a 4.7 float checkpoint and a new compact clip replay together with correct duration and disk usage', async () => {
   const disk = profile(), key = 'd'.repeat(64) + '-0';
   const folder = await (await disk.root.getDirectoryHandle('tellry-audiobook-v1', { create: true })).getDirectoryHandle(key, { create: true });

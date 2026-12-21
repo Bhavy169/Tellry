@@ -174,6 +174,60 @@ test('audiobook shows remaining estimates and requires separate duplicate-charge
   assert.equal(w.sent.some(msg => msg.type === 'export-start'), false);
 });
 
+test('low quota blocks a paid book, rechecking resets consent and a stale estimate cannot unlock it', async () => {
+  const w = world({ checkpoints: {
+    inspect: async (key, total) => ({ key, total, saved: 0, bytes: 0, ms: 0, pending: 'retry' }),
+  } });
+  w.settings.engine = 'openrouter';
+  const tab = await openTab(w);
+  let estimate = async () => ({ quota: 15000, usage: 14999 });
+  tab.window.navigator.storage = { estimate: () => estimate() };
+  tab.window.showDirectoryPicker = async () => ({
+    name: 'Books', getFileHandle: async () => { throw new DOMException('Missing', 'NotFoundError'); },
+  });
+  await tab.requestQuote({ tabId: 2, batch: true });
+  await tab.press('#book-folder');
+  assert.match(tab.$('#export-notice-text').textContent, /temporary space/);
+  assert.equal(tab.$('#export-agree').disabled, true);
+  assert.equal(tab.$('#book-retry').disabled, true);
+  assert.equal(tab.start(), 'Make audiobook (disabled)');
+
+  let finish;
+  estimate = () => new Promise(resolve => { finish = resolve; });
+  await tab.press('#export-notice-action');
+  assert.equal(tab.start(), 'Make audiobook (disabled)');
+  const full = async () => ({ quota: 10, usage: 20 });
+  const plenty = async () => ({ quota: 1000000000, usage: 0 });
+  estimate = full;
+  await tab.press('#book-folder');
+  finish(await plenty());
+  await settle();
+  assert.equal(tab.$('#export-notice-action').textContent, 'Check space again');
+  assert.equal(tab.$('#export-agree').disabled, true);
+
+  estimate = plenty;
+  await tab.press('#export-notice-action');
+  assert.equal(tab.$('#export-notice').hidden, true);
+  await tab.press('#book-retry');
+  await tab.press('#export-agree');
+  assert.equal(tab.start(), 'Make audiobook');
+  estimate = full;
+  await tab.press('#export-start');
+  assert.equal(tab.start(), 'Make audiobook (disabled)');
+  assert.equal(tab.$('#book-retry').checked, false);
+  assert.equal(tab.$('#export-agree').checked, false);
+  assert.equal(w.sent.some(msg => ['export-start', 'export-dismiss'].includes(msg.type)), false);
+  assert.deepEqual(w.voice.asked, []);
+
+  for (const missing of [async () => ({}), async () => ({ usage: -1, quota: 0 }), async () => { throw Error('unavailable'); }]) {
+    estimate = missing;
+    await tab.press('#book-folder');
+    assert.match(tab.$('#export-facts').textContent, /Free space unknown/);
+    assert.equal(tab.$('#export-notice').hidden, true);
+    assert.equal(tab.start(), 'Make audiobook (disabled)');
+  }
+});
+
 test('Cancel during permission prevents dispatch in either reply order, even with a replacement quote', async () => {
   for (const permissionFirst of [true, false]) {
     const w = world();

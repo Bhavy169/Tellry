@@ -49,6 +49,8 @@ To keep edits across restarts, choose **Save draft** (Ctrl+S or ⌘S). Saving is
 
 Under **Saved drafts on this device**, you can copy edited text even if the original changed. Delete drafts there when you finish. They stay separate from sync, backups and temporary audio cleanup.
 
+Tellry asks before you cancel unsaved changes, discard applied edits or close an export that still holds them. Chrome can also warn when you leave the settings tab. Save a draft before restarting Chrome. A crash or forced shutdown can bypass a warning.
+
 ![Chapter text editor for audio export](docs/export-editor.png)
 
 ### Make an audiobook
@@ -58,6 +60,8 @@ Open a document and choose **Save as audio** in the popup. Select **Numbered MP3
 An M4B uses the book title as its filename. Tellry prefers AAC. If your browser lacks an AAC encoder, it offers MP3 audio inside the M4B, which some players cannot read. Choose numbered MP3s if your player needs them. An M4B needs enough space to keep the encrypted clips for the whole book until the final file is saved. An interruption can leave an empty file that Tellry can reuse. Choose another title or folder if a nonempty M4B already exists.
 
 New recovery clips use compressed 16-bit samples to save space. Uninterrupted exports use the original samples. A resumed book can reuse both the new clips and older full-precision clips.
+
+**Disk** estimates the finished files and the extra temporary space Tellry needs. **Chrome** shows how much space the browser estimates is available for temporary files. Tellry checks again when you start. If the estimate is too low, free space and choose **Check space again**. Numbered MP3s can use less temporary space because each finished chapter releases its clips. Check your destination drive separately. If Chrome cannot report available space, Tellry displays a warning and lets you decide whether to proceed.
 
 To resume, open the same source, load a saved draft or repeat any edits and choose the same folder, voice and metadata again. For numbered MP3s Tellry checks each track’s tags and length, skips matching tracks and stops on a conflicting nonempty file. It cannot detect every kind of audio corruption. For an unfinished chapter, Tellry reuses matching encrypted clips in this Chrome profile. Reopen the same source after a restart and choose the same folder again. Review the remaining price, time and space. A request interrupted before its audio was saved may already have been billed. Retrying it requires confirmation. Progress expires after seven inactive days. If a chapter’s temporary audio is damaged, choose **Delete progress for one chapter** after checking any charges. **Delete all audiobook progress** clears saved clips and retry warnings without deleting your finished files. Choose **Switch languages locally** to use your Kitten Mini preferences for this export independently of playback.
 

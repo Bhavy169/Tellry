@@ -104,7 +104,20 @@ export function duration(seconds) {
 export function size(bytes) {
   if (!bytes) return '0 KB';
   if (bytes < 1_000_000) return `${Math.max(1, Math.round(bytes / 1000))} KB`;
+  if (bytes >= 1_000_000_000) return `${(bytes / 1_000_000_000).toFixed(1)} GB`;
   return `${(bytes / 1_000_000).toFixed(1)} MB`;
+}
+
+// This is the extension's own quota. The destination folder can be on
+// another device. An unavailable estimate must never be reported as zero.
+async function availableSpace(win) {
+  try {
+    const { quota, usage } = await win.navigator.storage.estimate();
+    if (Number.isFinite(quota) && quota >= 0 && Number.isFinite(usage) && usage >= 0) {
+      return Math.max(0, quota - usage);
+    }
+  } catch { /* Chrome may not provide an estimate. */ }
+  return null;
 }
 
 // Why a quote can't be made into a file.
@@ -247,6 +260,7 @@ export async function setUpExport({
     renderQuote();
   });
   $('#edit-reset').addEventListener('click', () => {
+    if (!editor.confirmDiscard()) return;
     report('');
     requestQuote({ ...source, edits: [] });
   });
@@ -265,18 +279,19 @@ export async function setUpExport({
     return source?.remainderOf ? `${name}: the rest (part ${source.part})` : name;
   };
   const estimate = () => review?.quote ?? quote;
+  const shortOnSpace = () => review?.available != null && review.available < review.temporary;
   const free = () => estimate()?.cost.kind === 'free';
   const expired = () => quote?.expiresAt != null && now() >= quote.expiresAt;
   const canStart = () => !editor.open && phase === 'quoted' && quote?.supported && !dead && !expired() && (free() || agreed)
-    && (!source.batch || (folder && review && (!review.uncertain.length || $('#book-retry').checked)));
+    && (!source.batch || (folder && review && !shortOnSpace() && (!review.uncertain.length || $('#book-retry').checked)));
   const requotable = () => !!source && (Number.isInteger(source.tabId) || typeof source.remainderOf === 'string');
 
-  function clearQuote() {
+  function clearQuote(next) {
     if (expiry) timers.clear(expiry);
     expiry = null;
     source = null;
     preview = null;
-    editor.load();
+    editor.load(null, next);
     reviewing++;
     review = metadata = plan = null;
     $('#book-retry').checked = false;
@@ -312,7 +327,7 @@ export async function setUpExport({
   async function requestQuote(src) {
     if (book) return;
     const reviewed = src.tabId === source?.tabId && (editor.open || src.edits?.length) ? preview : null;
-    clearQuote();
+    clearQuote(reviewed ? src : undefined);
     // A pending handoff can outlive the popup. Don't display its saved title or
     // ask for text until Chrome confirms the source is still an ordinary tab.
     const fromTab = Number.isInteger(src.tabId);
@@ -417,15 +432,22 @@ export async function setUpExport({
         : 'AAC encoding is unavailable here. This M4B uses MP3 audio, which some players may not support.';
       const result = await reviewBook(plan, quote, folder, details);
       if (mine !== reviewing) return;
+      result.available = result.temporary ? await availableSpace(doc.defaultView) : null;
+      if (mine !== reviewing) return;
       metadata = details;
       review = result;
       report('');
-      say(`Remaining generation cost for ${quoteName()} is ${costWords(result.quote).amount}.`);
+      say(shortOnSpace() ? spaceWarning() : `Remaining generation cost for ${quoteName()} is ${costWords(result.quote).amount}.`);
     } catch (error) {
       if (mine !== reviewing) return;
       report(error.message || 'Could not check the audiobook folder.');
     }
     render();
+  }
+
+  function spaceWarning() {
+    const advice = source.m4b ? 'Free space or try numbered MP3s.' : 'Free some space before starting.';
+    return `Chrome needs about ${size(review.temporary)} of temporary space, but only ${size(review.available)} is available. ${advice} No speech was requested.`;
   }
 
   async function startBook() {
@@ -435,12 +457,22 @@ export async function setUpExport({
     const accepted = quote;
     const retry = $('#book-retry').checked;
     const from = { ...source, hasChapters: chapters.length > 1 };
+    let blocked = false;
     phase = 'starting';
     activeStart = { dispatched: true };
     render();
     try {
       if (review.quote.clips && !from.multilingual && !(await beforeStart())) throw new Error('Allow access to this voice before starting.');
+      // A long review or permission prompt may have made the estimate stale.
+      // Recheck before consuming the quote, opening a file or asking for speech.
+      if (review.temporary) review.available = await availableSpace(doc.defaultView);
+      controller.signal.throwIfAborted();
       if (expired()) throw new Error('Get a fresh quote to start.');
+      if (shortOnSpace()) {
+        blocked = true;
+        say(spaceWarning());
+        return;
+      }
       if (!(await client.dismiss(accepted)).ok) throw new Error('Check the quote and try again.');
       const done = await makeBook({ folder, metadata, plan, source: from, client, signal: controller.signal, report, review, retry });
       report((done.name ? 'Finished. Saved ' + done.name + ' with ' + count(done.saved, 'chapter') + '.'
@@ -454,8 +486,10 @@ export async function setUpExport({
       phase = 'quoted';
       agreed = false;
       $('#book-retry').checked = false;
-      dead = 'finished';
-      notice = { text: 'Review a new quote to make or resume an audiobook.', action: requoteAction() };
+      if (!blocked) {
+        dead = 'finished';
+        notice = { text: 'Review a new quote to make or resume an audiobook.', action: requoteAction() };
+      }
       render();
     }
   }
@@ -554,6 +588,11 @@ export async function setUpExport({
             : 'The price changed since your quote, and this can no longer be saved as audio.',
         };
       case 'cancelled':
+        if (editor.unsaved) {
+          dead = 'cancelled';
+          agreed = false;
+          return { text: 'Cancelled. Your edits are still here.', action: requoteAction() };
+        }
         clearQuote();
         return null;
       case 'busy':
@@ -589,7 +628,12 @@ export async function setUpExport({
     if (!activeStart || activeStart.cancelled) return;
     activeStart.cancelled = true;
     if (!activeStart.dispatched) {
-      dismiss();
+      if (editor.unsaved) {
+        activeStart = null;
+        phase = 'quoted';
+        agreed = false;
+        render();
+      } else dismiss();
       say('Cancelled.');
       return;
     }
@@ -814,6 +858,9 @@ export async function setUpExport({
         review ? row(book ? 'At start' : 'To make', `${count(review.quote.clips, 'clip')} remaining · ${count(review.saved, 'clip')} reusable · ${source.m4b ? count(plan.length, 'chapter') : count(review.skipped.size, 'chapter') + ' in folder'}`) : null,
         review ? row('Generate', review.seconds ? `About ${duration(Math.ceil(review.seconds))} (${review.measured ? 'based on saved clips' : 'assuming real-time speech'}), plus encoding and saving.` : 'No new speech needed.') : null,
         review ? row('Disk', `About ${size(review.output)} in the folder and ${size(review.temporary)} more temporary space. ${size(review.stored)} of saved clips.`) : null,
+        review?.temporary && !book ? row('Chrome', review.available == null
+          ? 'Free space unknown. Check available storage before starting.'
+          : `About ${size(review.available)} available for temporary files.`) : null,
         row(book ? 'Quoted' : review ? 'Cost left' : 'Cost', el('strong', { className: 'export-amount', textContent: cost.amount }),
           cost.detail ? el('span', { className: 'export-cost-detail', textContent: cost.detail }) : null,
           quote.nextPrice ? el('span', { className: 'export-cost-detail', textContent: `The price changes on ${dateOf(quote.nextPrice.from)}.` }) : null),
@@ -834,23 +881,24 @@ export async function setUpExport({
     $('#book-retry-row').hidden = !uncertain;
     $('#book-retry-text').textContent = uncertain
       ? `The provider may already have charged for ${review.uncertain.join(' and ')}. Check your bill first. I agree to retry and risk a duplicate charge.` : '';
-    $('#book-retry').disabled = phase === 'starting';
+    $('#book-retry').disabled = phase === 'starting' || shortOnSpace();
     const agreeText = open && (!source.batch || review) ? costWords(estimate()).agree : null;
     agreeRow.hidden = !agreeText;
     $('#export-agree-text').textContent = agreeText ?? '';
     const agree = $('#export-agree');
     agree.checked = agreed;
-    agree.disabled = phase === 'starting';
+    agree.disabled = phase === 'starting' || shortOnSpace();
     $('#book-clear').disabled = !!book || editor.open;
     if (!plan) $('#book-chapters-clear').hidden = true;
     $('#book-chapters-clear').inert = !!book || editor.open;
 
     const noticeBox = $('#export-notice');
-    noticeBox.hidden = !notice || editor.open;
-    $('#export-notice-text').textContent = notice?.text ?? '';
+    const lowSpace = open && !book && shortOnSpace();
+    noticeBox.hidden = (!notice && !lowSpace) || editor.open;
+    $('#export-notice-text').textContent = lowSpace ? spaceWarning() : notice?.text ?? '';
     const noticeAction = $('#export-notice-action');
-    noticeAction.hidden = !notice?.action;
-    noticeAction.textContent = notice?.action?.label ?? '';
+    noticeAction.hidden = !lowSpace && !notice?.action;
+    noticeAction.textContent = lowSpace ? 'Check space again' : notice?.action?.label ?? '';
 
     const startButton = $('#export-start');
     startButton.hidden = !open;
@@ -918,9 +966,14 @@ export async function setUpExport({
   });
   $('#export-start').addEventListener('click', () => start());
   $('#export-cancel-start').addEventListener('click', () => book ? book.abort() : cancelStart());
-  $('#export-dismiss').addEventListener('click', () => dismiss());
+  $('#export-dismiss').addEventListener('click', () => {
+    if (editor.confirmDiscard()) dismiss();
+  });
   $('#export-retry').addEventListener('click', () => (failure?.action ? failure.action.run() : requestQuote({ ...source, title: source.title })));
-  $('#export-notice-action').addEventListener('click', () => notice?.action?.run());
+  $('#export-notice-action').addEventListener('click', () => {
+    if (shortOnSpace() && !dead) updateBookReview();
+    else notice?.action?.run();
+  });
   list.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-action]');
     const entry = files.find((file) => file.id === button?.closest('.export-file')?.dataset.id);
