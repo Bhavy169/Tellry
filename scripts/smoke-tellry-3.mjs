@@ -97,6 +97,9 @@ try {
     const saved = await welcome.evaluate(async () => (await chrome.storage.local.get('settings')).settings?.engine);
     return saved === 'kokoro';
   }, 'welcome page to save engine');
+  // Recent pages are only kept once the person asks for them.
+  await settingsPage.waitForSelector('#remember-reading:enabled');
+  await settingsPage.$eval('#remember-reading', (toggle) => { if (!toggle.checked) toggle.click(); });
   // Restore localServer voice for loopback tests.
   await settingsPage.evaluate(async (url) => {
     const { settings } = await chrome.storage.local.get('settings');
