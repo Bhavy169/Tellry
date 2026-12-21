@@ -20,6 +20,15 @@ async function view(path) {
   await page.goto('chrome-extension://' + run.id + '/' + path);
   return page;
 }
+
+async function waitForReadingStartup(page) {
+  // The version covers positions, Library metadata and copies. Queue recovery
+  // starts separately under its own lock. Wait behind it without reading the
+  // queue through the app, which would itself migrate a legacy record.
+  await page.waitForFunction(async () => (await chrome.storage.local.get('readingDataVersion')).readingDataVersion === 1);
+  await page.evaluate(() => navigator.locks.request('narro-reading-queue', { signal: AbortSignal.timeout(15000) }, () => {}));
+}
+
 async function inspect(page, id, seed) {
   return page.evaluate(async (id, seed) => {
     async function record(name, store, key, value) {
@@ -52,6 +61,7 @@ try {
   run = await launch();
   const setup = await openSettings(run.browser, run.id, { engine: 'localServer',
     localServer: { baseUrl: server.origin + '/v1', voice: 'af_heart', model: 'kokoro' } });
+  await waitForReadingStartup(setup); // finish the empty profile's upgrade before seeding legacy data
   const doc = { id: 'b'.repeat(32), title: 'SavedCanary', blocks: [{ kind: 'p', text: 'OfflineCanary in a sample file.' }], url: '' };
   const id = await libraryId('reader:' + await localDocId(doc));
   const url = server.origin + '/queued';
@@ -65,10 +75,11 @@ try {
   await run.close();
   run = await launch();
   let settings = await openSettings(run.browser, run.id, null, { query: '#reading' });
-  await until(async () => (await inspect(settings, id)).local.readingDataVersion === 1, 'migration');
+  await waitForReadingStartup(settings);
   const migrated = await inspect(settings, id);
-  for (const item of [migrated.local.positions, migrated.local.listeningLibrary, migrated.copy, migrated.queue]) {
-    assert.equal(item?.format, 'tellry-reading-v1');
+  const { positions, listeningLibrary } = migrated.local;
+  for (const [name, item] of Object.entries({ positions, listeningLibrary, copy: migrated.copy, queue: migrated.queue })) {
+    assert.equal(item?.format, 'tellry-reading-v1', `Expected encrypted ${name} after restart`);
   }
   assert.doesNotMatch(JSON.stringify(migrated), /Canary|\/queued/);
   console.log('Migration completed on restart');
