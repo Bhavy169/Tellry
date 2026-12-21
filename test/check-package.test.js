@@ -67,6 +67,13 @@ test('permission expansion and CSP changes require review, narrower grants remai
   ]) assert.throws(() => checkManifest({ ...manifest, ...change }), /Review/);
 });
 
+test('the shipped extension stays cross-origin isolated, so downloaded voices can use several threads', () => {
+  for (const change of [
+    { cross_origin_embedder_policy: undefined }, { cross_origin_opener_policy: undefined },
+    { cross_origin_embedder_policy: { value: 'unsafe-none' } }, { cross_origin_opener_policy: { value: 'unsafe-none' } },
+  ]) assert.throws(() => checkManifest({ ...manifest, ...change }), /cross-origin isolated/);
+});
+
 test('checks actual bundle inputs and copied runtimes without rejecting installed test dependencies', () => {
   checkDependencies(['node_modules\\pdfjs-dist\\build\\pdf.mjs', 'src/content.js'], packages);
   for (const input of [
