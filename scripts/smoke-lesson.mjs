@@ -28,6 +28,11 @@ const server = await startServer({
     <div style="position:relative;height:0;padding-bottom:20%;overflow:hidden"><p style="position:absolute;top:0">Shaped box.</p></div>
     <div style="position:relative;height:40px"><div style="height:0;overflow:hidden"><p style="position:absolute;top:0">Placed from outside.</p></div></div>
     <div style="position:relative;height:40px;overflow:hidden"><p style="position:absolute;left:-1200px">Waiting slide.</p></div>
+    <div style="position:relative"><div style="height:0;overflow:hidden"><p>Unseen note.</p><b
+      style="position:absolute;width:1px;overflow:hidden">Unseen icon</b><b aria-hidden="true" style="position:absolute">Unseen badge</b></div></div>
+    <section style="content-visibility:auto;overflow:hidden;margin-top:9000px"><div style="overflow:hidden"><p>Far below.</p></div></section>
+    <section style="content-visibility:auto"><div style="overflow:hidden"><p>Farther below.</p></div></section>
+    <section style="content-visibility:auto"><div style="overflow:hidden"><div style="overflow:hidden"><p>Farthest below.</p></div></div></section>
     <h2>Review<a href="#review">#</a><button>Copy link</button></h2>
     <p style="opacity:0.3">End of lesson.</p>
     </article></main></html>` },
@@ -55,7 +60,7 @@ try {
     console.log({ readCodeBlocks, text });
     for (const line of ['Use repeat to run a step twice.', 'Exercise', 'Easy, Count: Two.', 'Video transcript.',
       'Practice in the sandbox.', 'Signals connect two nodes.', 'Save the scene.', 'Open callout.', 'Reset size.', 'Gradient text.',
-      'Shaped box.', 'Placed from outside.', 'Waiting slide.', 'End of lesson.']) assert.ok(text.includes(line), line);
+      'Shaped box.', 'Placed from outside.', 'Waiting slide.', 'Far below.', 'Farther below.', 'Farthest below.', 'End of lesson.']) assert.ok(text.includes(line), line);
     assert.doesNotMatch(text, /Ghost|Hidden|Unseen|content_copy|#|Closed|Sort descending|Copy|Fallback|Replay video|Position/);
     for (const code of ['print(42)', 'run_example()']) assert.equal(text.includes(code), readCodeBlocks, code);
   }

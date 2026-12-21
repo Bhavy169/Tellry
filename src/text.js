@@ -466,13 +466,17 @@ function isFolded(el, style) {
   const [across, down = across] = (style.overflow || '').split(' ');
   if (!cutsOff(style.overflowY + down, style.height, style.paddingTop, style.paddingBottom)
     && !cutsOff(style.overflowX + across, style.width, style.paddingLeft, style.paddingRight)) return false;
+  // Chrome puts off laying out content-visibility: auto until it's near the view. Until then that box has
+  // no height, and one inside it can give 0 when first asked, so neither says anything is folded.
+  if (style.contentVisibility === 'auto' || el.checkVisibility?.({ contentVisibilityAuto: true }) === false) return false;
   if (style.position !== 'static') return true;
-  // What's positioned from further out isn't cut off by this box: a page laid out that way still shows.
+  // Text positioned from further out isn't cut off by this box: a page laid out that way still shows.
   const win = el.ownerDocument.defaultView;
   return ![...el.querySelectorAll('*')].some((child) => {
     const own = win.getComputedStyle(child);
-    return (own.position === 'absolute' || own.position === 'fixed') && child.getClientRects().length > 0
-      && !el.contains(child.offsetParent) && !isVisuallyHidden(own) && !!child.textContent.trim();
+    return (own.position === 'absolute' || own.position === 'fixed') && !el.contains(child.offsetParent)
+      && child.offsetWidth > 1 && child.offsetHeight > 1 && !isVisuallyHidden(own)
+      && !child.closest('[aria-hidden="true"]') && !!child.textContent.trim();
   });
 }
 
