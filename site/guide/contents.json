@@ -1,0 +1,8 @@
+[
+  { "title": "Get started", "pages": ["index", "install", "voices", "offline"] },
+  { "title": "Listen", "pages": ["reading", "sound", "display", "shortcuts", "library"] },
+  { "title": "What Tellry can read", "pages": ["documents", "docs-and-kindle", "chats"] },
+  { "title": "Save audio", "pages": ["save-audio", "audiobooks"] },
+  { "title": "Set up", "pages": ["keys-and-costs", "backups", "servers"] },
+  { "title": "Help", "pages": ["problems"] }
+]

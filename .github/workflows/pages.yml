@@ -7,7 +7,7 @@ name: Landing page
 on:
   push:
     branches: [master]
-    paths: ['site/**', 'icons/**', 'docs/**', 'scripts/build-site.mjs', '.github/workflows/pages.yml']
+    paths: ['site/**', 'icons/**', 'docs/**', 'scripts/build-site.mjs', 'scripts/build-guide.mjs', 'scripts/guide-markdown.mjs', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:

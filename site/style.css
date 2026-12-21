@@ -188,7 +188,7 @@ h1 {
 @media (max-width: 560px) {
   .top, .bottom, main > section { width: calc(100% - 40px); }
   .top { padding: 16px 0; }
-  .top nav > a { display: none; }
+  .top nav > a:not(.keep) { display: none; }
 
   .hero { gap: 32px; padding: 20px 0 8px; }
   .lede { font-size: 17px; margin-bottom: 22px; }
