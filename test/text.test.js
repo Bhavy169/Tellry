@@ -53,6 +53,47 @@ test('never drops everything', () => {
   assert.deepEqual(texts(buildSentences(root)), ['Just a title']);
 });
 
+const SKIP = { skipIncompleteLast: false, skipClipped: true };
+
+test('leaves out text folded away by a box with no room for it', () => {
+  for (const box of ['height:0;overflow:hidden', 'height:1px;overflow:clip', 'width:0;overflow:hidden', 'height:0;overflow-y:hidden']) {
+    const root = page(`<p>Question one.</p><div style="${box}"><h3>Folded heading.</h3><p>Folded answer.</p></div><p>Question two.</p>`);
+    assert.deepEqual(texts(buildSentences(root, SKIP)), ['Question one.', 'Question two.'], box);
+  }
+});
+
+test('keeps text in boxes that show it', () => {
+  for (const box of ['height:0', 'overflow:hidden', 'height:20px;overflow:hidden', 'height:0;padding-bottom:56%;overflow:hidden',
+    'height:0;overflow-x:hidden;overflow-y:visible', 'color:transparent;background-clip:text', 'position:absolute;left:-1200px',
+    'position:relative;left:-9999px', 'position:absolute;left:9999px']) {
+    const root = page(`<p>Before.</p><div style="${box}"><p>Shown.</p></div>`);
+    assert.deepEqual(texts(buildSentences(root, SKIP)), ['Before.', 'Shown.'], box);
+  }
+});
+
+test('leaves out text put far off the page, on the side no one can scroll to', () => {
+  const read = (style) => texts(buildSentences(page(`<p>Shown.</p><p style="${style}">Off.</p>`), SKIP));
+  for (const style of ['position:absolute;left:-9999px', 'position:fixed;top:-10000px', 'position:absolute;direction:rtl;right:-9999px']) {
+    assert.deepEqual(read(style), ['Shown.'], style);
+  }
+  for (const style of ['position:absolute;right:-9999px', 'position:absolute;direction:rtl;left:-9999px']) {
+    assert.deepEqual(read(style), ['Shown.', 'Off.'], style);
+  }
+});
+
+test('leaves out text of no size, but not the text inside it that sets its own', () => {
+  const root = page('<p>One <span style="font-size:0">unseen</span>two.</p><div style="font-size:0"><p style="font-size:16px">Three.</p></div>');
+  assert.deepEqual(texts(buildSentences(root, SKIP)), ['One two.', 'Three.']);
+});
+
+test('leaves out icon names and the link signs beside headings', () => {
+  const root = page(`<h2>Signals <a href="#signals">#</a></h2><dl><dt>emit<a class="headerlink" href="#emit">¶</a></dt></dl>
+    <p>Save<i class="material-icons">content_copy</i> it. The <a href="#plus">+</a> and <a href="#hash">#</a> signs.</p>
+    <h3><a class="anchor" href="#nodes">Nodes</a></h3>`);
+  assert.deepEqual(texts(buildSentences(root, { skipIncompleteLast: false })),
+    ['Signals', 'emit', 'Save it.', 'The + and # signs.', 'Nodes']);
+});
+
 test('skips scripts, nav and hidden content', () => {
   const root = page('<nav>Home About</nav><p>Visible text.</p><script>var x = 1;</script><p hidden>Secret.</p><p aria-hidden="true">Also hidden.</p>');
   assert.deepEqual(texts(buildSentences(root)), ['Visible text.']);
