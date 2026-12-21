@@ -46,3 +46,13 @@ Issue [#79](https://github.com/jayjay181818/Tellry/issues/79) reports that choos
 The same export was then run in Brave 1.101.67 on Windows, with its settings unchanged and a new profile. Its `showDirectoryPicker` is undefined. A ZIP and an M4B were each made, saved and checked. Brave always reports 2 GB of storage but accepted 2.3 GB, so Tellry shows free space as unknown there instead of refusing books over about ten hours.
 
 The report came from Brave Origin in a Linux Flatpak, which was not tested. No ZIP near the 4 GB limit was made.
+
+## Text a page doesn't show
+
+Issue [#66](https://github.com/jayjay181818/Tellry/issues/66) asked for a text editor because text that wasn't visible on lesson pages was sent to the voice. 4.7.0 added the editor. The unseen text was still being read. On a public lesson page of the site named in the report, Tellry read the contents of every closed callout. The site closes them by setting a zero height, which `checkVisibility()` doesn't count as hidden.
+
+Text is now left out when its box has no height or width and cuts off what doesn't fit, when it is positioned at least 5,000 pixels before the start of the page, and when its font size is zero. Icon font names and the "#" or "¶" link beside a heading are left out as well. This applies to playback, highlighting, selections and saved audio.
+
+Six public pages from that site were compared before and after. Five were unchanged. The sixth lost about 6,400 characters, all from closed callouts and one collapsed comment. Sixteen other public pages, including Wikipedia, MDN, GitHub, BBC News and GOV.UK, gave the same text apart from three GitHub table headings that take up no space on screen. (Stack Overflow showed no readable text in either version.) `scripts/smoke-lesson.mjs` checks each rule in Chrome, along with text that must stay: an open callout, a gradient heading, a box shaped by its padding, a waiting carousel slide, and text that sets its own size or position inside a box that has none.
+
+Transparent text is still read, because gradient headings and the text layers over scanned pages use it. Labels that are visible, such as the language name above a code block, are also still read. The reporter's paid lessons weren't available to test.

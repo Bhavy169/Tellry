@@ -16,7 +16,19 @@ const server = await startServer({
     <video controls>Fallback video text.</video>
     <iframe width="500" height="300" src="/player"></iframe>
     <iframe width="500" height="300" src="/exercise"></iframe>
-    <h2>Review<button>Copy link</button></h2>
+    <div style="display:grid;grid-template-rows:0fr"><div style="overflow:hidden"><h3>Unseen callout.<span
+      style="position:absolute;width:1px;height:1px;overflow:hidden">Unseen label.</span></h3><p>Unseen answer.</p></div></div>
+    <div style="max-height:0;overflow:hidden"><p>Unseen accordion.</p></div>
+    <p>Signals <span style="display:inline-block;width:0;overflow:hidden;white-space:nowrap">Unseen menu</span>connect
+      <span style="position:absolute;left:-9999px">Unseen aside</span>two <span style="font-size:0">Unseen size</span>nodes.</p>
+    <p>Save<i class="material-icons">content_copy</i> the scene.</p>
+    <div style="display:grid;grid-template-rows:1fr"><div style="overflow:hidden"><p>Open callout.</p></div></div>
+    <p style="font-size:0"><span style="font-size:16px">Reset size.</span></p>
+    <p style="background:linear-gradient(red,blue);background-clip:text;color:transparent">Gradient text.</p>
+    <div style="position:relative;height:0;padding-bottom:20%;overflow:hidden"><p style="position:absolute;top:0">Shaped box.</p></div>
+    <div style="position:relative;height:40px"><div style="height:0;overflow:hidden"><p style="position:absolute;top:0">Placed from outside.</p></div></div>
+    <div style="position:relative;height:40px;overflow:hidden"><p style="position:absolute;left:-1200px">Waiting slide.</p></div>
+    <h2>Review<a href="#review">#</a><button>Copy link</button></h2>
     <p style="opacity:0.3">End of lesson.</p>
     </article></main></html>` },
   '/player': { body: '<video controls></video><div role="button">Replay video</div><div role="slider">Position 0:00</div><p>Video transcript.</p>' },
@@ -42,8 +54,9 @@ try {
     const text = preview.map(p => p.text).join('\n');
     console.log({ readCodeBlocks, text });
     for (const line of ['Use repeat to run a step twice.', 'Exercise', 'Easy, Count: Two.', 'Video transcript.',
-      'Practice in the sandbox.', 'End of lesson.']) assert.ok(text.includes(line), line);
-    assert.doesNotMatch(text, /Ghost|Hidden|Closed|Sort descending|Copy|Fallback|Replay video|Position/);
+      'Practice in the sandbox.', 'Signals connect two nodes.', 'Save the scene.', 'Open callout.', 'Reset size.', 'Gradient text.',
+      'Shaped box.', 'Placed from outside.', 'Waiting slide.', 'End of lesson.']) assert.ok(text.includes(line), line);
+    assert.doesNotMatch(text, /Ghost|Hidden|Unseen|content_copy|#|Closed|Sort descending|Copy|Fallback|Replay video|Position/);
     for (const code of ['print(42)', 'run_example()']) assert.equal(text.includes(code), readCodeBlocks, code);
   }
   await settings.bringToFront();

@@ -12,6 +12,7 @@ explains the fork's changes in more depth.
 - Set separate pauses between sentences, paragraphs and table rows. Short cells in a row still play together. Adding a sentence pause can increase the number of requests to a paid voice.
 - Downloaded voices prioritise playback and the next few seconds of speech. After a gap, playback resumes as soon as the missing clip is ready.
 - Make audiobooks in browsers that can't give Tellry a folder. Numbered MP3s come in one ZIP and an M4B is a single file, each with a **Save audiobook** button. An interrupted book can still reuse its finished clips. ([#79](https://github.com/jayjay181818/Tellry/issues/79))
+- Leave out more text that a web page doesn't show, such as the answer in a closed callout or accordion. Open it first if you want it read. Icon names like "content_copy" and the "#" link beside a heading are left out too. ([#66](https://github.com/jayjay181818/Tellry/issues/66))
 - Remove the stray "null" text from the details of a **One MP3** quote.
 
 ## 4.8.0 (21 December 2026)

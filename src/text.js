@@ -45,6 +45,19 @@ const COPY_CODE_SELECTOR = [
   '.copy-to-clipboard',
 ].join(', ');
 
+// Icons drawn by a font from their names: the page shows a picture where its text says "content_copy".
+const ICON_FONT_SELECTOR = [
+  '.material-icons', '.material-icons-outlined', '.material-icons-round', '.material-icons-sharp', '.material-icons-two-tone',
+  '.material-symbols-outlined', '.material-symbols-rounded', '.material-symbols-sharp',
+  '.google-symbols', 'mat-icon',
+].join(', ');
+
+// The "#" or "¶" beside a heading that links to it. Only these signs: "+" linking to its own section is text.
+const PERMALINK_TEXT_RE = /^[\s\u200b\ufe0e\ufe0f#¶§🔗⚓]+$/u;
+const PERMALINK_PLACE = 'h1, h2, h3, h4, h5, h6, [role="heading"], .anchor, .headerlink, .header-anchor, .hash-link, .permalink';
+const isPermalink = (el) => !!el.getAttribute('href')?.includes('#') && PERMALINK_TEXT_RE.test(el.textContent)
+  && !!el.closest(PERMALINK_PLACE);
+
 // Unambiguous Consent Management Platform (CMP) cookie overlays.
 const CMP_COOKIE_SELECTOR = [
   '#onetrust-banner-sdk',
@@ -436,6 +449,46 @@ export function isVisuallyHidden(style) {
   return tiny && [style.overflow, style.overflowX, style.overflowY].some((value) => /hidden|clip/.test(value || ''));
 }
 
+// Whether a box cuts off its text along one axis: no room (a pixel at most), and nothing shown past
+// its edge. Padding is room (height: 0 with padding-bottom keeps a video's shape). An inline element's
+// size is "auto", which is never less than a pixel.
+const cutsOff = (overflow, size, before, after) => /hidden|clip/.test(overflow) && parseFloat(size) <= 1
+  && !(parseFloat(before) > 0) && !(parseFloat(after) > 0);
+
+/**
+ * Whether `el` is folded away: a callout, an accordion's answer or a menu closed by giving it no height
+ * or width, which leaves its text on the page for checkVisibility().
+ */
+function isFolded(el, style) {
+  if (style.overflow === 'visible') return false; // most elements: nothing more to look up
+  if (/^(HTML|BODY)$/i.test(el.tagName)) return false; // their overflow is the window's: they cut nothing off
+  // (Some DOMs give only the shorthand: "hidden", or one value for each axis.)
+  const [across, down = across] = (style.overflow || '').split(' ');
+  if (!cutsOff(style.overflowY + down, style.height, style.paddingTop, style.paddingBottom)
+    && !cutsOff(style.overflowX + across, style.width, style.paddingLeft, style.paddingRight)) return false;
+  if (style.position !== 'static') return true;
+  // What's positioned from further out isn't cut off by this box: a page laid out that way still shows.
+  const win = el.ownerDocument.defaultView;
+  return ![...el.querySelectorAll('*')].some((child) => {
+    const own = win.getComputedStyle(child);
+    return (own.position === 'absolute' || own.position === 'fixed') && child.getClientRects().length > 0
+      && !el.contains(child.offsetParent) && !isVisuallyHidden(own) && !!child.textContent.trim();
+  });
+}
+
+// Text put where no one can scroll to it (left: -9999px), at least this far before the page's start.
+// Less than this can be a slide waiting its turn in a carousel.
+const OFF_PAGE = -5000;
+
+/** Whether the element's own text can't be seen, though the page has it and doesn't hide it as such. */
+function isUnseen(el, style) {
+  if (isVisuallyHidden(style) || isFolded(el, style)) return true;
+  if ((style.position === 'absolute' || style.position === 'fixed')
+    && (parseFloat(style.direction === 'rtl' ? style.right : style.left) <= OFF_PAGE || parseFloat(style.top) <= OFF_PAGE)) return true;
+  // Elements inside can set a size again: font-size: 0 around a row of them only removes the gaps.
+  return !el.firstElementChild && parseFloat(style.fontSize) === 0;
+}
+
 /**
  * Picks the element that most likely holds the main article text, traversing open ShadowRoots
  * (skipping Tellry's #ai-reader-host). With `skipEditable`, text the visitor is typing (EDITABLE)
@@ -494,7 +547,7 @@ export function findContentRoot(doc = document, { skipEditable = false, exclude 
 // What's left out of the text besides what never is (SKIP_TAGS, hidden…), for text read without
 // being chosen (a page, a chat; text.js callers name it):
 //   skipEditable: text boxes (EDITABLE), such as a message being written;
-//   skipClipped: visually hidden text (isVisuallyHidden);
+//   skipClipped: text that can't be seen: visually hidden, folded away, off the page (isUnseen);
 //   skipBoilerplate: cookie consent overlays, newsletter walls, share toolbars, related widgets;
 //   includeIframes: traverse readable same-origin iframes instead of skipping all <iframe> tags;
 //   exclude: a selector for a site's own labels and buttons around its text (chat.js / site-rules.js);
@@ -514,7 +567,8 @@ function isSkipped(el, cache, options = {}) {
     else if (isClosedModal(el)) skip = true;
     else if (SKIP_ROLES.has(el.getAttribute('role'))) skip = true;
     else if (isOwnHost(el)) skip = true;
-    else if (el.matches?.(COPY_CODE_SELECTOR)) skip = true;
+    else if (el.matches?.(COPY_CODE_SELECTOR) || el.matches?.(ICON_FONT_SELECTOR)) skip = true;
+    else if (tag === 'A' && isPermalink(el)) skip = true;
     else if (options.skipEditable && isEditable(el)) skip = true;
     else if (options.exclude && el.matches?.(options.exclude)) skip = true;
     else if (options.skipBoilerplate && isBoilerplateElement(el)) skip = true;
@@ -529,7 +583,7 @@ function isSkipped(el, cache, options = {}) {
         && (style || win?.getComputedStyle(el))?.display !== 'contents') skip = true;
       // Chrome can report the box of a content-visibility:hidden element as
       // visible even though its direct text children are never painted.
-      if (style && (hiddenStyle(style) || (options.skipClipped && isVisuallyHidden(style)))) skip = true;
+      if (style && (hiddenStyle(style) || (options.skipClipped && isUnseen(el, style)))) skip = true;
       if (blockCode && /^(block|grid|flex|flow-root)$/.test(style?.display)) skip = true;
     }
   }
