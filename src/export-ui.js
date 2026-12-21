@@ -7,6 +7,7 @@
 import { exportEditor } from './export-editor.js';
 import { supportsBookAAC } from './book-aac.js';
 import { makeBook, artwork, reviewBook } from './audiobook.js';
+import { bookStore } from './book-store.js';
 import { createMessageExportClient } from './export-client.js';
 import { SERVER_GUIDANCE } from './server-transport.js';
 
@@ -111,6 +112,8 @@ export function size(bytes) {
 // This is the extension's own quota. The destination folder can be on
 // another device. An unavailable estimate must never be reported as zero.
 async function availableSpace(win) {
+  // Brave always reports a quota of 2 GB, whatever is free, and lets a page store more.
+  if (win.navigator.brave) return null;
   try {
     const { quota, usage } = await win.navigator.storage.estimate();
     if (Number.isFinite(quota) && quota >= 0 && Number.isFinite(usage) && usage >= 0) {
@@ -200,10 +203,11 @@ export function setUpExportEntry(button, { tab, canSave, openSettings, session =
  * (EXPORT_REQUEST_KEY) is quoted. `storage` is chrome.storage.session. `beforeStart()`, on the
  * Make the MP3 click: whatever the voice needs first (Chrome's permission for its server); false
  * stops the start. `unlockKeys()` takes the person to the unlock form, `openSpending()` to the
- * month's spending limit (Usage & spend).
+ * month's spending limit (Usage & spend). `store` keeps finished audiobooks where the browser has no
+ * folder picker (book-store.js).
  */
 export async function setUpExport({
-  section, client = createMessageExportClient(), storage = chrome.storage.session, onStorage = chrome.storage.onChanged,
+  section, client = createMessageExportClient(), store = bookStore(), storage = chrome.storage.session, onStorage = chrome.storage.onChanged,
   tabs = chrome.tabs, now = () => Date.now(), timers = { set: (fn, ms) => setTimeout(fn, ms), clear: (id) => clearTimeout(id) },
   beforeStart = async () => true, unlockKeys = null, openSpending = null,
   openReader = (tabId) => chrome.runtime.sendMessage({ type: 'open-reader', tabId }),
@@ -220,6 +224,12 @@ export async function setUpExport({
   let chapters = [];
   let folder, book, plan, review, metadata;
   let reviewing = 0;
+  let books = []; // finished audiobooks waiting to be saved: [{ id, name, file, expires }]
+  const bookUrls = new Map();
+  // Brave has no folder picker unless it's turned on in its flags. Others can refuse to open it.
+  let pickerFailed = false;
+  const hasPicker = () => typeof doc.defaultView.showDirectoryPicker === 'function';
+  const asDownload = () => !folder && (pickerFailed || !hasPicker());
   const report = text => {
     $('#book-report').textContent = text;
     $('#book-report').hidden = !text;
@@ -234,6 +244,7 @@ export async function setUpExport({
   const heading = $('#export-title');
   const card = $('#export-quote');
   const list = $('#export-files');
+  const bookList = $('#book-files');
   const live = $('#export-live');
 
   let source = null; // what the quote is for: { tabId, title } or { remainderOf, title, part }
@@ -283,7 +294,7 @@ export async function setUpExport({
   const free = () => estimate()?.cost.kind === 'free';
   const expired = () => quote?.expiresAt != null && now() >= quote.expiresAt;
   const canStart = () => !editor.open && phase === 'quoted' && quote?.supported && !dead && !expired() && (free() || agreed)
-    && (!source.batch || (folder && review && !shortOnSpace() && (!review.uncertain.length || $('#book-retry').checked)));
+    && (!source.batch || ((folder || asDownload()) && review && !shortOnSpace() && (!review.uncertain.length || $('#book-retry').checked)));
   const requotable = () => !!source && (Number.isInteger(source.tabId) || typeof source.remainderOf === 'string');
 
   function clearQuote(next) {
@@ -421,14 +432,14 @@ export async function setUpExport({
     const mine = ++reviewing;
     review = metadata = null;
     agreed = $('#book-retry').checked = false;
-    report(folder ? 'Checking saved chapters…' : '');
+    report(folder || asDownload() ? 'Checking saved chapters…' : '');
     render();
     try {
       const details = { title: $('#book-title').value.trim() || 'Audiobook', author: $('#book-author').value.trim(),
-        cover: await artwork($('#book-art').files[0]), m4b: !!source.m4b, aac: !!source.m4b && await supportsBookAAC() };
+        cover: await artwork($('#book-art').files[0]), m4b: !!source.m4b, aac: !!source.m4b && await supportsBookAAC(), download: asDownload() };
       if (mine !== reviewing) return;
       if (details.m4b) $('#book-codec').textContent = details.aac
-        ? 'AAC audio · One file named after the book. Choose a new title if the file already exists.'
+        ? 'AAC audio · One file named after the book.' + (details.download ? '' : ' Choose a new title if the file already exists.')
         : 'AAC encoding is unavailable here. This M4B uses MP3 audio, which some players may not support.';
       const result = await reviewBook(plan, quote, folder, details);
       if (mine !== reviewing) return;
@@ -446,18 +457,19 @@ export async function setUpExport({
   }
 
   function spaceWarning() {
-    const advice = source.m4b ? 'Free space or try numbered MP3s.' : 'Free some space before starting.';
+    const advice = source.m4b && !metadata?.download ? 'Free space or try numbered MP3s.' : 'Free some space before starting.';
     return `Chrome needs about ${size(review.temporary)} of temporary space, but only ${size(review.available)} is available. ${advice} No speech was requested.`;
   }
 
   async function startBook() {
-    if (!folder || !plan?.length || book) return;
+    if (!(folder || metadata?.download) || !plan?.length || book) return;
     const controller = new AbortController();
     book = controller;
     const accepted = quote;
     const retry = $('#book-retry').checked;
     const from = { ...source, hasChapters: chapters.length > 1 };
-    let blocked = false;
+    const { download } = metadata;
+    let blocked = false, held, done;
     phase = 'starting';
     activeStart = { dispatched: true };
     render();
@@ -474,14 +486,19 @@ export async function setUpExport({
         return;
       }
       if (!(await client.dismiss(accepted)).ok) throw new Error('Check the quote and try again.');
-      const done = await makeBook({ folder, metadata, plan, source: from, client, signal: controller.signal, report, review, retry });
-      report((done.name ? 'Finished. Saved ' + done.name + ' with ' + count(done.saved, 'chapter') + '.'
+      if (download) held = await store.create();
+      done = await makeBook({ folder: held?.folder ?? folder, metadata, plan, source: from, client, signal: controller.signal, report, review, retry });
+      report((download ? 'Finished. ' + done.name + ' is ready with ' + count(done.saved, 'chapter') + '. Press Save audiobook under Files to download it.'
+        : done.name ? 'Finished. Saved ' + done.name + ' with ' + count(done.saved, 'chapter') + '.'
         : 'Finished. Saved ' + count(done.saved, 'chapter') + ' and skipped ' + done.skipped + ' already in the folder.') +
         (done.cleanupPending ? ' Some temporary audio could not be removed yet.' : ''));
     } catch (error) {
-      report('Stopped. ' + (controller.signal.aborted ? (from.m4b ? 'The M4B was cancelled.' : 'Finished chapters are in your folder.') : error.message) +
+      report('Stopped. ' + (controller.signal.aborted ? (from.m4b ? 'The M4B was cancelled.' : download ? 'The audiobook was cancelled.' : 'Finished chapters are in your folder.') : error.message) +
         ' Review saved progress before resuming. An interrupted request may have been charged.');
     } finally {
+      // An incomplete file that can't be deleted now is removed with the expired books.
+      await held?.close(!!done).catch(() => {});
+      if (done && download) await refreshBooks();
       book = activeStart = null;
       phase = 'quoted';
       agreed = false;
@@ -688,16 +705,69 @@ export async function setUpExport({
     } else updateStatus(entry.id, status);
   }
 
-  function save(entry, exported) {
+  function saveAs(name, url) {
     try {
-      const link = el('a', { href: client.fileUrl(exported), download: saveName(entry, exported), hidden: true });
+      const link = el('a', { href: url(), download: name, hidden: true });
       doc.body.append(link);
       link.click();
       link.remove();
-      say(`Saving ${saveName(entry, exported)}.`);
+      say(`Saving ${name}.`);
     } catch (error) {
       say(`The file couldn't be saved: ${error?.message || error}`);
     }
+  }
+
+  const save = (entry, exported) => saveAs(saveName(entry, exported), () => client.fileUrl(exported));
+
+  // Kept until it's deleted or expires: the page can't tell whether a download finished.
+  function saveBook({ id, name, file }) {
+    saveAs(name, () => {
+      if (!bookUrls.has(id)) bookUrls.set(id, doc.defaultView.URL.createObjectURL(file));
+      return bookUrls.get(id);
+    });
+  }
+
+  async function removeBook({ id, name }) {
+    if (!doc.defaultView.confirm(`Delete Tellry's copy of ${name}? Check that your download has finished first. Making it again may cost money.`)) return;
+    try {
+      await store.remove(id);
+    } catch (error) {
+      say(`The audiobook couldn't be deleted: ${error?.message || error}`);
+      return;
+    }
+    if (bookUrls.has(id)) doc.defaultView.URL.revokeObjectURL(bookUrls.get(id));
+    bookUrls.delete(id);
+    await refreshBooks();
+    renderFiles();
+    say(`Deleted ${name}.`);
+    heading.focus();
+  }
+
+  async function refreshBooks() {
+    books = await store.list().catch(() => books);
+  }
+
+  function bookItem(entry) {
+    const action = (label, className, run) => {
+      const button = el('button', { type: 'button', className, textContent: label });
+      button.setAttribute('aria-label', `${label}: ${entry.name}`);
+      button.addEventListener('click', () => run(entry));
+      return button;
+    };
+    const until = new Date(entry.expires).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
+    return el('li', { className: 'export-file' },
+      el('div', { className: 'export-file-text' },
+        el('span', { className: 'export-file-name', dir: 'auto', textContent: entry.name }),
+        el('span', { className: 'export-file-status', textContent: `Ready: ${size(entry.file.size)}. Tellry deletes its copy on ${until}.` })),
+      el('div', { className: 'export-file-actions' },
+        action('Save audiobook', 'primary', saveBook), action('Delete', 'secondary', removeBook)));
+  }
+
+  function renderBooks() {
+    const shown = books.map(({ id }) => id).join();
+    if (bookList.dataset.shown === shown) return; // keeps the focus on its buttons
+    bookList.dataset.shown = shown;
+    bookList.replaceChildren(...books.map(bookItem));
   }
 
   async function remove(entry, exported) {
@@ -805,6 +875,7 @@ export async function setUpExport({
   }
 
   function renderFiles() {
+    renderBooks();
     const focused = doc.activeElement?.closest?.('.export-file') && list.contains(doc.activeElement)
       ? { id: doc.activeElement.closest('.export-file').dataset.id, action: doc.activeElement.dataset.action } : null;
     list.replaceChildren(...files.map((entry) => {
@@ -817,8 +888,9 @@ export async function setUpExport({
       const item = itemFor(focused.id);
       (item?.querySelector(`button[data-action="${focused.action}"]`) ?? item?.querySelector('button'))?.focus();
     }
-    $('#export-files-title').hidden = files.length === 0;
-    $('#export-none').hidden = files.length > 0 || !!source;
+    const any = files.length > 0 || books.length > 0;
+    $('#export-files-title').hidden = !any;
+    $('#export-none').hidden = any || !!source;
   }
 
   // --- The quote ------------------------------------------------------------------------------------
@@ -839,6 +911,9 @@ export async function setUpExport({
     $('#book-m4b').checked = !!source.m4b;
     $('#book-codec').hidden = !source.m4b;
     $('#book-details').hidden = !source.batch;
+    $('#book-folder').hidden = !hasPicker();
+    $('#book-folder-note').hidden = asDownload();
+    $('#book-download-note').hidden = !asDownload();
     picker.disabled = phase !== 'quoted' || editor.open;
     $('#export-wait').textContent = waiting ? 'Working out how long it is and what it costs…' : '';
     $('#export-wait').hidden = !waiting;
@@ -851,20 +926,22 @@ export async function setUpExport({
       const voice = source.multilingual ? 'Kitten Mini · multilingual' : [ENGINES[quote.engine] ?? quote.engine, quote.model].filter(Boolean).join(' · ');
       const text = quote.characters != null
         ? `${quote.characters.toLocaleString('en')} characters${quote.clips ? `, in ${quote.clips} part${quote.clips === 1 ? '' : 's'}` : ''}` : null;
-      facts.replaceChildren(
+      facts.replaceChildren(...[
         voice ? row('Voice', voice) : null,
         lengthWords(quote.minutes) ? row('Length', lengthWords(quote.minutes)) : null,
         text ? row('Text', text) : null,
-        review ? row(book ? 'At start' : 'To make', `${count(review.quote.clips, 'clip')} remaining · ${count(review.saved, 'clip')} reusable · ${source.m4b ? count(plan.length, 'chapter') : count(review.skipped.size, 'chapter') + ' in folder'}`) : null,
+        review ? row(book ? 'At start' : 'To make', `${count(review.quote.clips, 'clip')} remaining · ${count(review.saved, 'clip')} reusable · ${source.m4b || metadata.download ? count(plan.length, 'chapter') : count(review.skipped.size, 'chapter') + ' in folder'}`) : null,
         review ? row('Generate', review.seconds ? `About ${duration(Math.ceil(review.seconds))} (${review.measured ? 'based on saved clips' : 'assuming real-time speech'}), plus encoding and saving.` : 'No new speech needed.') : null,
-        review ? row('Disk', `About ${size(review.output)} in the folder and ${size(review.temporary)} more temporary space. ${size(review.stored)} of saved clips.`) : null,
+        review ? row('Disk', metadata.download
+          ? `About ${size(review.output)} to download. Making it needs about ${size(review.temporary)} of browser storage. ${size(review.stored)} of saved clips.`
+          : `About ${size(review.output)} in the folder and ${size(review.temporary)} more temporary space. ${size(review.stored)} of saved clips.`) : null,
         review?.temporary && !book ? row('Chrome', review.available == null
           ? 'Free space unknown. Check available storage before starting.'
           : `About ${size(review.available)} available for temporary files.`) : null,
         row(book ? 'Quoted' : review ? 'Cost left' : 'Cost', el('strong', { className: 'export-amount', textContent: cost.amount }),
           cost.detail ? el('span', { className: 'export-cost-detail', textContent: cost.detail }) : null,
           quote.nextPrice ? el('span', { className: 'export-cost-detail', textContent: `The price changes on ${dateOf(quote.nextPrice.from)}.` }) : null),
-      );
+      ].filter(Boolean));
     } else facts.replaceChildren();
     const problem = $('#export-problem');
     problem.hidden = !(shown && !quote.supported) && !failure;
@@ -902,7 +979,7 @@ export async function setUpExport({
 
     const startButton = $('#export-start');
     startButton.hidden = !open;
-    startButton.disabled = !canStart() || (source.batch && (!folder || !plan?.length));
+    startButton.disabled = !canStart() || (source.batch && !plan?.length);
     startButton.textContent = phase === 'starting' ? 'Starting…' : notice?.retry ? 'Try again' : 'Make the MP3';
     if (source.batch) startButton.textContent = book ? 'Making audiobook…' : 'Make audiobook';
     const cancel = $('#export-cancel-start');
@@ -944,7 +1021,13 @@ export async function setUpExport({
       folder = chosen;
       $('#book-folder').textContent = 'Folder · ' + chosen.name;
       await updateBookReview();
-    } catch (e) { if (e.name !== 'AbortError') report('Could not open the folder. Choose a writable folder in Chrome.'); }
+    } catch (error) {
+      if (error.name === 'AbortError' || previous !== source || book) return;
+      if (folder) return report('Could not open that folder. Tellry will keep using ' + folder.name + '.');
+      pickerFailed = true;
+      await updateBookReview();
+      if (review) report('Tellry could not open a folder. It will make one file for you to save instead.');
+    }
   });
   for (const id of ['#book-single', '#book-batch', '#book-m4b', '#book-local']) $(id).addEventListener('change', () => {
     if (phase !== 'quoted' || !source) return;
@@ -1031,7 +1114,7 @@ export async function setUpExport({
 
   files = (await storage.get(FILES_KEY))?.[FILES_KEY] ?? [];
   render();
-  await Promise.all(files.map(refresh));
+  await Promise.all([store.expire().catch(() => {}).then(refreshBooks), ...files.map(refresh)]);
   renderFiles();
   await takeRequest((await storage.get(EXPORT_REQUEST_KEY).catch(() => ({})))?.[EXPORT_REQUEST_KEY]);
   return { requestQuote };

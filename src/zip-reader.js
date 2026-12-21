@@ -27,8 +27,9 @@ for (let i = 0; i < 256; i++) {
   CRC_TABLE[i] = c >>> 0;
 }
 
-function crc32(bytes) {
-  let c = 0xffffffff;
+/** The CRC-32 of `bytes`, continuing from `crc` when a file is read in pieces. */
+export function crc32(bytes, crc = 0) {
+  let c = ~crc;
   for (let i = 0; i < bytes.byteLength; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }

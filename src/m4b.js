@@ -93,9 +93,9 @@ async function packets(file, aac) {
   return { audio: file.slice(0, end), count, sizes };
 }
 
-export function bookName(title) {
+export function bookName(title, extension = '.m4b') {
   const safe = Array.from(title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').trim()).slice(0, 60).join('').trim();
-  return (safe && !/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(safe) ? safe : 'Audiobook') + '.m4b';
+  return (safe && !/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(safe) ? safe : 'Audiobook') + extension;
 }
 
 export async function openBookFile(folder, metadata, signal) {

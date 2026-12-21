@@ -12,6 +12,11 @@ import { createMessageExportClient } from '../src/export-client.js';
 import { createExportHandler } from '../src/export-flow.js';
 import { createExportRunner } from '../src/export-runner.js';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
+import { bookStore } from '../src/book-store.js';
+import { bookCheckpoints } from '../src/book-checkpoints.js';
+import { memoryValue } from '../src/idb-kv.js';
+import { openZip } from '../src/zip-reader.js';
+import { directory, fakeLocks } from './helpers/fake-directory.js';
 
 const settle = async (rounds = 20) => { for (let i = 0; i < rounds; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
 
@@ -55,7 +60,7 @@ function world({ removeFile = async () => {}, checkpoints } = {}) {
   const pageListeners = [];
   const announce = (message) => { for (const fn of pageListeners) fn({ target: 'export', ...message }); };
   const runner = createExportRunner({
-    folder: Promise.resolve({}),
+    checkpoints, folder: Promise.resolve({}),
     createSink: async (_folder, exportId) => {
       let bytes = 0;
       return {
@@ -115,7 +120,7 @@ function world({ removeFile = async () => {}, checkpoints } = {}) {
   return { settings, session, storage, sessionListeners, voice, urls, runtime, sent, runner };
 }
 
-async function openTab(w, { beforeStart } = {}) {
+async function openTab(w, { beforeStart, store } = {}) {
   const html = readFileSync('src/options.html', 'utf8');
   const { window } = new JSDOM(html, { url: 'chrome-extension://narro/options.html#export', pretendToBeVisual: true });
   const downloads = [];
@@ -125,7 +130,7 @@ async function openTab(w, { beforeStart } = {}) {
   const client = createMessageExportClient({ runtime: w.runtime, storage: { onChanged: { addListener: (fn) => w.sessionListeners.push(fn), removeListener() {} } } });
   const { requestQuote } = await setUpExport({
     section, client, storage: w.storage, onStorage: { addListener: (fn) => w.sessionListeners.push(fn) },
-    tabs: { get: async () => ({ title: '' }) }, beforeStart,
+    tabs: { get: async () => ({ title: '' }) }, beforeStart, store,
     timers: { set: (fn, ms) => setTimeout(fn, ms).unref(), clear: clearTimeout },
   });
   const $ = (selector) => section.querySelector(selector);
@@ -226,6 +231,125 @@ test('low quota blocks a paid book, rechecking resets consent and a stale estima
     assert.equal(tab.$('#export-notice').hidden, true);
     assert.equal(tab.start(), 'Make audiobook (disabled)');
   }
+
+  // Brave's fixed figure must not refuse a long book.
+  estimate = full;
+  tab.window.navigator.brave = {};
+  await tab.press('#book-folder');
+  assert.match(tab.$('#export-facts').textContent, /Free space unknown/);
+  await tab.press('#book-retry');
+  await tab.press('#export-agree');
+  assert.equal(tab.start(), 'Make audiobook');
+});
+
+// A profile's private storage, and the temporary MP3s the page fetches while it builds a book.
+function bookProfile(t) {
+  const root = directory(), locks = fakeLocks();
+  const storage = { getDirectory: async () => root };
+  const w = world({ checkpoints: bookCheckpoints({ storage, locks, device: memoryValue() }) });
+  t.mock.method(globalThis, 'fetch', async url => {
+    return new Response(new Uint8Array(w.runner.status(String(url).split('/')[1]).bytes));
+  });
+  return { w, store: () => bookStore({ storage, locks }) };
+}
+const finishedBook = tab => new Promise((resolve, reject) => {
+  let tries = 500;
+  const check = () => {
+    const text = tab.$('#book-report').textContent;
+    if (/^(Finished|Stopped)/.test(text)) resolve(text);
+    else if (--tries) setTimeout(check, 10);
+    else reject(new Error('The audiobook did not finish: ' + text));
+  };
+  check();
+});
+const ready = tab => [...tab.$('#book-files').children].map(li => li.querySelector('.export-file-name').textContent);
+
+test('without a folder picker an audiobook becomes one ZIP, kept after a reload until it is deleted', async (t) => {
+  const { w, store } = bookProfile(t);
+  const tab = await openTab(w, { store: store() });
+  await tab.requestQuote({ tabId: 5, title: 'Rivers' });
+  assert.deepEqual([...tab.$('#export-facts').childNodes].map(row => row.firstChild?.textContent), ['Voice', 'Length', 'Text', 'Cost']);
+  await tab.press('#book-batch');
+  assert.deepEqual(['#book-folder', '#book-folder-note', '#book-download-note'].map(id => tab.$(id).hidden), [true, true, false]);
+  assert.match(tab.$('#export-facts').textContent, /2 chapters.*to download.*browser storage/);
+  assert.doesNotMatch(tab.$('#export-facts').textContent, /folder/);
+  assert.equal(tab.start(), 'Make audiobook');
+  tab.$('#export-start').click();
+  assert.match(await finishedBook(tab), /^Finished\. Rivers\.zip is ready with 2 chapters\. Press Save audiobook/);
+  await settle();
+  assert.deepEqual(w.voice.asked, PAGES[5]);
+  assert.deepEqual(ready(tab), ['Rivers.zip']);
+  assert.deepEqual(tab.downloads, [], 'nothing is saved until the person asks');
+
+  const again = await openTab(w, { store: store() });
+  assert.deepEqual(ready(again), ['Rivers.zip']);
+  assert.equal(again.$('#export-none').hidden, true);
+  const made = [];
+  again.window.URL.createObjectURL = file => { made.push(file); return 'blob:book'; };
+  again.window.URL.revokeObjectURL = url => made.push(url);
+  await again.pressRow(0, 'Save audiobook');
+  await again.pressRow(0, 'Save audiobook');
+  assert.deepEqual(again.downloads, [['Rivers.zip', 'blob:book'], ['Rivers.zip', 'blob:book']]);
+  const archive = await openZip(new Uint8Array(await made[0].arrayBuffer()));
+  for (const name of ['01 - Arrival.mp3', '02 - Home.mp3']) assert.ok((await archive.readBytes(name)).length);
+
+  let answer = false;
+  again.window.confirm = () => answer;
+  await again.pressRow(0, 'Delete');
+  assert.deepEqual(ready(again), ['Rivers.zip']);
+  answer = true;
+  await again.pressRow(0, 'Delete');
+  assert.deepEqual(ready(again), []);
+  assert.equal(made.at(-1), 'blob:book');
+  assert.deepEqual(await store().list(), []);
+  assert.equal(again.$('#export-none').hidden, false);
+});
+
+test('a picker that refuses to open offers one file, cancelling it changes nothing, and a folder still wins', async (t) => {
+  const { w, store } = bookProfile(t);
+  const tab = await openTab(w, { store: store() });
+  let picker = async () => { throw new DOMException('Cancelled', 'AbortError'); };
+  tab.window.showDirectoryPicker = () => picker();
+  await tab.requestQuote({ tabId: 5, batch: true });
+  await tab.press('#book-folder');
+  assert.equal(tab.start(), 'Make audiobook (disabled)');
+  assert.equal(tab.$('#book-download-note').hidden, true);
+
+  picker = async () => { throw new DOMException('Blocked', 'NotAllowedError'); };
+  await tab.press('#book-folder');
+  assert.equal(tab.start(), 'Make audiobook');
+  assert.equal(tab.$('#book-download-note').hidden, false);
+  assert.equal(tab.$('#book-folder').hidden, false, 'it can still be tried again');
+  assert.match(tab.$('#book-report').textContent, /could not open a folder.*one file/);
+
+  const chosen = directory();
+  chosen.name = 'Books';
+  picker = async () => chosen;
+  await tab.press('#book-folder');
+  assert.equal(tab.$('#book-folder').textContent, 'Folder · Books');
+  assert.equal(tab.$('#book-download-note').hidden, true);
+  picker = async () => { throw new DOMException('Blocked', 'NotAllowedError'); };
+  await tab.press('#book-folder');
+  assert.match(tab.$('#book-report').textContent, /keep using Books/);
+  tab.$('#export-start').click();
+  assert.match(await finishedBook(tab), /^Finished\. Saved 2 chapters and skipped 0 already in the folder/);
+  assert.deepEqual([...chosen.items.keys()], ['01 - Arrival.mp3', '02 - Home.mp3']);
+  assert.deepEqual(await store().list(), []);
+});
+
+test('cancelling a book made without a folder leaves nothing behind and asks for no more speech', async (t) => {
+  const { w, store } = bookProfile(t);
+  const tab = await openTab(w, { store: store() });
+  await tab.requestQuote({ tabId: 5, batch: true });
+  w.voice.gate = Promise.withResolvers();
+  await tab.press('#export-start');
+  await tab.press('#export-cancel-start');
+  w.voice.gate.resolve();
+  assert.match(await finishedBook(tab), /^Stopped\. The audiobook was cancelled\./);
+  await settle();
+  assert.deepEqual(w.voice.asked, PAGES[5].slice(0, 1));
+  assert.deepEqual(ready(tab), []);
+  assert.deepEqual(await store().list(), []);
 });
 
 test('Cancel during permission prevents dispatch in either reply order, even with a replacement quote', async () => {

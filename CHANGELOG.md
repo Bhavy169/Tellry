@@ -11,6 +11,8 @@ explains the fork's changes in more depth.
 - Under **Settings → Reading**, prepare about 1, 5, 10 or 15 minutes of audio with a downloaded voice. The default is still 5 minutes. The buffer responds to speed changes while you listen.
 - Set separate pauses between sentences, paragraphs and table rows. Short cells in a row still play together. Adding a sentence pause can increase the number of requests to a paid voice.
 - Downloaded voices prioritise playback and the next few seconds of speech. After a gap, playback resumes as soon as the missing clip is ready.
+- Make audiobooks in browsers that can't give Tellry a folder. Numbered MP3s come in one ZIP and an M4B is a single file, each with a **Save audiobook** button. An interrupted book can still reuse its finished clips. ([#79](https://github.com/jayjay181818/Tellry/issues/79))
+- Remove the stray "null" text from the details of a **One MP3** quote.
 
 ## 4.8.0 (21 December 2026)
 
