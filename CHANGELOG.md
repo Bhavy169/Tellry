@@ -14,6 +14,9 @@ explains the fork's changes in more depth.
 - Make audiobooks in browsers that can't give Tellry a folder. Numbered MP3s come in one ZIP and an M4B is a single file, each with a **Save audiobook** button. An interrupted book can still reuse its finished clips. ([#79](https://github.com/jayjay181818/Tellry/issues/79))
 - Leave out more text that a web page doesn't show, such as the answer in a closed callout or accordion. Open it first if you want it read. Icon names like "content_copy" and the "#" link beside a heading are left out too. ([#66](https://github.com/jayjay181818/Tellry/issues/66))
 - Remove the stray "null" text from the details of a **One MP3** quote.
+- Kokoro and Supertonic switch to the CPU when your graphics card won't start or stops while reading, instead of saying "Kokoro couldn't start". This applies when **Device** is **Auto**, the default. If you've chosen **WebGPU**, **Try again** now tries the graphics card afresh. Kokoro downloads its CPU version (92 MB) if you don't have it yet.
+- The usage chart's scale no longer shows 90 seconds as "2 min" on days with little listening.
+- The welcome page gives Kokoro's real download size and the keyboard shortcuts that work.
 
 ## 4.8.0 (21 December 2026)
 
