@@ -1,4 +1,5 @@
 import { bookName, openBookFile } from './m4b.js';
+import { openZipFile, ZIP_LIMIT } from './book-zip.js';
 import { BLOCK_PAUSE, EXPORT_KBPS, EXPORT_SAMPLE_RATE } from './audio-export.js';
 import { CHARS_PER_MINUTE } from './export-quote.js';
 import { estimatedClipBytes, retryToken, sameProgress } from './book-checkpoints.js';
@@ -62,7 +63,9 @@ async function inFolder(folder, metadata, track, n, total) {
 
 // Folder handles and metadata never leave this page. Price the missing clips
 // only, but allow for re-encoding a whole chapter and repeating the cover.
+// `metadata.download` builds one file in Chrome's own storage instead of a folder.
 export async function reviewBook(plan, quote, folder, metadata) {
+  const oneFile = metadata.m4b || metadata.download;
   const skipped = new Set(), uncertain = [];
   if (metadata.m4b && folder) {
     const name = bookName(metadata.title);
@@ -97,21 +100,36 @@ export async function reviewBook(plan, quote, folder, metadata) {
     const encoded = Math.ceil(duration * kbps * 125) + 1024;
     output += encoded + (metadata.m4b ? 0 : tags(metadata, track, i + 1, plan.length, encoded).size);
     const samples = estimatedClipBytes(newSeconds, progress.total - progress.saved);
-    // Chrome holds one encoded chapter at a time. The M4B streams into
-    // the chosen folder, but its new recovery clips accumulate until close.
+    // Chrome holds one encoded chapter at a time. An M4B or ZIP is written
+    // chapter by chapter, but its new recovery clips accumulate until close.
     // Previously saved clips already count towards Chrome's current usage.
     const packetTable = metadata.aac ? 4 * (1 + Math.ceil(duration * 48000 / 1024)) : 0;
     temporary = Math.max(temporary, retained + samples + encoded + packetTable);
-    if (metadata.m4b) retained += samples;
+    if (oneFile) retained += samples;
   }
   if (metadata.m4b) {
     output += Math.ceil(output * 0.02) + (metadata.cover?.size ?? 0) + 4096;
+  }
+  if (metadata.download) {
+    if (!metadata.m4b) output += plan.length * 512; // each chapter's two ZIP headers
+    if (!metadata.m4b && output > ZIP_LIMIT) throw new Error('This audiobook is too large for one ZIP file. Choose One M4B audiobook instead.');
+    temporary += output;
   }
   const measured = recordedSeconds > 0 && recordedMs > 0;
   const seconds = characters * 60 / CHARS_PER_MINUTE * (measured ? recordedMs / 1000 / recordedSeconds : 1);
   const cost = clips ? { ...quote.cost, usd } : { kind: 'free', usd, basis: 'free', rate: null };
   return { skipped, uncertain, saved, stored, measured, seconds, output, temporary,
     quote: { ...quote, cost, clips, characters: quote.engine === 'elevenlabs' ? billed : characters } };
+}
+
+// The numbered MP3s of a book, tagged as they would be in a folder.
+async function openBookZip(folder, metadata, plan, signal) {
+  const zip = await openZipFile(folder, bookName(metadata.title, '.zip'), signal);
+  let n = 0;
+  return { ...zip, append(title, audio) {
+    const track = plan[n++];
+    return zip.append(trackName(track, n, plan.length), new Blob([tags(metadata, track, n, plan.length, audio.size), audio]));
+  } };
 }
 
 // Recheck each decision after approval. A missing file or checkpoint may
@@ -121,11 +139,13 @@ export async function makeBook(job) {
   let book;
   try {
     if (metadata.m4b) book = await openBookFile(folder, metadata, signal);
+    else if (metadata.download) book = await openBookZip(folder, metadata, job.plan, signal);
     return await writeChapters(job, book);
   } catch (error) {
     await book?.abort();
     if (error?.name === 'QuotaExceededError') {
-      throw new Error('The audiobook does not fit in this folder. Free space or choose another folder.', { cause: error });
+      throw new Error(metadata.download ? 'The audiobook does not fit in browser storage. Free some disk space and try again.'
+        : 'The audiobook does not fit in this folder. Free space or choose another folder.', { cause: error });
     }
     throw error;
   }
@@ -205,7 +225,7 @@ async function writeChapters({ folder, metadata, plan, source, client, signal, r
     }
   }
   if (book) {
-    report('Saving chapter markers and book details…');
+    report(metadata.m4b ? 'Saving chapter markers and book details…' : 'Finishing the ZIP file…');
     const name = await book.finish();
     for (const track of plan) await commit(track);
     return { name, saved: total, skipped, cleanupPending };

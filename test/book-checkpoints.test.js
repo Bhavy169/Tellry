@@ -5,42 +5,12 @@ import { memoryValue } from '../src/idb-kv.js';
 import { createExportHandler } from '../src/export-flow.js';
 import { createExportRunner } from '../src/export-runner.js';
 import { createMessageExportClient } from '../src/export-client.js';
-import { makeBook, reviewBook, trackName } from '../src/audiobook.js';
+import { complete, makeBook, reviewBook, trackName } from '../src/audiobook.js';
 import { packClip, unpackClip } from '../src/book-pcm.js';
+import { openZip } from '../src/zip-reader.js';
+import { directory } from './helpers/fake-directory.js';
 
-// OPFS-like snapshots and atomic close. The root and the device key are the
-// only state handed across a simulated full Chrome restart.
-function directory() {
-  const items = new Map();
-  const missing = () => { throw new DOMException('Missing', 'NotFoundError'); };
-  return {
-    kind: 'directory', items,
-    keys: () => items.keys(), entries: () => items.entries(), values: () => items.values(),
-    async getDirectoryHandle(name, { create } = {}) {
-      if (create && !items.has(name)) items.set(name, directory());
-      return items.get(name) ?? missing();
-    },
-    async getFileHandle(name, { create } = {}) {
-      if (create && !items.has(name)) {
-        const handle = {
-          kind: 'file', file: new File([], name),
-          getFile: async () => handle.file,
-          async createWritable() {
-            const parts = [];
-            return {
-              async write(part) { parts.push(part); },
-              async close() { handle.file = new File(parts, name); },
-              async abort() {},
-            };
-          },
-        };
-        items.set(name, handle);
-      }
-      return items.get(name) ?? missing();
-    },
-    async removeEntry(name) { if (!items.delete(name)) missing(); },
-  };
-}
+// The root and the device key are the only state handed across a simulated full Chrome restart.
 function profile() {
   const root = directory();
   let held = false;
@@ -155,6 +125,60 @@ for (const stop of ['append', 'close', 'conflict']) test('M4B recovers from ' + 
   assert.match(await finished.file.slice(0, 12).text(), /ftypM4B /);
   for (const track of retry.plan) assert.equal((await second.checkpoints.inspect(track.progress.key, 1)).saved, 0);
   await assert.rejects(job(second), /already exists/);
+});
+
+for (const stop of ['append', 'close']) test('a ZIP for a browser without folders recovers from ' + stop + ' without repeating saved speech', async () => {
+  const disk = profile();
+  const options = { sentences: [{ text: 'First.', chapterTitle: 'Première' }, { text: 'Last.', chapterTitle: 'Last' }] };
+  const details = { ...metadata, download: true };
+  const job = async (app, folder) => {
+    const { plan, quote } = await app.client.quote({ ...source, batch: true });
+    const review = await reviewBook(plan, quote, null, details);
+    return { plan, review, metadata: details, source: { ...source, hasChapters: true }, folder, client: app.client,
+      signal: new AbortController().signal, report() {} };
+  };
+  const first = restart(disk, options), broken = directory();
+  const handle = await broken.getFileHandle('Local title.zip', { create: true });
+  const open = handle.createWritable, full = () => { throw new DOMException('No space', 'QuotaExceededError'); };
+  handle.createWritable = async () => {
+    const writer = await open();
+    let writes = 0;
+    return { ...writer,
+      async write(part) { if (++writes === 2 && stop === 'append') full(); await writer.write(part); },
+      async close() { full(); },
+    };
+  };
+  await assert.rejects(makeBook(await job(first, broken)), /does not fit in browser storage/);
+  assert.equal(handle.file.size, 0);
+  assert.deepEqual(first.asked, ['First.', 'Last.']);
+
+  const second = restart(disk, options), folder = directory();
+  const retry = await job(second, folder);
+  assert.deepEqual([retry.review.saved, retry.review.quote.clips, retry.review.skipped.size], [2, 0, 0]);
+  const done = await makeBook(retry);
+  assert.deepEqual([done.name, done.saved, done.skipped], ['Local title.zip', 2, 0]);
+  assert.deepEqual(second.asked, []);
+  const archive = await openZip(new Uint8Array(await folder.items.get('Local title.zip').file.arrayBuffer()));
+  for (const [i, track] of retry.plan.entries()) {
+    const chapter = new Blob([await archive.readBytes(trackName(track, i + 1, 2))]);
+    assert.equal(await complete(chapter, details, track, i + 1, 2), true, 'tagged as it would be in a folder');
+    assert.equal((await second.checkpoints.inspect(track.progress.key, 1)).saved, 0);
+  }
+});
+
+test('one downloaded file needs browser storage for itself and every clip, and a ZIP stops at 4 GB before any speech', async () => {
+  const track = { title: 'One', fingerprint: 'a', progress: { total: 1, saved: 0, ms: 0, samples: 0, bytes: 0 }, remaining: { characters: 900, billed: 0 } };
+  const clips = 60 * 24000 * 2 + 256 + 16;
+  for (const m4b of [false, true]) {
+    const details = { title: 'Book', m4b, download: true };
+    const one = await reviewBook([track], {}, null, details), two = await reviewBook([track, track], {}, null, details);
+    assert.equal(two.temporary - one.temporary, clips + two.output - one.output);
+    const folder = await reviewBook([track, track], {}, null, { ...details, download: false });
+    assert.ok(two.temporary >= folder.temporary + two.output);
+  }
+  const long = { ...track, remaining: { characters: 900 * 60 * 160, billed: 0 } };
+  await assert.rejects(reviewBook([long], {}, null, { title: 'Book', download: true }), /too large for one ZIP/);
+  await reviewBook([long], {}, null, { title: 'Book', download: true, m4b: true });
 });
 
 test('editing later paragraphs cannot hide a pending charge or reuse consent for a different attempt', async () => {

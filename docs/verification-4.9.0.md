@@ -36,3 +36,11 @@ Two threads is what a computer with three or four logical cores would use. It wa
 An eight-row, 24-cell table of unique text read through the player with Kitten Mini at 1× had 24.4 seconds of silence between its nine clips with one thread, and 3.1 seconds with four. After the first gap of 1.2 seconds, each was 278–289 ms, including the 250 ms row pause.
 
 Isolation can block some content from other sites, so these were checked in the isolated build: image and scanned-PDF text recognition, PDFs and speech from servers that send no CORS or resource policy headers, the sandboxed update check, model downloads, audio export and Incognito. Kokoro and Supertonic also produced speech through WebGPU, using Chrome's software adapter. That confirms they work, not how fast they are on a graphics card.
+
+## Audiobooks without folder access
+
+Issue [#79](https://github.com/jayjay181818/Tellry/issues/79) reports that choosing a folder fails at once in Brave, which turns the folder picker off by default. Tellry called the picker without checking that it exists. It now builds one file in private browser storage and offers it as a download.
+
+`scripts/smoke-book-download.mjs` runs this in Chrome for Testing, with the picker removed and then with a picker that refuses. It closes Chrome during the second chapter and checks that the unfinished file is cleared and the first chapter isn't requested again. The finished ZIP is still listed after a restart, downloads with both chapters intact and playable, and is scheduled for deletion after seven days. The M4B downloads with its chapter markers. The ZIP also opened in PowerShell, File Explorer, tar and Python. Unit tests cover the 4 GB limit, low space, cancelling, and two pages open at once.
+
+These checks simulate Brave. They were not run in Brave itself, and no ZIP near the 4 GB limit was made.

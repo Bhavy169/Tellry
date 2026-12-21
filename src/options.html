@@ -540,7 +540,8 @@
                 <label>Author<input id="book-author" type="text" maxlength="160"></label>
                 <label>Cover (optional, JPEG or PNG up to 2 MB)<input id="book-art" type="file" accept="image/jpeg,image/png"></label>
                 <button id="book-folder" class="secondary" type="button">Choose folder…</button>
-                <p class="note">Keep both tabs open. If Chrome refuses a folder, create a dedicated folder in Documents. Tellry keeps encrypted clips in this Chrome profile until it saves each MP3 or the complete M4B. Tellry removes interrupted progress after seven days without a new clip or request. To resume, reopen the same source with the same text edits, voice, folder and book details. Review the remaining cost before starting again.</p>
+                <p class="note" id="book-download-note" hidden>Tellry can’t save to a folder in this browser. It makes one file instead, a ZIP for numbered MP3s, and shows a Save button when the file is ready. Keep both tabs open until then. If it stops early, reopen the same source with the same text edits, voice and book details to reuse the clips already made. Tellry deletes them after seven days without a new clip or request. Review the remaining cost before starting again.</p>
+                <p class="note" id="book-folder-note">Keep both tabs open. If Chrome refuses a folder, create a dedicated folder in Documents. Tellry keeps encrypted clips in this Chrome profile until it saves each MP3 or the complete M4B. Tellry removes interrupted progress after seven days without a new clip or request. To resume, reopen the same source with the same text edits, voice, folder and book details. Review the remaining cost before starting again.</p>
               </div>
             </fieldset>
             <p id="book-report" role="status" hidden></p>
@@ -569,6 +570,7 @@
           </div>
           <p class="note export-none" id="export-none">No files yet.</p>
           <h3 class="export-files-title" id="export-files-title" hidden>Files</h3>
+          <ul class="export-files" id="book-files" aria-labelledby="export-files-title"></ul>
           <ul class="export-files" id="export-files" aria-labelledby="export-files-title"></ul>
           <details id="saved-drafts">
             <summary>Saved drafts on this device</summary>

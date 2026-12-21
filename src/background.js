@@ -40,6 +40,7 @@ import { migrateCopies } from './library-copies.js';
 import { idbValue } from './idb-kv.js';
 import { createExportHandler, EXPORT_QUOTE_ALARM } from './export-flow.js';
 import { bookCheckpoints, BOOK_TTL } from './book-checkpoints.js';
+import { bookStore } from './book-store.js';
 import { authorizeClip, exportCredentials } from './export-authority.js';
 import { READER_DOC_PREFIX, READER_DOCS_KEY, MAX_READER_DOCS, isReaderDocId, readerDocId, readerDocOf } from './reader-doc.js';
 import { isPdfUrl } from './pdf-text.js';
@@ -1518,8 +1519,10 @@ async function scheduleBookCleanup(when) {
   if (!alarm || alarm.scheduledTime > when) await chrome.alarms.create(BOOK_CLEANUP, { when });
 }
 async function expireBookAudio() {
-  const next = await checkpoints.clear().catch(() => Date.now() + 3600_000);
-  if (next) await scheduleBookCleanup(next).catch(() => {});
+  for (const store of [() => checkpoints.clear(), () => bookStore().expire()]) {
+    const next = await store().catch(() => Date.now() + 3600_000);
+    if (next) await scheduleBookCleanup(next).catch(() => {});
+  }
 }
 chrome.runtime.onStartup?.addListener(expireBookAudio);
 chrome.runtime.onInstalled?.addListener(expireBookAudio);
