@@ -39,6 +39,7 @@ export function createKeyVaultAdapter(keys, { setTimer = setTimeout, clearTimer 
     }
     const status = normaliseStatus({
       mode: state.mode,
+      unreadable: state.unreadable,
       // Passphrase-protected keys that can't be opened behave as locked, so "Forgot your passphrase?"
       // and its reset stay within reach.
       locked: state.locked || (state.mode === 'passphrase' && state.unreadable),
@@ -86,7 +87,7 @@ export function createKeyVaultAdapter(keys, { setTimer = setTimeout, clearTimer 
     setMode: (mode, { passphrase } = {}) => keys.setMode(mode, mode === 'passphrase' ? { passphrase } : {}).catch(coded('weak-passphrase')),
     unlock: (passphrase) => keys.unlock(passphrase).catch(coded('wrong-passphrase')),
     lock: () => keys.lock(),
-    reset: () => keys.reset(),
+    reset: (options) => keys.reset(options),
     setIdleLockMinutes: (minutes) => keys.setIdleLock(minutes).catch(coded(null)),
     subscribe(listener) {
       listeners.add(listener);

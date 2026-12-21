@@ -579,6 +579,20 @@ test('on-device mode takes precedence over system speech, prefetch and saved bac
   assert.deepEqual(await send(check, senders.offscreen), { allowed: true });
 });
 
+test('only downloaded voices get the long read-ahead list and fast table start', async () => {
+  const prefetch = Array.from({ length: 600 }, (_, i) => 'Row ' + i);
+  for (const [engine, count] of [['kokoro', 512], ['openai', 3], ['localServer', 3]]) {
+    await local.set({ settings: { engine } });
+    const reply = await send({ type: 'speak', seq: 32, text: 'Table.', tablePlayback: true, prefetch }, senders.tab(9));
+    assert.equal(reply.ok, true, engine);
+    const call = fake.runtimeMessages.findLast(m => m.cmd === 'speak');
+    assert.equal(call.settings.engine, engine);
+    assert.equal(!!call.tablePlayback, engine === 'kokoro');
+    assert.deepEqual(call.prefetch, prefetch.slice(0, count));
+    await send({ type: 'stop' }, senders.tab(9));
+  }
+});
+
 test('automatic and two-speaker chats override both cloud speech and the backup chain', async () => {
   await local.set({ settings: { engine: 'openai', fallbacks: [{ engine: 'gemini', options: {} }] } });
   const tab = { ...senders.tab(9), url: 'https://chatgpt.com/c/test' };

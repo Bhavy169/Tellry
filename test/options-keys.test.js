@@ -61,6 +61,91 @@ test('keys from Tellry 1.5 move into the vault and show in their fields, kept th
   await until(() => page.$$('#saved-keys tr')[0]?.cells[1].textContent === 'Saved', 'API keys to list it');
 });
 
+test('unreadable remembered keys can be retried, cancelled, explicitly reset and replaced without changing voices', async () => {
+  const other = await browserProfile({ keys: { openai: 'synthetic-old' } });
+  const browser = await browserProfile({ settings: { engine: 'kokoro' } });
+  const original = other.local.data.get(STORE_KEY);
+  browser.local.data.set(STORE_KEY, original);
+  const page = await open(browser);
+  const { $, ready } = page;
+  await ready();
+  $('#tab-keys').click();
+  await until(() => !$('#key-unreadable').hidden && $('#openai-key').disabled, 'the recovery panel');
+  assert.equal($('#key-modes').disabled, true);
+  assert.equal($('#saved-keys button'), null);
+  $('#key-retry').click();
+  await until(() => $('#key-status').textContent.includes('Nothing was deleted'), 'retry');
+  $('#key-recover').click();
+  assert.equal($('#key-reset-confirm').disabled, true);
+  assert.equal($('#key-reset-passphrase').hidden, true);
+  $('#key-reset-consent').click();
+  $('#key-reset-cancel').click();
+  assert.deepEqual(browser.local.data.get(STORE_KEY), original);
+  $('#key-recover').click();
+  assert.equal($('#key-reset-confirm').disabled, true);
+  $('#key-reset-consent').click();
+  $('#key-reset-confirm').click();
+  await until(() => !$('#openai-key').disabled && !!$('[aria-label="Add the OpenAI API key"]'), 'a fresh store');
+  assert.equal($('#key-unreadable').hidden, true);
+  assert.equal($('#key-modes').disabled, false);
+  for (const action of ['Add', 'Change']) {
+    $(`[aria-label="${action} the OpenAI API key"]`).click();
+    assert.equal($('#key-value').value, '');
+    assert.equal($('#key-value').type, 'password');
+    page.type('#key-value', 'synthetic-' + action);
+    page.submit('#key-editor');
+    assert.equal($('#key-value').value, '');
+    await until(() => $('#openai-key').value === 'synthetic-' + action, 'the saved replacement');
+    assert.equal(await browser.keyStore.get('openai'), 'synthetic-' + action);
+  }
+  assert.equal(browser.local.data.get('settings').engine, 'kokoro');
+  assert.doesNotMatch(browser.stored(), /synthetic-/);
+  $('[aria-label="Delete the OpenAI API key"]').click();
+  await until(() => $('#openai-key').value === '', 'deletion');
+  assert.equal(await browser.keyStore.get('openai'), '');
+});
+
+test('retrying after device access returns restores editing and keeps the original keys', async () => {
+  const browser = await browserProfile({ keys: { gemini: 'synthetic-good' } });
+  const original = browser.local.data.get(STORE_KEY);
+  const other = await browserProfile({ keys: { openai: 'synthetic-unavailable' } });
+  browser.local.data.set(STORE_KEY, other.local.data.get(STORE_KEY));
+  const page = await open(browser);
+  await page.ready();
+  await until(() => !page.$('#key-unreadable').hidden, 'the recovery panel');
+  browser.local.data.set(STORE_KEY, original);
+  page.$('#key-retry').click();
+  await until(() => !page.$('#gemini-key').disabled && page.$('#gemini-key').value === 'synthetic-good', 'access restored');
+  assert.equal(page.$('#key-unreadable').hidden, true);
+  assert.deepEqual(browser.local.data.get(STORE_KEY), original);
+});
+
+test('changing a saved server key targets that profile and a lock discards an unsaved replacement', async () => {
+  const profiles = ['one', 'two'].map(id => ({ id, name: id, baseUrl: 'https://' + id + '.test/v1', model: 'kokoro', voice: 'af_heart' }));
+  const browser = await browserProfile({
+    settings: { engine: 'kokoro', localServer: profiles[0], localServerProfiles: profiles, activeLocalProfile: 'one' },
+    keys: { 'profile:one': 'synthetic-first', 'profile:two': 'synthetic-second' },
+  });
+  const page = await open(browser);
+  await page.ready();
+  page.$('#tab-keys').click();
+  const change = () => page.$('[aria-label="Change the two API key"]');
+  await until(change, 'the second saved server');
+  change().click();
+  page.type('#key-value', 'synthetic-replacement');
+  page.submit('#key-editor');
+  await until(() => page.$('#saved-keys-status').textContent.includes('saved'), 'the replacement to save');
+  assert.equal(await browser.keyStore.get('profile:one'), 'synthetic-first');
+  assert.equal(await browser.keyStore.get('profile:two'), 'synthetic-replacement');
+  await setPassphrase(page);
+  change().click();
+  page.type('#key-value', 'discard-me');
+  page.$('#key-lock-now').click();
+  await until(() => page.locked() && page.$('#key-editor').hidden, 'the editor to close on lock');
+  assert.equal(page.$('#key-value').value, '');
+  assert.doesNotMatch(browser.stored(), /discard-me/);
+});
+
 test('a key typed in one tab shows in another, never over a key being typed there', async () => {
   const browser = await browserProfile({ settings: { engine: 'openai' } });
   const a = await open(browser);

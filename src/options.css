@@ -233,7 +233,10 @@ table.keys th, table.keys td { padding: 9px 6px; text-align: left; vertical-alig
 table.keys th { font-size: 12px; font-weight: 600; color: var(--muted); }
 table.keys tr:last-child td { border-bottom: 0; }
 table.keys td .sub { display: block; font-size: 12px; color: var(--muted); }
-table.keys td.act { text-align: right; white-space: nowrap; }
+table.keys td.act { text-align: right; }
+table.keys td.act button { margin: 2px 0 2px 6px; }
+table.keys td:first-child { overflow-wrap: anywhere; }
+#key-editor { margin-top: 10px; }
 .status-dot { display: inline-flex; align-items: center; gap: 6px; }
 .status-dot::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
 .status-dot.none::before { background: var(--border-strong); }

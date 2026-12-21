@@ -8,6 +8,7 @@ import { chatScope, followReplies, speaker } from './smart-chat.js';
 import { anchored, relocate } from './rebind.js';
 import { readerBlocks } from './reader-doc.js';
 import { languageReader, languageRules, sentenceLanguageHint } from './language-reading.js';
+import { IN_BROWSER_ENGINES, LOCAL_AHEAD_CLIPS } from './on-device.js';
 import { documentVoice, resolveDocumentSpeech } from './document-speech.js';
 import { getSettings, GEMINI_VOICES, KITTEN_VOICES, KOKORO_VOICES, OPENAI_VOICES, SUPERTONIC_VOICES } from './settings.js';
 import { voiceIdentity } from './voice-targets.js';
@@ -47,9 +48,10 @@ import MODELS from './models.json';
 
 // Seconds of the second-to-last sentence left when a Kindle page is turned early (as in offscreen.js).
 const EARLY_TURN_LEAD = 1.5;
-// Clips synthesized ahead of the one playing (up to 16 sentences, usually a minute or more), so a
-// slow or briefly lost connection doesn't stop the reading.
+// The background limits remote providers to three clips. Downloaded voices can look much
+// further ahead, bounded here by both the number of clips and the size of the message.
 const PREFETCH_CHUNKS = 4;
+const LOCAL_AHEAD_CHARS = 24000;
 // Clips of one sentence when starting or jumping. The second is ready long before the first ends,
 // and the full clip after it is synthesized while that plays, so there's no wait between them.
 const QUICK_START_CLIPS = 2;
@@ -115,9 +117,9 @@ function main() {
     state.languageReader = reader;
     state.languageRoute = null;
   }
-  function syncSleepTimer() {
-    send({ type: 'sleep-timer-status' }).then((res) => {
-      if (res?.ok) {
+  function syncSleepTimer(signal) {
+    return send({ type: 'sleep-timer-status' }).then((res) => {
+      if (res?.ok && !signal?.aborted) {
         state.sleepTimer = normalizeSleepTimer(res.timer);
         ui.render();
       }
@@ -130,6 +132,12 @@ function main() {
       layoutCache = { sentences: state.sentences, paragraphs: paragraphsOf(state.sentences), offsets: charOffsets(state.sentences) };
     }
     return layoutCache;
+  }
+  function chapterStarts() {
+    const book = layout();
+    book.chapters ??= chaptersOf(state.sentences);
+    book.chapterStarts ??= new Set(book.chapters.map(item => item.index));
+    return book.chapterStarts;
   }
   let preparation;
   let pendingStart, pausedStart;
@@ -818,18 +826,47 @@ function main() {
   // A paused clip can be reused only with the voice, language and rules that produced it.
   const audioKey = (lang) => JSON.stringify([voiceIdentity(readingSettings()), lang, state.settings.speechRules]);
 
-  // The next `count` chunks starting at sentence `from`, as text; the first `quick` are one sentence.
+  // Playback and prefetch must form identical clips. Keep cell boundaries when
+  // a timer or a change of language or voice can stop playback at one.
+  const groupTableRows = () => IN_BROWSER_ENGINES.has(readingSettings()?.engine) && !state.languageReader &&
+    !returnsAt('paragraph') && state.sleepTimer?.mode !== 'paragraph' && state.sleepTimer?.mode !== 'chapter';
+  function playbackEnd(sentences, start, first, tableRows = groupTableRows()) {
+    return chunkEnd(sentences, start, { first, single: singleSentence(), limits: limits(), tableRows });
+  }
+
+  // Short table entries are grouped even during quick start. A heading right
+  // before a table should not wait for the entire first row to be generated.
   function chunksFrom(sentences, from, count, quick = 0) {
     const texts = [];
-    const stopAtParagraph = returnsAt('paragraph');
-    for (let start = from; texts.length < count && start < sentences.length;) {
-      if (stopAtParagraph && startsNewBlock(sentences, start)) break;
-      const end = chunkEnd(sentences, start, { first: texts.length < quick, single: singleSentence(), limits: limits() });
-      const spoken = spokenChunk(sentences, start, end);
-      if (spoken) texts.push(spoken);
+    let firstIsRow = false;
+    let chars = 0;
+    const stopAtParagraph = returnsAt('paragraph') || state.sleepTimer?.mode === 'paragraph';
+    const stopAtChapter = state.sleepTimer?.mode === 'chapter' && chapterStarts();
+    const tableRows = groupTableRows();
+    // A sliding window of regular clips. Apply pronunciation rules to each new chunk once
+    // as the window advances. A new reading snapshot, rules or row boundaries invalidate it.
+    const book = count === LOCAL_AHEAD_CLIPS ? layout() : null;
+    const rules = state.settings?.speechRules;
+    const previous = book?.ahead;
+    const reuse = previous && previous.rules === rules && previous.tableRows === tableRows;
+    const clips = book && new Map();
+    for (let start = from; texts.length < count && start < sentences.length && (!book || chars < LOCAL_AHEAD_CHARS);) {
+      if ((stopAtParagraph && startsNewBlock(sentences, start)) || (stopAtChapter && stopAtChapter.has(start))) break;
+      const first = texts.length < quick;
+      const cached = !first && reuse && previous.clips.get(start);
+      const end = cached ? cached.end : playbackEnd(sentences, start, first, tableRows);
+      const spoken = cached ? cached.spoken : spokenChunk(sentences, start, end);
+      if (spoken) {
+        if (book && chars + spoken.length > LOCAL_AHEAD_CHARS) break;
+        if (clips && !first) clips.set(start, { end, spoken });
+        chars += spoken.length;
+        if (!texts.length) firstIsRow = sentences[start].blockIndex !== sentences[end].blockIndex;
+        texts.push(spoken);
+      }
       start = end + 1;
     }
-    return texts;
+    if (book) book.ahead = { rules, tableRows, clips };
+    return { texts, firstIsRow };
   }
 
   // Speaks sentences from `i` as one clip (a chunk); the highlight follows playback progress.
@@ -904,7 +941,7 @@ function main() {
     // Jumps and Play after a paused clip can also cross the return boundary.
     if (state.sentences[i].blockIndex !== state.sentences[state.idx]?.blockIndex) goBackAt('paragraph');
     const quick = first || state.quick > 0;
-    let end = state.languageRoute ? i : chunkEnd(state.sentences, i, { first: quick, single: singleSentence(), limits: limits() });
+    let end = state.languageRoute ? i : playbackEnd(state.sentences, i, quick);
     // If pronunciation/skip rules leave a sentence or chunk empty, advance cleanly without sending
     // empty TTS requests.
     let chunkMap = spokenChunkMapped(state.sentences, i, end);
@@ -916,7 +953,7 @@ function main() {
         if (state.languageRoute || (state.languageReader && state.sentences[cursor].blockIndex !== state.sentences[i].blockIndex)) {
           return play(cursor, { first, direction, expectedFreeEngine });
         }
-        const nextEnd = chunkEnd(state.sentences, cursor, { first: quick, single: singleSentence(), limits: limits() });
+        const nextEnd = playbackEnd(state.sentences, cursor, quick);
         const candidate = spokenChunkMapped(state.sentences, cursor, nextEnd);
         if (candidate.text) {
           i = cursor;
@@ -968,7 +1005,10 @@ function main() {
       reportTranscript({ truncated: state.transcriptTruncated });
     }
     highlight(i, { gentle: first });
-    if (first && !singleSentence() && !localChat) {
+    // A row always starts at the requested cell. Do not seek into a cached
+    // recording of earlier cells by character count (especially for numbers).
+    const tableRow = state.sentences[i].blockIndex !== state.sentences[end].blockIndex;
+    if (first && !singleSentence() && !localChat && !tableRow) {
       // Jumping into a clip that's still cached (going back, say): play it from this sentence.
       const clip = await cachedClip(i);
       if (seq !== state.seq || state.status === 'paused' || expireThread()) return;
@@ -991,12 +1031,14 @@ function main() {
       startAt += fraction * Math.max(0, until - startAt);
     }
     // Never prefetch across a speaker boundary, or through the default provider for local chat.
-    const prefetch = localChat ? [] : chunksFrom(state.sentences, end + 1, PREFETCH_CHUNKS, state.quick);
+    const ahead = IN_BROWSER_ENGINES.has(readingSettings()?.engine) && !state.languageReader ? LOCAL_AHEAD_CLIPS : PREFETCH_CHUNKS;
+    const { texts: prefetch, firstIsRow } = localChat ? { texts: [] } : chunksFrom(state.sentences, end + 1, ahead, state.quick);
     const main = state.toMain;
     state.toMain = false;
     const lang = state.languageRoute?.choice.lang || readingLang();
     state.chunk.audioKey = audioKey(lang);
     const res = await send({ type: 'speak', seq, text: spoken, prefetch, startAt, main, lang,
+      ...((tableRow || firstIsRow) && { tablePlayback: true }),
       ...(localChat && { localChat }),
       ...(expectedFreeEngine && { expectedFreeEngine }) });
     if (res?.error && seq === state.seq) {
@@ -1484,7 +1526,7 @@ function main() {
       // Have the voice ready for the new page by the time the current sentence ends.
       // Until the first speak with main=true, the worker still routes prefetch to the backup.
       if (!state.languageReader && !state.toMain && !returnsAt('page')) {
-        send({ type: 'prefetch', texts: chunksFrom(sentences, 0, 2), lang: readingLang() });
+        send({ type: 'prefetch', texts: chunksFrom(sentences, 0, 2).texts, lang: readingLang() });
       }
       return { sentences };
     } catch (error) {
@@ -1768,18 +1810,18 @@ function main() {
     let docsTruncated = false;
     try {
       const prefs = chat ? await preferences() : null;
-      if (isReaderPage) {
-        syncSleepTimer();
-        await textReady(controller.signal);
-      }
-      const settings = forThisPage(await getSettings());
+      // The very first clip may be a table row. Learn about a paragraph
+      // timer before grouping it, alongside the usual settings read.
+      const timer = syncSleepTimer(controller.signal);
+      if (isReaderPage) await textReady(controller.signal);
+      const [raw] = await Promise.all([getSettings(), timer]);
+      const settings = forThisPage(raw);
       controller.signal.throwIfAborted();
       if (chatMode === 'auto' && (!prefs?.auto || document.hidden)) return false;
       if (expireThread()) return false;
       await prepareLanguages(settings, controller.signal);
       state.settings = settings;
       state.rate = state.settings.rate;
-      if (!isReaderPage) syncSleepTimer();
       if (kindle) {
         state.sentences = [];
         state.sourceInfo = '';
@@ -2688,13 +2730,8 @@ function main() {
         }
         const next = state.chunk.end + 1;
         const chapter = state.sleepTimer?.mode === 'chapter';
-        const book = chapter && layout();
-        if (chapter && !book.chapterStarts) {
-          book.chapters ??= chaptersOf(state.sentences);
-          book.chapterStarts = new Set(book.chapters.map(item => item.index));
-        }
         if ((chapter || state.sleepTimer?.mode === 'paragraph') &&
-            (next >= state.sentences.length || (chapter ? book.chapterStarts.has(next) : startsNewBlock(state.sentences, next)))) {
+            (next >= state.sentences.length || (chapter ? chapterStarts().has(next) : startsNewBlock(state.sentences, next)))) {
           state.sleepTimer = null;
           send({ type: 'sleep-timer-clear' });
           setStatus('paused');

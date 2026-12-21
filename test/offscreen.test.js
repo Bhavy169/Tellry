@@ -125,6 +125,99 @@ test('long cold clip starts during serial prefetch, sharing measurements and pre
   assert.equal(pending.length, 3);
 });
 
+async function downloadedVoice(t) {
+  const { send, events } = await reading(t);
+  const work = [];
+  const original = globalThis.Worker;
+  chrome.runtime.getURL = path => path;
+  let worker;
+  globalThis.Worker = class {
+    constructor() { worker = this; }
+    terminate() {}
+    postMessage({ id, text, type }) {
+      if (type === 'cancel') return;
+      work.push({ text, finish: (seconds = 1) => this.onmessage({ data: {
+        type: 'result', id, samples: new Float32Array(1000 * seconds), sampleRate: 1000,
+      } }) });
+    }
+  };
+  t.after(() => {
+    // The engine module keeps a warm worker between requests.
+    worker?.onerror({ message: 'End of test' });
+    if (original) globalThis.Worker = original;
+    else delete globalThis.Worker;
+  });
+  const voice = { engine: 'kokoro', kokoro: { voice: 'af_heart' }, modelIdleMinutes: 0, rate: 1 };
+  return { send, events, voice, work };
+}
+
+test('a short local table row plays while the worker is still making the next row', async t => {
+  const { send, events, voice, work } = await downloadedVoice(t);
+  await send('speak', { settings: voice, tablePlayback: true, text: 'Day; Count', prefetch: ['Monday; 12'] });
+  await flush();
+  work[0].finish();
+  await flush();
+  assert.deepEqual(work.map(w => w.text), ['Day; Count', 'Monday; 12']);
+  assert.equal(events('started').length, 1);
+  work[1].finish();
+  await flush();
+  await send('speak', { settings: voice, tablePlayback: true, seq: 2, text: 'Monday; 12' });
+  await flush();
+  assert.equal(events('started').length, 2);
+  assert.equal(work.length, 2, 'the prefetched row is reused');
+});
+
+test('five minutes of measured short clips stay available for jumps beyond the old cache limit', async t => {
+  const { send, events, voice, work } = await downloadedVoice(t);
+  const prefetch = Array.from({ length: 180 }, (_, i) => 'Row ' + i);
+  await send('speak', { settings: voice, tablePlayback: true, text: 'Header', prefetch });
+  await flush();
+  work[0].finish();
+  await flush();
+  // 120 clips alternating 2 and 3 seconds, with a single synthesis outstanding.
+  for (let i = 0; i < 120; i++) {
+    assert.equal(work.length, i + 2);
+    assert.equal(work[i + 1].text, prefetch[i]);
+    work[i + 1].finish(2 + i % 2);
+    await flush();
+  }
+  assert.equal(work.length, 121, 'stops at five minutes without starting another clip');
+  const buffer = events('buffer').at(-1);
+  assert.deepEqual([buffer.ready, buffer.total, buffer.seconds, buffer.targetSeconds], [120, 120, 300, 300]);
+  for (const index of [0, 105]) {
+    const { index: hit } = await send('cached', { settings: voice, texts: [prefetch[index]] });
+    assert.equal(hit, 0);
+  }
+  await send('speak', { settings: voice, seq: 2, text: prefetch[105], prefetch: prefetch.slice(106) });
+  await flush();
+  assert.equal(events('started').at(-1).seq, 2, 'the jump plays from the cache');
+  assert.equal(work[121].text, prefetch[120], 'read-ahead resumes at the first missing row');
+  await send('stop');
+  work[121].finish();
+  await flush();
+  assert.equal(work.length, 122, 'no further synthesis after stop');
+});
+
+test('a jump overrides pending local read-ahead and the new speed sets the target', async t => {
+  const { send, events, voice, work } = await downloadedVoice(t);
+  await send('speak', { settings: voice, text: 'Reading', prefetch: ['Old next', 'Never requested'] });
+  await flush();
+  work[0].finish(10);
+  await flush();
+  await send('speak', { settings: { ...voice, rate: 2 }, seq: 2, text: 'Jump', prefetch: ['A', 'B', 'C', 'D'] });
+  await flush();
+  work[1].finish();
+  await flush();
+  assert.deepEqual(work.map(w => w.text), ['Reading', 'Old next', 'Jump']);
+  for (const seconds of [1, 250, 230, 125]) {
+    work.at(-1).finish(seconds);
+    await flush();
+  }
+  assert.deepEqual(work.slice(3).map(w => w.text), ['A', 'B', 'C']);
+  const buffer = events('buffer').at(-1);
+  assert.deepEqual([buffer.targetSeconds, buffer.seconds, buffer.ready, buffer.total], [600, 605, 3, 3]);
+});
+
 for (const [name, ms, rate, elapsed] of [['heading', 500, 1, 0], ['fast reading', 5000, 2, 0], ['slow synthesis', 5000, 1, 4000], ['unknown length', null, 1, 0]]) {
   test(name + ' waits for the next clip, preserving a pause during buffering', async (t) => {
     let now = 0;

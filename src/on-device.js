@@ -1,6 +1,8 @@
 // A local restriction on speech, independent of permission grants, keys, and price.
 // Even a loopback server can forward text. Chrome can route system voices online.
 export const IN_BROWSER_ENGINES = new Set(['kokoro', 'supertonic', 'piper', 'kitten']);
+// Candidate clips, not queued requests. The player stops at five minutes of measured audio.
+export const LOCAL_AHEAD_CLIPS = 512;
 export const DEVICE_MESSAGE = 'On-device only is on. Choose an in-browser voice in Settings → Voices.';
 
 export function deviceVoice(settings) {
