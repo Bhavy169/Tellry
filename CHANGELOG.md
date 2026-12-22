@@ -4,12 +4,6 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
-## 4.10.0 (unreleased)
-
-- Leave out the comments under an article. **Settings → Reading → Skip comments** is on from this version, for existing users too. Turn it off there to have comments read by default.
-- **Save as audio** says when a page has comments, and lets you put them in or leave them out of one file without changing the setting.
-- Only comments that a page marks clearly are skipped. Discussion sites such as Reddit, Hacker News, Stack Overflow, GitHub and Lemmy are still read in full. Select a comment to hear it, or choose **Read aloud from here** to carry on through the comments.
-
 ## 4.9.0 (unreleased)
 
 - Downloaded voices use up to four CPU threads instead of one, so speech is ready sooner and playback waits less. In our tests on one PC, Kitten TTS 2 Mini went from slower than real time to about twice real time. The gain depends on the voice and your processor. No new permissions.
@@ -19,6 +13,9 @@ explains the fork's changes in more depth.
 - Downloaded voices prioritise playback and the next few seconds of speech. After a gap, playback resumes as soon as the missing clip is ready.
 - Make audiobooks in browsers that can't give Tellry a folder. Numbered MP3s come in one ZIP and an M4B is a single file, each with a **Save audiobook** button. An interrupted book can still reuse its finished clips. ([#79](https://github.com/jayjay181818/Tellry/issues/79))
 - Leave out more text that a web page doesn't show, such as the answer in a closed callout or accordion. Open it first if you want it read. Icon names like "content_copy" and the "#" link beside a heading are left out too. ([#66](https://github.com/jayjay181818/Tellry/issues/66))
+- Leave out the comments under an article. **Settings → Reading → Skip comments** is on from this version, for existing users too. Turn it off there to have comments read by default.
+- **Save as audio** says when a page has comments, and lets you put them in or leave them out of one file without changing the setting.
+- Only comments that a page marks clearly are skipped. Discussion sites such as Reddit, Hacker News, Stack Overflow, GitHub and Lemmy are still read in full. Select a comment to hear it, or choose **Read aloud from here** to carry on through the comments.
 - Remove the stray "null" text from the details of a **One MP3** quote.
 - Kokoro and Supertonic switch to the CPU when your graphics card won't start or stops while reading, instead of saying "Kokoro couldn't start". This applies when **Device** is **Auto**, the default. If you've chosen **WebGPU**, **Try again** now tries the graphics card afresh. Kokoro downloads its CPU version (92 MB) if you don't have it yet.
 - The usage chart's scale no longer shows 90 seconds as "2 min" on days with little listening.

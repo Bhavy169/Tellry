@@ -21,7 +21,9 @@ The three switches above the dictionary leave out web addresses, markers like [1
 
 **Settings → Reading → Article content** decides what happens to the parts of a page that are awkward to listen to.
 
-![Five switches: say table headings with values, skip footnotes and references, skip repeated headings, read code blocks, read mathematical expressions](images/article-content.webp "These apply the next time you start reading a web page.")
+![Six switches: say table headings with values, skip footnotes and references, skip comments, skip repeated headings, read code blocks, read mathematical expressions](images/article-content.webp "These apply the next time you start reading a web page.")
+
+*New in 4.9* **Skip comments** leaves out the comments under an article, and it's on unless you turn it off. Tellry only skips comments that a page marks clearly. Sites made for discussion, such as Reddit, are still read in full. To hear one comment, select it and choose **Read selection aloud**.
 
 ## Set the pace
 

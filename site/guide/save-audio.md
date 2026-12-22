@@ -28,6 +28,10 @@ When you finish, press **Apply and update cost** for a new price.
 - **Save draft** keeps your edits on this computer, encrypted. To use them again, open the same text and choose **Load draft**. All your drafts are under **Saved drafts on this device**, where you can copy or delete them.
 - Your edits are lost if you close the export without saving a draft. Tellry warns you first.
 
+## Leave out the comments
+
+*New in 4.9* When a page has comments under it, **Leave out comments** appears here. Change it to put them in or leave them out of this one file. The price updates to match.
+
 ## Save one chapter
 
 For a long document with headings, choose a chapter under **Save** instead of **Entire document**. A long text without headings is split into parts of about ten minutes. For the whole book in chapters, [make an audiobook](audiobooks.md).

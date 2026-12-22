@@ -37,6 +37,18 @@ An eight-row, 24-cell table of unique text read through the player with Kitten M
 
 Isolation can block some content from other sites, so these were checked in the isolated build: image and scanned-PDF text recognition, PDFs and speech from servers that send no CORS or resource policy headers, the sandboxed update check, model downloads, audio export and Incognito. Kokoro and Supertonic also produced speech through WebGPU, using Chrome's software adapter. That confirms they work, not how fast they are on a graphics card.
 
+## Graphics cards that won't start
+
+A desktop whose graphics memory was full gave "Kokoro couldn't start". Chrome had offered the card, but ONNX Runtime couldn't create a device on it (`E_OUTOFMEMORY`), and a failed start isn't retried within the same worker. The card is now started before a model is downloaded for it. After a failure, the unanswered sentences move to a new worker for one more try, and then **Auto** uses the CPU until the worker is next unloaded.
+
+`scripts/smoke-graphics-fallback.mjs` gives the real worker a stand-in card that refuses to start. The build before this change shows the reported error. This one reads from the CPU and downloads only the CPU model. It fetches 92 MB from Hugging Face, so it isn't part of the browser suite. A second stand-in, lost while the model was loading, also ended on the CPU.
+
+On Chrome's software WebGPU adapter, Kokoro read a sentence, restarted the card when its device was destroyed, and moved to the CPU when that happened again. A physical graphics card failing in use wasn't tested.
+
+## Comments under an article
+
+**Skip comments** is on by default, for existing users too. It leaves out a part of the page only when its name says it holds comments and it contains some. `scripts/smoke-comments.mjs` checks the switch, the choice for one file in Save as audio, an audiobook with the comments put back, and reading aloud. Unit tests cover the discussion sites that are always read in full, and pages with little text besides their comments. Comments with no recognisable name, or in a frame from another site, aren't detected.
+
 ## Audiobooks without folder access
 
 Issue [#79](https://github.com/jayjay181818/Tellry/issues/79) reports that choosing a folder fails at once in Brave, which turns the folder picker off by default. Tellry called the picker without checking that it exists. It now builds one file in private browser storage and offers it as a download.
