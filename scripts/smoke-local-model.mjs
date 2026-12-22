@@ -33,6 +33,11 @@ try {
             timer = setTimeout(() => reject(new Error('Timed out during ' + status)), 240000);
             worker.onerror = event => reject(new Error(event.message || 'Worker failed to start'));
             worker.onmessage = ({ data }) => {
+              if (data.type === 'model-download-check') {
+                data.port.postMessage(true);
+                data.port.close();
+                return;
+              }
               if (data.type === 'status') status = data.status || status;
               if (data.type !== 'result' || data.id !== 1) return;
               if (data.error) return reject(new Error(data.error));

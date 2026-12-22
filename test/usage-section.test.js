@@ -110,6 +110,13 @@ test('figures for this month: generated and heard apart, and what the spend leav
   assert.match(notes.textContent, /Your own servers aren't priced: 1 min made\./);
 });
 
+test('a short day: the time axis counts in seconds, so 90 s never reads as 2 min', async () => {
+  const day = (ms) => ({ ...STORE, days: { '2026-12-03': { 'kokoro|': { ...STORE.days['2026-12-10']['kokoro|'], ms, heardMs: ms } } } });
+  const axis = async (ms) => (await fixture({ usage: day(ms) })).texts('.ds-plot svg > g > text').filter((t) => /[a-z]/.test(t));
+  assert.deepEqual(await axis(80_000), ['30 s', '60 s', '90 s']);
+  assert.deepEqual(await axis(100_000), ['1 min', '2 min']);
+});
+
 test('the chart: a column a day, each named in full, with a legend, and the same figures as a table', async () => {
   const { panel, $, texts } = await fixture();
   const columns = panel.querySelectorAll('.ds-plot .ds-col');

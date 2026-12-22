@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { applyPack, modelPacks, packForSettings, suggestPack } from '../src/model-downloads.js';
+import { applyPack, hasWebGpu, modelPacks, packForSettings, suggestPack } from '../src/model-downloads.js';
 import { CACHE_NAME, LEGACY_CACHES, resolvePin } from '../src/model-integrity.js';
 import { KITTEN2_MODELS, kitten2Files, kitten2Languages, kitten2Pins } from '../src/kitten2.js';
 import { DEFAULT_SETTINGS, KOKORO_VOICES, SUPERTONIC_VOICES } from '../src/settings.js';
@@ -128,6 +128,22 @@ test('explicit downloads still work under strict offline using only catalogued U
   const f = fixture();
   await f.download(cpu.id);
   assert.deepEqual(f.calls, cpu.files);
+});
+
+test('Auto counts on the graphics card only when it starts, and lets it go again', async (t) => {
+  const old = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  t.after(() => Object.defineProperty(globalThis, 'navigator', old));
+  const offering = (gpu) => Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { gpu } });
+  let destroyed = 0;
+  offering({ requestAdapter: async () => ({ requestDevice: async () => ({ destroy() { destroyed += 1; } }) }) });
+  assert.equal(await hasWebGpu(), true);
+  assert.equal(destroyed, 1);
+  offering({ requestAdapter: async () => ({ requestDevice: async () => { throw new Error('E_OUTOFMEMORY'); } }) });
+  assert.equal(await hasWebGpu(), false, 'offered, but it will not start');
+  offering({ requestAdapter: async () => null });
+  assert.equal(await hasWebGpu(), false);
+  offering(undefined);
+  assert.equal(await hasWebGpu(), false);
 });
 
 test('fast presence reads only keys and the verified size estimate counts shared files once', async () => {

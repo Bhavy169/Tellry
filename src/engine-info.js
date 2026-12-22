@@ -40,7 +40,7 @@ export function engineCost(engine) {
   return engine === 'localServer' ? 'unknown' : 'free';
 }
 
-/** Auto runs Kokoro and Supertonic on WebGPU when the browser offers an adapter (local-worker.js). */
+/** Auto runs Kokoro and Supertonic on WebGPU when the graphics card starts (hasWebGpu, model-downloads.js). */
 export function deviceFor(settings, engine, webGpu) {
   const device = settings?.[engine]?.device;
   if (device === 'webgpu' || device === 'wasm') return device;

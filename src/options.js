@@ -570,8 +570,8 @@ function renderLocalSpecs() {
   ] : []);
 }
 
-// Auto runs Kokoro and Supertonic on WebGPU when the browser offers an adapter, as the voice worker
-// decides (local-worker.js useWebGpu), so the sizes shown are the ones that will download.
+// Auto runs Kokoro and Supertonic on WebGPU when the graphics card starts, as the voice worker decides
+// (graphics.js), so the sizes shown are the ones that will download.
 async function detectWebGpu() {
   webGpu = await hasWebGpu();
 }

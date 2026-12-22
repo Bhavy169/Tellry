@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
 import { initWelcome } from '../src/welcome.js';
+import { PAGE_SHORTCUTS } from '../src/shortcuts.js';
+import MODELS from '../src/models.json' with { type: 'json' };
 import { fakeChrome as makeChrome } from './helpers/fake-chrome.js';
 import { fakeIndexedDB } from './fake-chrome.js';
 
@@ -163,4 +165,20 @@ test('Shared stylesheets provide WCAG focus contrast and forced-colors rules', (
   const wrap = player.match(/@media \(max-width: (\d+)px\) \{\s*\.row \{ flex-wrap: wrap;/);
   assert.ok(Number(wrap?.[1]) >= 320, 'the player controls should wrap on 320px viewports');
   assert.match(player, /\.sleep\.active \{ border: 2px solid Highlight;/, 'sleep pill should have forced-colors styling');
+});
+
+test("the welcome page's sizes, keys and names are the app's own", () => {
+  const doc = new JSDOM(read('src/welcome.html')).window.document;
+  const { wasm, webgpu } = MODELS.local.kokoro;
+  const kokoro = doc.querySelector('input[value="kokoro"]').closest('label').textContent;
+  assert.ok(kokoro.includes(`about ${Math.round(wasm.downloadMB)} MB, or ${Math.round(webgpu.downloadMB)} MB`), kokoro);
+  const tips = doc.querySelector('.tips-grid');
+  const keys = [...[...tips.querySelectorAll('.tip')].at(-1).querySelectorAll('kbd')].map((key) => key.textContent);
+  const arrows = { Left: '←', Right: '→', Up: '↑', Down: '↓' };
+  const real = ['toggle', 'prev', 'next', 'faster', 'slower'].map((action) => PAGE_SHORTCUTS.find((s) => s.action === action).keys.split('+'));
+  assert.ok(real.every(([alt, shift]) => alt === 'Alt' && shift === 'Shift'));
+  assert.deepEqual(keys, ['Alt', 'Shift', ...real.map((parts) => arrows[parts[2]] ?? parts[2])]);
+  const tabs = [...new JSDOM(read('src/sidepanel.html')).window.document.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent.trim());
+  assert.ok(tabs.some((tab) => tab.startsWith('Library')), tabs.join());
+  assert.match(tips.textContent, /under Library/);
 });

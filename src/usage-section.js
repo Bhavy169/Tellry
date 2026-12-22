@@ -256,6 +256,9 @@ export function mountUsage(panel, context, deps = {}) {
     return { step, top: Math.max(step, Math.ceil(maxMs / step) * step) };
   }
 
+  // In seconds throughout for a step under a minute: 30 s, 60 s, 90 s.
+  const axisText = (ms, step) => (step < 60_000 ? `${ms / 1000} s` : durationText(ms));
+
   const svg = (name, attributes = {}) => {
     const node = doc.createElementNS(SVG, name);
     for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, String(value));
@@ -299,7 +302,7 @@ export function mountUsage(panel, context, deps = {}) {
     for (let ms = step; ms <= topMs + 1; ms += step) {
       grid.append(svg('line', { class: 'ds-gridline', x1: left, x2: W - right, y1: y(ms), y2: y(ms) }));
       const label = svg('text', { x: left - 6, y: y(ms) + 3, 'text-anchor': 'end' });
-      label.textContent = durationText(ms);
+      label.textContent = axisText(ms, step);
       grid.append(label);
     }
     const zero = svg('text', { x: left - 6, y: base + 3, 'text-anchor': 'end' });
