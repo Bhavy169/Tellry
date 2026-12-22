@@ -75,7 +75,7 @@ export async function authorizeClip(receipt, {
     throw failure('key-changed', 'The key for this voice changed during the export.');
   }
   const { price } = priceEntryInForce(table?.[receipt.engine]?.[receipt.model], today());
-  const rate = receipt.engine === 'elevenlabs' ? price?.per1kCharacters
+  const rate = ['elevenlabs','googlecloud'].includes(receipt.engine) ? price?.per1kCharacters
     : ['openai', 'gemini'].includes(receipt.engine) ? price?.perMinute : null;
   const current = Number.isFinite(rate) && rate > 0 ? rate : null;
   if (current !== receipt.rate && (current === null || receipt.rate === null || current > receipt.rate)) {

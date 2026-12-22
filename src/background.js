@@ -1,3 +1,5 @@
+// Modified 2026-12-22 for native Google Cloud TTS.
+import { cloudSession } from './cloud-tts.js';
 import { forSpeech, IN_BROWSER_ENGINES, DEVICE_MESSAGE, deviceError } from './on-device.js';
 import { aheadWindow, playbackSettings } from './playback-settings.js';
 import { chatHost, chatSettings, readChatPrefs } from './chat-prefs.js';
@@ -881,6 +883,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       s => sendResponse({ allowed: !s.strictOffline }),
       () => sendResponse({ allowed: false }),
     );
+    return true;
+  }
+  if (msg.target === 'background' && msg.type === 'google-cloud-session') {
+    if (!fromOffscreen(sender)) return;
+    cloudSession().then(session => sendResponse({checked:true, session}), () => sendResponse({checked:false}));
     return true;
   }
   if (msg.target === 'background' && msg.type === 'remote-speech-allowed') {

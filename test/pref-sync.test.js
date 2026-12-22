@@ -137,7 +137,7 @@ test('1.8: voice choices and how backups behave travel; agreements to spend, bac
   for (const path of ['kitten.weights', 'previews.autoPaid', 'previews.autoUnknown', 'fallbacks', 'fallbackPrefs.askPaid']) {
     assert.equal(Object.hasOwn(item.prefs, path), false, `${path} is not synced`);
   }
-  assert.doesNotMatch(JSON.stringify(item), /Kore|askPaid|autoPaid|autoUnknown|int4|"cost"/);
+  assert.doesNotMatch(JSON.stringify(item), /"Kore"|askPaid|autoPaid|autoUnknown|int4|"cost"/);
 
   // Nor are they taken from a synced copy that carries them anyway.
   item.prefs = { ...item.prefs, 'previews.autoPaid': true, 'previews.autoUnknown': true, 'fallbackPrefs.askPaid': false, fallbacks: mine.fallbacks, 'kitten.weights': 'int4', rate: 2 };

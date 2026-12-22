@@ -127,6 +127,38 @@
             <label class="field"><span>Voice</span><select data-key="elevenlabs.voiceId" id="elevenlabs-voices"></select></label>
           </div>
 
+          <div class="engine" data-engine="googlecloud">
+            <div class="field"><label for="googlecloud-key">Cloud Text-to-Speech API key</label>
+              <div class="secret"><input id="googlecloud-key" type="password" data-key="googlecloud.apiKey" placeholder="Enter a restricted Cloud TTS key" autocomplete="off" spellcheck="false"></div></div>
+            <details id="gc-auth">
+              <summary>Temporary OAuth access</summary>
+              <p class="note">Use a short-lived Google Cloud access token if your project requires OAuth. This takes priority over a saved API key. Never enter a password or a service account file.</p>
+              <label class="field"><span>Project ID</span><input id="gc-project" autocomplete="off"></label>
+              <label class="field"><span>Access token</span><input id="gc-token" type="password" autocomplete="off" spellcheck="false"></label>
+              <button type="button" class="secondary" id="gc-use">Use token for this session</button>
+              <button type="button" class="secondary" id="gc-end" hidden>End OAuth session</button>
+            </details>
+            <p class="note" id="gc-auth-state" role="status"></p>
+            <div class="gc-discovery">
+              <button class="secondary" type="button" id="gc-refresh">Refresh voices</button>
+              <span id="gc-source" class="note" role="status" aria-live="polite"></span>
+            </div>
+            <label class="field"><span>Language and region</span><select id="gc-language"></select></label>
+            <div class="gc-pair">
+              <label class="field"><span>Model</span><select data-key="googlecloud.model" id="googlecloud-models"></select></label>
+              <label class="field"><span>Voice</span><select data-key="googlecloud.voice" id="googlecloud-voices"></select></label>
+            </div>
+            <p class="note" id="gc-catalog"></p>
+            <label class="field"><span>Sample text</span><textarea id="gc-sample" maxlength="240" rows="2" placeholder="Enter a short passage to test this voice"></textarea></label>
+            <p class="note">Google receives the text you play. Samples can incur charges. <a href="https://cloud.google.com/text-to-speech/pricing" target="_blank" rel="noopener">Check pricing</a></p>
+            <div class="server-test-buttons">
+              <button class="btn" type="button" id="gc-test">Test voice</button>
+              <button class="secondary" type="button" id="gc-backup">Use Kokoro as backup</button>
+            </div>
+            <p class="note" id="gc-backup-state"></p>
+            <p class="note" role="status" id="gc-msg"></p>
+            <audio id="gc-audio" controls hidden></audio>
+          </div>
           <div class="engine" data-engine="gemini">
             <div class="field"><label for="gemini-key">API key</label>
               <div class="secret"><input id="gemini-key" type="password" data-key="gemini.apiKey" autocomplete="off" spellcheck="false"></div></div>

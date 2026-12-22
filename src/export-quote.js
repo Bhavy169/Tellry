@@ -94,9 +94,9 @@ export function quoteExport(settings, texts, costTable = {}, { today = new Date(
   if (!list.length) return { ...base, supported: false, code: 'no-text', reason: 'There is no text to export.' };
   if (characters > MAX_EXPORT_CHARS) return { ...base, supported: false, code: 'too-long', reason: `More text than one export takes (${MAX_EXPORT_CHARS} characters).` };
   if (IN_BROWSER.has(engine) || (engine === 'localServer' && serverCost(settings) === 'free')) return { ...base, billing: 'none', usd: { low: 0, likely: 0, high: 0 } };
-  if (engine === 'elevenlabs') {
+  if (engine === 'elevenlabs' || engine === 'googlecloud') {
     const billed = list.reduce((sum, t) => sum + billedCharacters(t), 0);
-    const { price, next } = priceEntryInForce(costTable?.elevenlabs?.[base.model], today);
+    const { price, next } = priceEntryInForce(costTable?.[engine]?.[base.model], today);
     const per1k = positive(price?.per1kCharacters);
     const quote = { ...base, billing: 'per-character', billedCharacters: billed, per1kCharacters: per1k ?? null, nextPrice: next ?? null };
     if (per1k === undefined) return quote;

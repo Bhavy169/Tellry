@@ -33,7 +33,7 @@ test('Host: offers what can be used without asking: in-browser and system voices
   const noKeys = { keyState: async () => ({ mode: 'remember', locked: false, ids: [] }), access: granted([]) };
   let { engines, left } = await choosable(s, noKeys);
   assert.deepEqual(engines, ['openai', 'kokoro', 'phonon', 'supertonic', 'piper', 'kitten', 'system']);
-  assert.deepEqual(left, ['elevenlabs', 'gemini', 'openrouter', 'localServer']);
+  assert.deepEqual(left, ['elevenlabs', 'googlecloud', 'gemini', 'openrouter', 'localServer']);
   // Gemini with access and a key; ElevenLabs with a key but no access; keys locked counts as saved.
   const geminiReady = { keyState: async () => ({ mode: 'remember', locked: false, ids: ['gemini', 'elevenlabs'] }), access: granted(['https://generativelanguage.googleapis.com/*']) };
   ({ engines } = await choosable(s, geminiReady));

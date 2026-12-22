@@ -11,6 +11,7 @@
     "eleven_multilingual_v2": "Multilingual v2 · most natural",
     "eleven_v3": "v3 · expressive"
   },
+  "googlecloud": {"chirp3-hd": "Chirp 3 HD", "neural2": "Neural2", "studio": "Studio", "wavenet": "WaveNet", "standard": "Standard", "chirp-hd": "Chirp HD", "news": "News", "polyglot": "Polyglot", "casual": "Casual"},
   "gemini": {
     "gemini-3.8-flash-tts": "Gemini 3.8 Flash TTS · newest, most expressive",
     "gemini-3.8-flash-lite-tts": "Gemini 3.8 Flash-Lite TTS · newest, fastest, lowest cost"
@@ -29,6 +30,7 @@
       "eleven_multilingual_v2": { "prices": [{ "perMinute": 0.08, "per1kCharacters": 0.08 }], "estimated": true },
       "eleven_v3": { "prices": [{ "perMinute": 0.08, "per1kCharacters": 0.08 }], "estimated": true }
     },
+    "googlecloud": {"chirp3-hd": {"prices": [{"per1kCharacters": 0.03}]}, "neural2": {"prices": [{"per1kCharacters": 0.016}]}, "studio": {"prices": [{"per1kCharacters": 0.16}]}, "wavenet": {"prices": [{"per1kCharacters": 0.004}]}, "standard": {"prices": [{"per1kCharacters": 0.004}]}, "polyglot": {"prices": [{"per1kCharacters": 0.016}]}},
     "gemini": {
       "gemini-3.8-flash-tts": { "prices": [{ "perMinute": 0.0135 }, { "from": "2027-01-01", "perMinute": 0.027 }] },
       "gemini-3.8-flash-lite-tts": { "prices": [{ "perMinute": 0.009 }, { "from": "2027-01-01", "perMinute": 0.018 }] }

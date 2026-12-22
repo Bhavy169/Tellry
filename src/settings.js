@@ -51,6 +51,7 @@ export const DEFAULT_SETTINGS = {
     model: 'eleven_flash_v2_5',
     voiceId: 'JBFqnCBsd6RMkjVDRZzb',
   },
+  googlecloud: { model: 'chirp3-hd', voice: 'en-US-Chirp3-HD-Kore' },
   gemini: {
     model: 'gemini-3.8-flash-tts',
     voice: 'Leda',
@@ -149,6 +150,7 @@ export const DEFAULT_SETTINGS = {
 export const ENGINE_ORIGINS = {
   openai: ['https://api.openai.com/*'],
   elevenlabs: ['https://api.elevenlabs.io/*'],
+  googlecloud: ['https://texttospeech.googleapis.com/*'],
   gemini: ['https://generativelanguage.googleapis.com/*'],
   openrouter: ['https://openrouter.ai/*'],
 };
@@ -188,6 +190,7 @@ export const PENDING_ENGINE_KEY = 'pendingEngine';
 export const ENGINES = {
   openai: { label: 'OpenAI', kind: 'cloud' },
   elevenlabs: { label: 'ElevenLabs', kind: 'cloud' },
+  googlecloud: { label: 'Google Cloud TTS', kind: 'cloud' },
   gemini: { label: 'Google Gemini', kind: 'cloud' },
   openrouter: { label: 'OpenRouter', kind: 'cloud' },
   kokoro: { label: 'Kokoro (in-browser)', kind: 'local' },

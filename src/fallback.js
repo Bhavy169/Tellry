@@ -73,6 +73,7 @@ export function normaliseFallbacks(list) {
  */
 export function failureReason({ code, status, timedOut, cancelled } = {}, { engine, online = true, whenReached } = {}) {
   if (cancelled) return null; // stopped or moved on: never a backup
+  if (engine === 'googlecloud' && status === 400) return 'unavailable';
   if (code === 'voice-blend') return status === 500 ? 'blend' : null;
   if (code === 'budget-reached' || code === 'budget-unavailable') {
     if (whenReached !== 'fallback') return null;
@@ -104,7 +105,7 @@ const REASONS = {
 
 // Short names for the player's notice.
 const NAMES = {
-  openai: 'OpenAI', elevenlabs: 'ElevenLabs', gemini: 'Gemini', openrouter: 'OpenRouter', kokoro: 'Kokoro',
+  openai: 'OpenAI', elevenlabs: 'ElevenLabs', googlecloud: 'Google Cloud TTS', gemini: 'Gemini', openrouter: 'OpenRouter', kokoro: 'Kokoro',
   phonon: 'Phonon', supertonic: 'Supertonic', piper: 'Piper', kitten: 'Kitten TTS', localServer: 'Local server', system: 'System voice',
 };
 
@@ -280,7 +281,7 @@ export function fallbackPrefs(settings) {
   };
 }
 
-const CLOUD = { openai: 'OpenAI', gemini: 'Google', elevenlabs: 'ElevenLabs', openrouter: 'OpenRouter and the model provider' };
+const CLOUD = { openai: 'OpenAI', googlecloud: 'Google Cloud', gemini: 'Google', elevenlabs: 'ElevenLabs', openrouter: 'OpenRouter and the model provider' };
 
 // Even a loopback server can forward text. System voices are selected by name, not
 // pinned to a local implementation, and Chrome's default can change between clips.

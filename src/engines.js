@@ -1,3 +1,4 @@
+import { cloudSpeech } from './cloud-tts.js';
 import { requireRemoteSpeech } from './on-device.js';
 // Text-to-speech engines. Each synthesize() returns a playable audio Blob.
 import { KITTEN_VOICES, isRealtimeModel, speechFields, OPENAI_REALTIME_VOICES, GEMINI_VOICES } from './settings.js';
@@ -598,7 +599,7 @@ async function elevenlabsSpeech(s, text, { alignment, lang, ...options }) {
 
 // --- Engine dispatch ----------------------------------------------------------------------------
 
-const ENGINE_LABELS = { openai: 'OpenAI', localServer: 'Local server', elevenlabs: 'ElevenLabs', openrouter: 'OpenRouter', gemini: 'Gemini' };
+const ENGINE_LABELS = { openai: 'OpenAI', localServer: 'Local server', elevenlabs: 'ElevenLabs', openrouter: 'OpenRouter', googlecloud: 'Google Cloud TTS', gemini: 'Gemini' };
 
 // Word timings a voice service sent with a clip, kept beside the clip's Blob (see word-timing.js).
 const providerTimings = new WeakMap();
@@ -674,6 +675,7 @@ export async function synthesize(settings, text, { onStatus, signal, onAttemptFa
         throw error;
       }
     }
+    case 'googlecloud': return cloudSpeech(settings.googlecloud, text, options, request);
     case 'gemini': {
       const s = settings.gemini;
       requireKey(s.apiKey, 'Gemini');

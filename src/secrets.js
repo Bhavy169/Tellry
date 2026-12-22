@@ -71,7 +71,7 @@ const PASSPHRASE_MAX_LENGTH = 1024;
 export const MAX_SECRET_LENGTH = 8192;
 
 // The engines with an API key of their own; a local server's key belongs to its saved profile.
-export const ENGINE_SECRET_IDS = Object.freeze(['openai', 'elevenlabs', 'gemini', 'openrouter']);
+export const ENGINE_SECRET_IDS = Object.freeze(['openai', 'elevenlabs', 'gemini', 'googlecloud', 'openrouter']);
 const PROFILE_PREFIX = 'profile:';
 const PROFILE_ID = /^[A-Za-z0-9_.-]{1,128}$/;
 

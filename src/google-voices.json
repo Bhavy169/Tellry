@@ -1,0 +1,325 @@
+{
+  "af-ZA": {
+    "Standard": ["A:F"]
+  },
+  "ar-XA": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["A:F", "B:M", "C:M", "D:F"],
+    "Wavenet": ["A:F", "B:M", "C:M", "D:F"]
+  },
+  "bg-BG": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["B:F"]
+  },
+  "bn-IN": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["A:F", "B:M", "C:F", "D:M"],
+    "Wavenet": ["A:F", "B:M", "C:F", "D:M"]
+  },
+  "ca-ES": {
+    "Standard": ["B:F"]
+  },
+  "cmn-CN": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["A:F", "B:M", "C:M", "D:F"],
+    "Wavenet": ["A:F", "B:M", "C:M", "D:F"]
+  },
+  "cmn-TW": {
+    "Standard": ["A:F", "B:M", "C:M"],
+    "Wavenet": ["A:F", "B:M", "C:M"]
+  },
+  "cs-CZ": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["B:F"],
+    "Wavenet": ["B:F"]
+  },
+  "da-DK": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Neural2": ["F:F"],
+    "Standard": ["F:F", "G:M"],
+    "Wavenet": ["F:F", "G:M"]
+  },
+  "de-DE": {
+    "Chirp-HD": ["D:M", "F:F", "O:F"],
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Neural2": ["G:F", "H:M"],
+    "Polyglot": ["1:M"],
+    "Standard": ["G:F", "H:M"],
+    "Studio": ["B:M", "C:F"],
+    "Wavenet": ["G:F", "H:M"]
+  },
+  "el-GR": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["B:F"],
+    "Wavenet": ["B:F"]
+  },
+  "en-AU": {
+    "Chirp-HD": ["D:M", "F:F", "O:F"],
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Neural2": ["A:F", "B:M", "C:F", "D:M"],
+    "News": ["E:F", "F:F", "G:M"],
+    "Polyglot": ["1:M"],
+    "Standard": ["A:F", "B:M", "C:F", "D:M"],
+    "Wavenet": ["A:F", "B:M", "C:F", "D:M"]
+  },
+  "en-GB": {
+    "Chirp-HD": ["D:M", "F:F", "O:F"],
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Neural2": ["A:F", "B:M", "C:F", "D:M", "F:F", "N:F", "O:M"],
+    "News": ["G:F", "H:F", "I:F", "J:M", "K:M", "L:M", "M:M"],
+    "Standard": ["A:F", "B:M", "C:F", "D:M", "F:F", "N:F", "O:M"],
+    "Studio": ["B:M", "C:F"],
+    "Wavenet": ["A:F", "B:M", "C:F", "D:M", "F:F", "N:F", "O:M"]
+  },
+  "en-IN": {
+    "Chirp-HD": ["D:M", "F:F", "O:F"],
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Neural2": ["A:F", "B:M", "C:M", "D:F"],
+    "Standard": ["A:F", "B:M", "C:M", "D:F", "E:F", "F:M"],
+    "Wavenet": ["A:F", "B:M", "C:M", "D:F", "E:F", "F:M"]
+  },
+  "en-US": {
+    "Casual": ["K:M"],
+    "Chirp-HD": ["D:M", "F:F", "O:F"],
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Neural2": ["A:M", "C:F", "D:M", "E:F", "F:F", "G:F", "H:F", "I:M", "J:M"],
+    "News": ["K:F", "L:F", "N:M"],
+    "Polyglot": ["1:M"],
+    "Standard": ["A:M", "B:M", "C:F", "D:M", "E:F", "F:F", "G:F", "H:F", "I:M", "J:M"],
+    "Studio": ["O:F", "Q:M"],
+    "Wavenet": ["A:M", "B:M", "C:F", "D:M", "E:F", "F:F", "G:F", "H:F", "I:M", "J:M"]
+  },
+  "es-ES": {
+    "Chirp-HD": ["D:M", "F:F", "O:F"],
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Neural2": ["A:F", "E:F", "F:M", "G:M", "H:F"],
+    "Polyglot": ["1:M"],
+    "Standard": ["E:M", "F:F", "G:M", "H:F"],
+    "Studio": ["C:F", "F:M"],
+    "Wavenet": ["E:M", "F:F", "G:M", "H:F"]
+  },
+  "es-US": {
+    "Chirp-HD": ["D:M", "F:F", "O:F"],
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Neural2": ["A:F", "B:M", "C:M"],
+    "News": ["D:M", "E:M", "F:F", "G:F"],
+    "Polyglot": ["1:M"],
+    "Standard": ["A:F", "B:M", "C:M"],
+    "Studio": ["B:M"],
+    "Wavenet": ["A:F", "B:M", "C:M"]
+  },
+  "et-EE": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["A:M"]
+  },
+  "eu-ES": {
+    "Standard": ["B:F"]
+  },
+  "fi-FI": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["B:F"],
+    "Wavenet": ["B:F"]
+  },
+  "fil-PH": {
+    "Standard": ["A:F", "B:F", "C:M", "D:M"],
+    "Wavenet": ["A:F", "B:F", "C:M", "D:M"]
+  },
+  "fr-CA": {
+    "Chirp-HD": ["D:M", "F:F", "O:F"],
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Neural2": ["A:F", "B:M", "C:F", "D:M"],
+    "Standard": ["A:F", "B:M", "C:F", "D:M"],
+    "Wavenet": ["A:F", "B:M", "C:F", "D:M"]
+  },
+  "fr-FR": {
+    "Chirp-HD": ["D:M", "F:F", "O:F"],
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Neural2": ["F:F", "G:M"],
+    "Polyglot": ["1:M"],
+    "Standard": ["F:F", "G:M"],
+    "Studio": ["A:F", "D:M"],
+    "Wavenet": ["F:F", "G:M"]
+  },
+  "gl-ES": {
+    "Standard": ["B:F"]
+  },
+  "gu-IN": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["A:F", "B:M", "C:F", "D:M"],
+    "Wavenet": ["A:F", "B:M", "C:F", "D:M"]
+  },
+  "he-IL": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["A:F", "B:M", "C:F", "D:M"],
+    "Wavenet": ["A:F", "B:M", "C:F", "D:M"]
+  },
+  "hi-IN": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Neural2": ["A:F", "B:M", "C:M", "D:F"],
+    "Standard": ["A:F", "B:M", "C:M", "D:F", "E:F", "F:M"],
+    "Wavenet": ["A:F", "B:M", "C:M", "D:F", "E:F", "F:M"]
+  },
+  "hr-HR": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"]
+  },
+  "hu-HU": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["B:F"],
+    "Wavenet": ["B:F"]
+  },
+  "id-ID": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["A:F", "B:M", "C:M", "D:F"],
+    "Wavenet": ["A:F", "B:M", "C:M", "D:F"]
+  },
+  "is-IS": {
+    "Standard": ["B:F"]
+  },
+  "it-IT": {
+    "Chirp-HD": ["D:M", "F:F", "O:F"],
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Neural2": ["A:F", "E:F", "F:M"],
+    "Standard": ["E:F", "F:M"],
+    "Wavenet": ["E:F", "F:M"]
+  },
+  "ja-JP": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Neural2": ["B:F", "C:M", "D:M"],
+    "Standard": ["A:F", "B:F", "C:M", "D:M"],
+    "Wavenet": ["A:F", "B:F", "C:M", "D:M"]
+  },
+  "kn-IN": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["A:F", "B:M", "C:F", "D:M"],
+    "Wavenet": ["A:F", "B:M", "C:F", "D:M"]
+  },
+  "ko-KR": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Neural2": ["A:F", "B:F", "C:M"],
+    "Standard": ["A:F", "B:F", "C:M", "D:M"],
+    "Wavenet": ["A:F", "B:F", "C:M", "D:M"]
+  },
+  "lt-LT": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["B:M"]
+  },
+  "lv-LV": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["B:M"]
+  },
+  "ml-IN": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["A:F", "B:M", "C:F", "D:M"],
+    "Wavenet": ["A:F", "B:M", "C:F", "D:M"]
+  },
+  "mr-IN": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["A:F", "B:M", "C:F"],
+    "Wavenet": ["A:F", "B:M", "C:F"]
+  },
+  "ms-MY": {
+    "Standard": ["A:F", "B:M", "C:F", "D:M"],
+    "Wavenet": ["A:F", "B:M", "C:F", "D:M"]
+  },
+  "nb-NO": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["F:F", "G:M"],
+    "Wavenet": ["F:F", "G:M"]
+  },
+  "nl-BE": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["C:F", "D:M"],
+    "Wavenet": ["C:F", "D:M"]
+  },
+  "nl-NL": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["F:F", "G:M"],
+    "Wavenet": ["F:F", "G:M"]
+  },
+  "pa-IN": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["A:F", "B:M", "C:F", "D:M"],
+    "Wavenet": ["A:F", "B:M", "C:F", "D:M"]
+  },
+  "pl-PL": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["F:F", "G:M"],
+    "Wavenet": ["F:F", "G:M"]
+  },
+  "pt-BR": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Neural2": ["A:F", "B:M", "C:F"],
+    "Standard": ["A:F", "B:M", "C:F", "D:F", "E:M"],
+    "Wavenet": ["A:F", "B:M", "C:F", "D:F", "E:M"]
+  },
+  "pt-PT": {
+    "Standard": ["E:F", "F:M"],
+    "Wavenet": ["E:F", "F:M"]
+  },
+  "ro-RO": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["B:F"],
+    "Wavenet": ["B:F"]
+  },
+  "ru-RU": {
+    "Chirp3-HD": ["Aoede:F", "Charon:M", "Fenrir:M", "Kore:F", "Leda:F", "Orus:M", "Puck:M", "Zephyr:F"],
+    "Standard": ["A:F", "B:M", "C:F", "D:M", "E:F"],
+    "Wavenet": ["A:F", "B:M", "C:F", "D:M", "E:F"]
+  },
+  "sk-SK": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["B:F"],
+    "Wavenet": ["B:F"]
+  },
+  "sl-SI": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"]
+  },
+  "sr-RS": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["B:F"]
+  },
+  "sv-SE": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["A:F", "B:F", "C:F", "D:M", "E:M", "F:F", "G:M"],
+    "Wavenet": ["A:F", "B:F", "C:M", "D:F", "E:M", "F:F", "G:M"]
+  },
+  "ta-IN": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["A:F", "B:M", "C:F", "D:M"],
+    "Wavenet": ["A:F", "B:M", "C:F", "D:M"]
+  },
+  "te-IN": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["A:F", "B:M", "C:F", "D:M"]
+  },
+  "th-TH": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Neural2": ["C:F"],
+    "Standard": ["A:F"]
+  },
+  "tr-TR": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["A:F", "B:M", "C:F", "D:F", "E:M"],
+    "Wavenet": ["A:F", "B:M", "C:F", "D:F", "E:M"]
+  },
+  "uk-UA": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["B:F"],
+    "Wavenet": ["B:F"]
+  },
+  "ur-IN": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["A:F", "B:M"],
+    "Wavenet": ["A:F", "B:M"]
+  },
+  "vi-VN": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Neural2": ["A:F", "D:M"],
+    "Standard": ["A:F", "B:M", "C:F", "D:M"],
+    "Wavenet": ["A:F", "B:M", "C:F", "D:M"]
+  },
+  "yue-HK": {
+    "Chirp3-HD": ["Achernar:F", "Achird:M", "Algenib:M", "Algieba:M", "Alnilam:M", "Aoede:F", "Autonoe:F", "Callirrhoe:F", "Charon:M", "Despina:F", "Enceladus:M", "Erinome:F", "Fenrir:M", "Gacrux:F", "Iapetus:M", "Kore:F", "Laomedeia:F", "Leda:F", "Orus:M", "Puck:M", "Pulcherrima:F", "Rasalgethi:M", "Sadachbia:M", "Sadaltager:M", "Schedar:M", "Sulafat:F", "Umbriel:M", "Vindemiatrix:F", "Zephyr:F", "Zubenelgenubi:M"],
+    "Standard": ["A:F", "B:M", "C:F", "D:M"]
+  }
+}

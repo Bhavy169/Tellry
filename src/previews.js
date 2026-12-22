@@ -70,7 +70,7 @@ export const DEFAULT_PREVIEWS = {
 };
 
 const IN_BROWSER = new Set(['kokoro', 'phonon', 'supertonic', 'piper', 'kitten', 'system']);
-const PAID = new Set(['openai', 'gemini', 'openrouter']);
+const PAID = new Set(['openai', 'gemini', 'googlecloud', 'openrouter']);
 
 /** A sample recording's address that may be played: https only. */
 export function safeSampleUrl(url) {

@@ -1,3 +1,4 @@
+import { cloudLanguages, cloudLocale, cloudFamilies, cloudVoices, chooseCloud } from './google-catalog.js';
 import { requireRemoteSpeech } from './on-device.js';
 // The voices and models each engine offers, the words for the voice in use, and the changes a
 // choice makes to the settings. Shared by the popup's voice chooser and the settings page, and the
@@ -35,6 +36,7 @@ import { languageName } from './voice-catalog.js';
 export const VOICE_PATHS = {
   openai: 'openai.voice',
   elevenlabs: 'elevenlabs.voiceId',
+  googlecloud: 'googlecloud.voice',
   gemini: 'gemini.voice',
   openrouter: 'openrouter.voice',
   kokoro: 'kokoro.voice',
@@ -50,6 +52,7 @@ export const VOICE_PATHS = {
 export const MODEL_PATHS = {
   openai: 'openai.model',
   elevenlabs: 'elevenlabs.model',
+  googlecloud: 'googlecloud.model',
   gemini: 'gemini.model',
   openrouter: 'openrouter.model',
 };
@@ -79,6 +82,7 @@ const megabytes = (bytes) => `${Math.round(bytes / 1e6)} MB`;
 
 /** The language chosen for the engine's voices: Supertonic's, or Kitten TTS 2's; '' for the others. */
 export function savedLanguage(settings, engine = settings.engine) {
+  if (engine === 'googlecloud') return cloudLocale(settings.googlecloud);
   if (engine === 'supertonic') return settings.supertonic?.language ?? '';
   return engine === 'kitten' && isKitten2(settings?.kitten?.model) ? kittenLanguage(settings) : '';
 }
@@ -122,6 +126,9 @@ export function voiceChoices(engine, settings, { models = {}, live = {} } = {}) 
       choices = openaiVoicesFor(settings.openai?.model).map((value) => ({
         value, label: value, detail: value === 'marin' || value === 'cedar' ? 'Recommended by OpenAI' : undefined,
       }));
+      break;
+    case 'googlecloud':
+      choices = cloudVoices(settings.googlecloud);
       break;
     case 'gemini':
       choices = GEMINI_VOICES.map((value) => ({ value, label: value }));
@@ -209,6 +216,11 @@ export function modelChoices(engine, settings, { models = {}, live = {}, today =
         return { value, label: name, detail: [about.join(' · '), cost].filter(Boolean).join(' · ') || undefined };
       });
   }
+  if (engine === 'googlecloud') {
+    const known = new Map(choices.map(c => [c.value, c]));
+    choices = cloudFamilies(cloudLocale(settings.googlecloud)).map(label =>
+      known.get(label.toLowerCase()) || {value:label.toLowerCase(), label, detail:'Price unknown'});
+  }
   if (saved && !choices.some((choice) => choice.value === saved)) choices.unshift({ value: saved, label: saved });
   return choices;
 }
@@ -219,6 +231,7 @@ export function modelChoices(engine, settings, { models = {}, live = {}, today =
  * languages Tellry can pronounce for that model: Japanese for the Mini only.
  */
 export function languageChoices(engine, settings) {
+  if (engine === 'googlecloud') return cloudLanguages(settings.googlecloud);
   if (engine === 'supertonic') return Object.entries(SUPERTONIC_LANGUAGES).map(([value, label]) => ({ value, label }));
   if (engine !== 'kitten' || !isKitten2(settings?.kitten?.model)) return null;
   return kitten2Languages(settings.kitten.model)
@@ -249,6 +262,7 @@ export function chooseVoice(settings, engine, value) {
  * voice stays if the new model has it, and otherwise becomes the model's default (or first) voice.
  */
 export function chooseModel(settings, engine, model, { live = {} } = {}) {
+  if (engine === 'googlecloud') return chooseCloud(settings.googlecloud, cloudLocale(settings.googlecloud), model);
   // Kitten: each model keeps its own voice and language, so going back to one restores them.
   if (engine === 'kitten') {
     settings.kitten = chooseKittenModel(settings.kitten, String(model), KITTEN_VOICES);
@@ -268,6 +282,7 @@ export function chooseModel(settings, engine, model, { live = {} } = {}) {
  * language's own, so the voice becomes that language's first unless it has the one chosen).
  */
 export function chooseLanguage(settings, engine, language) {
+  if (engine === 'googlecloud') return chooseCloud(settings.googlecloud, language, settings.googlecloud.model);
   if (engine === 'supertonic' && Object.hasOwn(SUPERTONIC_LANGUAGES, language)) settings.supertonic.language = language;
   if (engine === 'kitten') settings.kitten = chooseKittenLanguage(settings.kitten, String(language));
 }

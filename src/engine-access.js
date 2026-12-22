@@ -15,6 +15,7 @@ import { serverRefusal } from './server-transport.js';
 const SERVICES = {
   openai: 'OpenAI',
   elevenlabs: 'ElevenLabs',
+  googlecloud: 'Google Cloud TTS',
   gemini: 'Google Gemini',
   openrouter: 'OpenRouter',
   localServer: 'your local server',

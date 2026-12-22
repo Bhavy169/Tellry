@@ -217,6 +217,8 @@ export const PREFERENCES = Object.freeze({
   'openai.instructions': { check: instructions, sync: true },
   'elevenlabs.model': { check: name(), sync: true },
   'elevenlabs.voiceId': { check: name(), sync: true },
+  'googlecloud.model': { check: value => typeof value === 'string' && value.length <= 64 && /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(value) && !(value in Object.prototype) ? value : undefined, sync: true },
+  'googlecloud.voice': { check: name(), sync: true },
   'gemini.model': { check: name(), sync: true },
   'gemini.voice': { check: name(), sync: true },
   'openrouter.model': { check: name(), sync: true },

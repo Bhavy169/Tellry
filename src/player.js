@@ -18,7 +18,7 @@ import { anchoredResize, clampPosition, fromStored, isStored, nudge, presetOf, p
 import { SLEEP_PRESETS, formatSleepTimer, formatSleepTimerBadge } from './sleep-timer.js';
 
 const ENGINE_NAMES = {
-  openai: 'OpenAI', elevenlabs: 'ElevenLabs', gemini: 'Gemini', openrouter: 'OpenRouter', kokoro: 'Kokoro',
+  openai: 'OpenAI', elevenlabs: 'ElevenLabs', googlecloud: 'Google Cloud TTS', gemini: 'Gemini', openrouter: 'OpenRouter', kokoro: 'Kokoro',
   phonon: 'Phonon', supertonic: 'Supertonic', piper: 'Piper', kitten: 'Kitten TTS', localServer: 'your server', system: 'the system voice',
 };
 
@@ -47,9 +47,10 @@ export function voiceLabel(settings) {
   // Kitten TTS 2 by its model ("Kitten TTS 2 Mini · Yuki"); Nano 0.8 as before ("Kitten TTS · Jasper").
   const kitten2 = engine === 'kitten' && KITTEN2_MODEL_IDS.includes(settings.kitten?.model);
   const name = kitten2 ? KITTEN_MODEL_NAMES[settings.kitten.model]
-    : { openai: 'OpenAI', elevenlabs: 'ElevenLabs', gemini: 'Gemini', openrouter: 'OpenRouter', kokoro: 'Kokoro', phonon: 'Phonon', supertonic: 'Supertonic', piper: 'Piper', kitten: 'Kitten TTS', localServer: 'Local server', system: 'System voice' }[engine] || engine;
+    : { openai: 'OpenAI', elevenlabs: 'ElevenLabs', googlecloud: 'Google Cloud TTS', gemini: 'Gemini', openrouter: 'OpenRouter', kokoro: 'Kokoro', phonon: 'Phonon', supertonic: 'Supertonic', piper: 'Piper', kitten: 'Kitten TTS', localServer: 'Local server', system: 'System voice' }[engine] || engine;
   const voice = {
     openai: settings.openai?.voice,
+    googlecloud: settings.googlecloud?.voice?.split('-').at(-1),
     gemini: settings.gemini?.voice,
     openrouter: settings.openrouter?.voice,
     kokoro: KOKORO_VOICES[settings.kokoro?.voice]?.replace(/ \(.*\)$/, ''),

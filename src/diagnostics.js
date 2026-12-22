@@ -63,7 +63,7 @@ export function httpStatus(value) {
 }
 
 const NETWORK = new Set(['unreachable', 'timed-out', 'service-error', 'unknown']);
-const ONLINE_ONLY = new Set(['openai', 'elevenlabs', 'gemini', 'openrouter']);
+const ONLINE_ONLY = new Set(['openai', 'elevenlabs', 'gemini', 'googlecloud', 'openrouter']);
 
 /**
  * The category of a problem: one of ERROR_CATEGORIES.

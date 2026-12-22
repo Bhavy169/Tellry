@@ -111,7 +111,7 @@ test('a local server is never called free: its cost is unknown', async () => {
   assert.equal(card(page, 'system').hidden, true);
   assert.equal(card(page, 'gemini').hidden, true);
   page.$('[data-filter="cloud"]').click();
-  assert.deepEqual(page.$$('.card').filter((el) => !el.hidden).map((el) => el.dataset.engine), ['openai', 'gemini', 'elevenlabs', 'openrouter']);
+  assert.deepEqual(page.$$('.card').filter((el) => !el.hidden).map((el) => el.dataset.engine), ['openai', 'gemini', 'googlecloud', 'elevenlabs', 'openrouter']);
   assert.equal(page.$('[data-filter="cloud"]').getAttribute('aria-pressed'), 'true');
   assert.equal(page.$('[data-filter="all"]').getAttribute('aria-pressed'), 'false');
 });
@@ -252,12 +252,12 @@ test('API keys lists every saved key without showing it, and deletes one when as
   const page = await openPage('options.html', {
     hash: '#keys', settings: { engine: 'openai' }, keys: { openai: 'sk-secret-openai', gemini: 'secret-gemini' },
   });
-  await until(() => page.$$('#saved-keys tr').length > 4 && page.$('#key-storage').dataset.mode, 'the keys to be listed');
+  await until(() => page.$$('#saved-keys tr').length > 5 && page.$('#key-storage').dataset.mode, 'the keys to be listed');
   const rows = page.$$('#saved-keys tr').map((row) => [...row.cells].map((cell) => cell.textContent.trim()));
-  assert.deepEqual(rows.slice(0, 4), [
-    ['OpenAI', 'Saved', 'ChangeDelete'], ['ElevenLabs', 'Not set', 'Add'], ['Google Gemini', 'Saved', 'ChangeDelete'], ['OpenRouter', 'Not set', 'Add'],
+  assert.deepEqual(rows.slice(0, 5), [
+    ['OpenAI', 'Saved', 'ChangeDelete'], ['ElevenLabs', 'Not set', 'Add'], ['Google Gemini', 'Saved', 'ChangeDelete'], ['Google Cloud TTS', 'Not set', 'Add'], ['OpenRouter', 'Not set', 'Add'],
   ]);
-  assert.equal(rows[4][0].endsWith('Your server'), true, 'each saved server has a row');
+  assert.equal(rows[5][0].endsWith('Your server'), true, 'each saved server has a row');
   assert.equal(page.document.body.innerHTML.includes('sk-secret-openai'), false);
   assert.equal(page.$('#key-storage').hidden, false, 'with how the keys are kept, from the key vault');
   assert.equal(page.$('#key-storage').dataset.mode, 'remember');

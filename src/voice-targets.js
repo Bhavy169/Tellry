@@ -1,3 +1,4 @@
+import { hasCloudSession } from './cloud-tts.js';
 // A "voice target" names a voice other than the one being read with: one to preview, or a backup
 // to read with when the main voice fails. It is a stable, key-free description of one voice:
 //
@@ -155,7 +156,7 @@ export async function canReadWith(settings, { hasAccess, keyState }) {
     const listed = Array.isArray(state?.ids) ? state.ids : null;
     if (state?.locked && (!listed || listed.includes(secretId))) return { ok: false, code: 'locked' };
     if (state?.unreadable) return { ok: false, code: 'unreadable' };
-    if (needsKey && !listed?.includes(secretId)) return { ok: false, code: 'no-key' };
+    if (needsKey && !listed?.includes(secretId) && !(settings.engine === 'googlecloud' && await hasCloudSession())) return { ok: false, code: 'no-key' };
   }
   if (origins && !(await Promise.resolve().then(() => hasAccess(origins)).catch(() => false))) return { ok: false, code: 'no-access' };
   return { ok: true };

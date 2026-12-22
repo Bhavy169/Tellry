@@ -11,9 +11,9 @@ const today = new Date('2026-12-03T12:00:00');
 const facts = (engine, extra = {}) => engineFacts(engine, { models, settings, today, ...extra });
 
 test('every engine has a card, and a local server is the only one whose cost is unknown', () => {
-  assert.equal(new Set(ENGINE_ORDER).size, 11);
+  assert.equal(new Set(ENGINE_ORDER).size, 12);
   assert.deepEqual(ENGINE_ORDER.filter((engine) => engineCost(engine) === 'unknown'), ['localServer']);
-  assert.deepEqual(ENGINE_ORDER.filter((engine) => engineCost(engine) === 'paid'), ['openai', 'gemini', 'elevenlabs', 'openrouter']);
+  assert.deepEqual(ENGINE_ORDER.filter((engine) => engineCost(engine) === 'paid'), ['openai', 'gemini', 'googlecloud', 'elevenlabs', 'openrouter']);
   const server = facts('localServer');
   assert.equal(server.price, 'Cost unknown');
   assert.match(server.priceNotes[0], /Tellry can't tell which/);
@@ -87,7 +87,7 @@ test('the filters', () => {
   assert.deepEqual(shown('all'), ENGINE_ORDER);
   assert.deepEqual(shown('free'), ['kokoro', 'phonon', 'piper', 'supertonic', 'kitten', 'system']);
   assert.deepEqual(shown('offline'), ['kokoro', 'phonon', 'piper', 'supertonic', 'kitten']);
-  assert.deepEqual(shown('cloud'), ['openai', 'gemini', 'elevenlabs', 'openrouter']);
+  assert.deepEqual(shown('cloud'), ['openai', 'gemini', 'googlecloud', 'elevenlabs', 'openrouter']);
 });
 
 test('a model\'s short name comes from its label', () => {

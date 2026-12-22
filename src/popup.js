@@ -1,3 +1,6 @@
+import { discoverVoices } from './google-discovery.js';
+import { CLOUD_CACHE, DAY, catalogInfo, installCloudList, restoreCloudList } from './google-catalog.js';
+import { hasCloudSession } from './cloud-tts.js';
 import { HISTORY_KEY, historyChoice } from './positions.js';
 import { deviceVoice } from './on-device.js';
 // The toolbar popup: read the selection or the page, control whatever is reading, and choose the
@@ -212,7 +215,7 @@ async function startOnPage(mode) {
       }
       return;
     }
-    if (!key) {
+    if (!key && !(engine === 'googlecloud' && await hasCloudSession())) {
       showNotice(`${ENGINE_NAMES[engine]} needs an API key before it can read.`, [
         { label: 'Add it in Settings', run: () => openSettings('voices'), primary: true },
       ]);
@@ -277,7 +280,7 @@ async function checkVoiceReady() {
   const engine = eff.engine;
   if (CLOUD_ENGINES.has(engine) && !unlock?.isLocked()) {
     const key = await secrets.get(engine).catch(() => null);
-    if (key === '') {
+    if (key === '' && !(engine === 'googlecloud' && await hasCloudSession())) {
       showNotice(`${ENGINE_NAMES[engine]} needs an API key before it can read.`, [
         { label: 'Add it in Settings', run: () => openSettings('voices'), primary: true },
       ]);
@@ -429,8 +432,31 @@ function render() {
 
 // --- Lists from a provider or the browser, for the voice chooser ---
 
+let cloudAttempt = 0;
 async function loadLive(engine) {
-  if (engine === 'elevenlabs') {
+  if (engine === 'googlecloud') {
+    // Stay local until the user opens the chooser. A site override can make
+    // Google Cloud the effective provider even when it is not the default.
+    if (!catalogInfo().at) await restoreCloudList();
+    const active = () => effectiveSettings().engine === engine && !settings.onDeviceOnly;
+    if (!active() || Date.now() - catalogInfo().at < DAY || Date.now() - cloudAttempt < 60000) return;
+    cloudAttempt = Date.now();
+    const key = await secrets.get(engine).catch(() => '');
+    if (!active() || (!key && !await hasCloudSession())) return;
+    const task = new AbortController();
+    const stop = () => task.abort();
+    const dialog = $('#voice-dialog');
+    dialog.addEventListener('close', stop, {once:true});
+    const timeout = setTimeout(stop, 12000);
+    try {
+      const record = await discoverVoices(key, task.signal);
+      if (!active() || task.signal.aborted || !installCloudList(record)) return;
+      await chrome.storage.local.set({[CLOUD_CACHE]:record});
+    } finally {
+      clearTimeout(timeout);
+      dialog.removeEventListener('close', stop);
+    }
+  } else if (engine === 'elevenlabs') {
     const key = await secrets.get('elevenlabs').catch(() => '');
     if (key) sources.live.elevenlabs = await loadElevenLabsVoices(key);
   } else if (engine === 'openrouter') {
@@ -695,6 +721,7 @@ async function init() {
   setUpUpdateLine();
   today = new Date();
   settings = await getSettings();
+  if (deviceVoice(settings) === 'googlecloud') await restoreCloudList();
   isMac = (await chrome.runtime.getPlatformInfo().catch(() => ({}))).os === 'mac';
   $('#open-sidepanel').innerHTML = icon('sidepanel');
   $('#settings').innerHTML = icon('gear');
@@ -835,6 +862,11 @@ async function init() {
       sleepTimer = normalizeSleepTimer(changes[SLEEP_TIMER_KEY].newValue);
       renderSleepBar();
       return;
+    }
+    if (area === 'local' && changes[CLOUD_CACHE] && effectiveSettings().engine === 'googlecloud' &&
+        changes[CLOUD_CACHE].newValue?.at > catalogInfo().at && installCloudList(changes[CLOUD_CACHE].newValue)) {
+      renderVoice();
+      $('#voice-dialog').dispatchEvent(new Event('refresh'));
     }
     if (area !== 'local' || !changes.settings) return;
     settings = bringUpToDate(await getSettings(), today);

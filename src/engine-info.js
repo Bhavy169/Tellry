@@ -12,14 +12,15 @@ import { languageName } from './voice-catalog.js';
 import { IN_BROWSER_ENGINES } from './on-device.js';
 
 /** The engines, in the order the cards show them. */
-export const ENGINE_ORDER = ['openai', 'gemini', 'elevenlabs', 'openrouter', 'kokoro', 'phonon', 'piper', 'supertonic', 'kitten', 'localServer', 'system'];
+export const ENGINE_ORDER = ['openai', 'gemini', 'googlecloud', 'elevenlabs', 'openrouter', 'kokoro', 'phonon', 'piper', 'supertonic', 'kitten', 'localServer', 'system'];
 
-export const CLOUD_ENGINES = new Set(['openai', 'elevenlabs', 'gemini', 'openrouter']);
+export const CLOUD_ENGINES = new Set(['openai', 'elevenlabs', 'gemini', 'googlecloud', 'openrouter']);
 /** The voices that run in the browser and keep a model in memory (see model-idle.js). */
 export { IN_BROWSER_ENGINES };
 
 export const ENGINE_NAMES = {
   openai: 'OpenAI',
+  googlecloud: 'Google Cloud TTS',
   gemini: 'Google Gemini',
   elevenlabs: 'ElevenLabs',
   openrouter: 'OpenRouter',
@@ -168,6 +169,7 @@ export function engineFacts(engine, { models = {}, settings = {}, webGpu = false
   const piperVoices = Object.keys(models?.piper || {}).length;
   const kind = {
     openai: 'Cloud · needs an API key',
+    googlecloud: 'Cloud · Google Cloud project',
     gemini: 'Cloud · needs an API key',
     elevenlabs: 'Cloud · needs an API key',
     openrouter: 'Cloud · one key, many providers',

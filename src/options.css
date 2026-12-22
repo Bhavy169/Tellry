@@ -274,3 +274,14 @@ table.keys td:first-child { overflow-wrap: anywhere; }
   .card, .group, .key-mode, .key-panel, .key-lock { border: 1px solid CanvasText; }
   .card[aria-checked="true"], .key-mode:has(input:checked) { border: 2px solid Highlight; box-shadow: none; }
 }
+
+/* Google Cloud uses the same fields and controls as the other voice engines. */
+.gc-pair { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr)); gap:0 16px; }
+.gc-pair .field { min-width:0; }
+#gc-auth summary { cursor:pointer; font-weight:600; }
+#gc-auth { margin:12px 0; }
+#gc-audio { width:100%; margin-top:8px; }
+#gc-catalog { overflow-wrap:anywhere; }
+
+.gc-discovery { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:12px 0 16px; }
+#gc-source { margin:0; flex:1 1 240px; overflow-wrap:anywhere; }
