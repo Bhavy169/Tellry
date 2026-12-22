@@ -105,7 +105,7 @@ test('A guide with a broken link, picture or list of pages isn’t built', () =>
 });
 
 // Words in bold are the names of things on screen, so a button that's renamed in Tellry shows up here.
-const NOT_IN_TELLRY = ['Add to Chrome', 'Developer mode', 'Load unpacked', 'Pre-release', 'A scanned PDF', 'A picture on a page', 'Anything on screen', 'In a file', 'Through Chrome sync'];
+const NOT_IN_TELLRY = ['Add to Chrome', 'Customize Chrome', 'Appearance', 'Developer mode', 'Load unpacked', 'Pre-release', 'A scanned PDF', 'A picture on a page', 'Anything on screen', 'In a file', 'Through Chrome sync'];
 test('Every button and setting the guide names is in Tellry', () => {
   const even = (text) => text.replace(/\\?['’]/g, "'").replace(/\s+/g, ' ');
   const words = readdirSync('src').filter((name) => /\.(js|html)$/.test(name)).map((name) => {
