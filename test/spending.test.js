@@ -27,7 +27,7 @@ const priced = (r, prices = PRICES) => {
 // --- What each voice costs ---------------------------------------------------------------------------
 
 test('in-browser and system voices are free; a local server and voices without a price are unpriced, never free', () => {
-  for (const engine of ['kokoro', 'supertonic', 'piper', 'kitten', 'system']) assert.equal(costClass(engine, '', PRICES), 'free', engine);
+  for (const engine of ['kokoro', 'phonon', 'supertonic', 'piper', 'kitten', 'system']) assert.equal(costClass(engine, '', PRICES), 'free', engine);
   assert.equal(costClass('localServer', '', PRICES), 'unpriced');
   assert.equal(costClass('elevenlabs', 'eleven_flash_v2_5', PRICES), 'priced', 'by the characters sent');
   assert.equal(costClass('elevenlabs', 'eleven_turbo_v2_5', PRICES), 'unpriced', 'retired: no price in models.json');
@@ -196,7 +196,7 @@ test('a reached limit set to stop refuses paid voices only; warn never refuses',
     assert.equal(admit(reached, engine).allow, false, engine);
     assert.match(admit(reached, engine).message, /spending limit of \$5\.00 is reached/);
   }
-  for (const engine of ['kokoro', 'piper', 'kitten', 'supertonic', 'system']) assert.equal(admit(reached, engine).allow, true, engine);
+  for (const engine of ['kokoro', 'phonon', 'piper', 'kitten', 'supertonic', 'system']) assert.equal(admit(reached, engine).allow, true, engine);
   assert.equal(admit({ ...reached, whenReached: 'warn' }, 'openai').allow, true);
   assert.equal(admit({ ...reached, level: 'warning' }, 'openai').allow, true);
   assert.equal(admit(null, 'openai').allow, true, 'no limit');

@@ -72,12 +72,12 @@ test('it shows only while an in-browser voice is chosen', async () => {
   await wait();
   assert.equal($('#model-idle').hidden, true, 'not under a cloud voice');
   const shownFor = {};
-  for (const engine of ['kokoro', 'supertonic', 'piper', 'kitten', 'localServer', 'system', 'gemini']) {
+  for (const engine of ['kokoro', 'phonon', 'supertonic', 'piper', 'kitten', 'localServer', 'system', 'gemini']) {
     $(`.card[data-engine="${engine}"]`).click();
     await wait();
     shownFor[engine] = !$('#model-idle').hidden;
   }
-  assert.deepEqual(shownFor, { kokoro: true, supertonic: true, piper: true, kitten: true, localServer: false, system: false, gemini: false });
+  assert.deepEqual(shownFor, { kokoro: true, phonon: true, supertonic: true, piper: true, kitten: true, localServer: false, system: false, gemini: false });
 });
 
 test('a saved wait that isn\'t a choice stays shown and unchanged; one that isn\'t a wait shows the default', async () => {

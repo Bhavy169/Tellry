@@ -69,7 +69,7 @@ export const DEFAULT_PREVIEWS = {
   autoUnknown: false, // also local servers, whose cost Tellry can't know
 };
 
-const IN_BROWSER = new Set(['kokoro', 'supertonic', 'piper', 'kitten', 'system']);
+const IN_BROWSER = new Set(['kokoro', 'phonon', 'supertonic', 'piper', 'kitten', 'system']);
 const PAID = new Set(['openai', 'gemini', 'openrouter']);
 
 /** A sample recording's address that may be played: https only. */

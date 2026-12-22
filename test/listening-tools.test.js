@@ -63,7 +63,7 @@ test('comparison always resolves to the same English passage even with a differe
   const settings = { ...DEFAULT_SETTINGS, engine: 'openai', supertonic: { language: 'fr' } };
   for (const { target } of comparisonVoices()) {
     const resolved = targetSettings(settings, target);
-    assert.ok(['kokoro', 'supertonic'].includes(resolved.engine));
+    assert.ok(['kokoro', 'phonon', 'supertonic'].includes(resolved.engine));
     assert.equal(previewText(resolved), PREVIEW_TEXT);
   }
   const { window } = new JSDOM(readFileSync(new URL('../src/options.html', import.meta.url), 'utf8'));

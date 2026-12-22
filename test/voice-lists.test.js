@@ -22,6 +22,17 @@ test('every engine lists its voices, with the saved one always among them', () =
   assert.deepEqual(heart, { value: 'af_heart', label: 'Heart', detail: 'US English · female', group: 'US English' });
 });
 
+test('Phonon lists its voices by accent, and its characters apart', () => {
+  const choices = voiceChoices('phonon', fresh(), { models });
+  const named = (label) => choices.find((choice) => choice.label === label);
+  assert.deepEqual(named('Reuben'), { value: DEFAULT_SETTINGS.phonon.voice, label: 'Reuben', detail: 'UK English · male', group: 'UK English' });
+  assert.deepEqual([named('Grub the Ogre').detail, named('Grub the Ogre').group], ['Character voice', 'Characters']);
+  assert.deepEqual([...new Set(choices.map((choice) => choice.group))], ['US English', 'UK English', 'Characters']);
+  assert.deepEqual(describeVoice(fresh({ engine: 'phonon' }), { models }), {
+    engine: 'phonon', engineName: 'Phonon', name: 'Reuben', detail: 'Phonon · UK English · male · free, offline', cost: 'free', icon: 'chip',
+  });
+});
+
 test('a local server offers the names typed for it, then those it reports', () => {
   const settings = fresh({ localServer: { ...DEFAULT_SETTINGS.localServer, voices: 'af_bella, af_bella+af_sky', voice: 'af_bella' } });
   const choices = voiceChoices('localServer', settings, { live: { localServer: ['am_adam', 'af_bella'] } });

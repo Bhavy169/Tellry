@@ -242,7 +242,7 @@ test('a long selection offers ready-to-speak rows well ahead and a side-panel ju
 });
 
 test('table grouping stays local and respects a paragraph sleep timer', async t => {
-  for (const engine of ['kokoro', 'supertonic', 'piper']) {
+  for (const engine of ['kokoro', 'phonon', 'supertonic', 'piper']) {
     const ctx = await selectTable(t, { engine });
     assert.equal(ctx.speaks()[0].text, 'Build; Released; Changes', engine);
   }

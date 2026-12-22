@@ -1,4 +1,4 @@
-import { ENGINES, getSettings, KOKORO_VOICES, SUPERTONIC_VOICES } from './settings.js';
+import { ENGINES, getSettings, KOKORO_VOICES, PHONON_VOICES, SUPERTONIC_VOICES } from './settings.js';
 import { voiceTarget } from './voice-targets.js';
 import { MAX_RULE_TEXT, MAX_SPEECH_RULES } from './speech-rules.js';
 import { currentChoices, documentChoices, resolveDocumentSpeech } from './document-speech.js';
@@ -63,7 +63,7 @@ function fill(settings, choices) {
   }
   option(choices.voice);
   for (const engine of ['kitten', 'piper']) option(voiceTarget(settings, engine));
-  for (const [engine, voices] of Object.entries({ kokoro: KOKORO_VOICES, supertonic: SUPERTONIC_VOICES })) {
+  for (const [engine, voices] of Object.entries({ kokoro: KOKORO_VOICES, phonon: PHONON_VOICES, supertonic: SUPERTONIC_VOICES })) {
     for (const [voice, name] of Object.entries(voices)) {
       option(voiceTarget({ ...settings, [engine]: { ...settings[engine], voice } }, engine),
         ENGINES[engine].label + ' · ' + name);

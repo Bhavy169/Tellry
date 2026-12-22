@@ -1,12 +1,13 @@
-# Tellry 4.9.0 reviewer notes
+# Tellry 4.10.0 reviewer notes
 
 ## New in this version
 
 - No permissions were added. The manifest adds `cross_origin_embedder_policy` and `cross_origin_opener_policy`, which isolate Tellry's own pages so that on-device voices can use up to four CPU threads.
+- **Phonon** is a new English voice that runs in the browser. Choose it in **Settings → Voices** and read a page. It downloads 65 MB of model data from Hugging Face the first time, then works offline. No account is needed.
 - **Skip comments** is on in **Settings → Reading → Article content**. Read an article that has comments under it, and the reading ends before them. Turn the switch off and read it again to hear them.
 - In **Settings → Reading → Read-ahead and pauses**, add a pause between sentences. While a downloaded voice reads, the player shows how much audio is ready.
 - If Chrome's folder picker isn't available, **Make audiobook** produces one file with a **Save audiobook** button.
-- If the graphics card won't start, Kokoro and Supertonic use the CPU when **Device** is **Auto**. No setup is needed to review this.
+- If the graphics card won't start, Kokoro, Phonon and Supertonic use the CPU when **Device** is **Auto**. No setup is needed to review this.
 
 ## Local feature checks
 
@@ -61,7 +62,7 @@ Tellry reads text aloud. No account, API key or paid service is needed for the m
 ## How to verify the packaged code
 
 - The modern PDF.js bundles are readable in `pdf-extract.js`, `pdf-ocr.js` the shared `pdf/shared-*.js` module and `pdf/pdf.worker.mjs`. Open an image-only PDF and choose **Run offline OCR** to exercise the renderer and the packaged Tesseract worker in `ocr/`.
-- The extension includes the WebAssembly runtimes in `ort/` and `ocr/`. The extension policy allows WebAssembly so those local files can run. No speech provider supplies JavaScript or WebAssembly.
+- The extension includes the WebAssembly runtimes in `ort/`, `phonon/` and `ocr/`. The extension policy allows WebAssembly so those local files can run. No speech provider supplies JavaScript or WebAssembly.
 - For the first Kokoro read, inspect `local-worker.js` in DevTools. Model data comes from pinned Hugging Face revisions and is checked against the bundled file sizes and SHA-256 digests. The speech engine runs in the extension. With the same voice cached, disconnect from the network and play another sentence on the open page.
 - The permission to access arbitrary sites is optional. To check the scope, queue a page on a new host and inspect which site Chrome asks to allow.
 

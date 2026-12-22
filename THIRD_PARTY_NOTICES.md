@@ -22,6 +22,7 @@ MIT License allows its code to be combined this way). See
 |---|---|---|
 | [Transformers.js](https://github.com/huggingface/transformers.js) (`@huggingface/transformers`) | Running the Kokoro and Supertonic models | Apache-2.0 |
 | [kokoro-js](https://github.com/hexgrad/kokoro) (one change in the build: its rewrite of eSpeak's US "Kokoro" also matches the newer vowel, see `build.mjs`) | Kokoro text-to-speech | Apache-2.0 |
+| [phonon-tts](https://www.npmjs.com/package/phonon-tts) 0.10.0 by Gradium (`dist/phonon/`: its worker, WebGPU code and WebAssembly files, unchanged) | Phonon text-to-speech, on the graphics card and the CPU | MIT or Apache-2.0, at your choice (`dist/phonon/LICENSE-MIT` and `LICENSE-APACHE`). The WebAssembly is compiled from Rust crates under the MIT, Apache-2.0, Unicode-3.0 and zlib licences, listed with their texts in `dist/phonon/THIRD_PARTY_LICENSES.md` |
 | [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) (`onnxruntime-web`, including the WebAssembly files in `dist/ort/`) | Model inference | MIT |
 | [eSpeak NG](https://github.com/espeak-ng/espeak-ng), [Echogarden's build](https://github.com/echogarden-project/espeak-ng-emscripten) (`@echogarden/espeak-ng-emscripten` 0.3.5), compiled to JavaScript, in `dist/espeak/` (`espeak-ng.js`, `espeak-ng.data` with only the dictionaries Tellry uses, and the licence in `COPYING`) | Text-to-phoneme conversion for Kokoro, Piper and Kitten TTS (English through `src/espeak-phonemizer.js`, which the build puts in place of the `phonemizer` package kokoro-js imports; that package and the eSpeak NG compiled into it aren't in the build) | **GPL-3.0-or-later** (eSpeak NG; the npm package says GPL-3.0) |
 | Port of the Python [phonemizer](https://github.com/bootphon/phonemizer) 3.6.0's punctuation handling and eSpeak post-processing, in `src/phonemizer-port.js` (bundled into `dist/local-worker.js`) | Matching the phonemes Kitten TTS 2 was trained on | **GPL-3.0-or-later** (that file only) |
@@ -40,7 +41,7 @@ MIT License allows its code to be combined this way). See
 | [OpenDyslexic](https://opendyslexic.org/) (`@fontsource/opendyslexic`, regular and bold, Latin, in `dist/fonts/opendyslexic/`) | A typeface for the reader view | SIL Open Font License 1.1 (`dist/fonts/opendyslexic/OFL.txt`) |
 
 Licence texts for Tesseract.js and tesseract.js-core are copied to `dist/ocr/` at build time, PDF.js's
-to `dist/pdf/`, the Geist licence to `dist/fonts/`, and the Atkinson Hyperlegible and OpenDyslexic
+to `dist/pdf/`, phonon-tts's to `dist/phonon/`, the Geist licence to `dist/fonts/`, and the Atkinson Hyperlegible and OpenDyslexic
 licences to `dist/fonts/atkinson/` and `dist/fonts/opendyslexic/`.
 
 ### GPL components and their source
@@ -93,6 +94,7 @@ Their licences apply to your use of them.
 | Model | Licence |
 |---|---|
 | [Kokoro-82M](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) | Apache-2.0 |
+| [Phonon 31M English](https://huggingface.co/gradium/phonon-31m-en) and its [voices](https://huggingface.co/gradium/phonon-voices) (Gradium), at the commits pinned in `src/model-pins.json` | Apache-2.0 |
 | [Supertonic 2](https://huggingface.co/onnx-community/Supertonic-TTS-2-ONNX) (Supertone) | OpenRAIL; review its use restrictions before commercial use |
 | [Piper voices](https://huggingface.co/rhasspy/piper-voices) | Varies by voice; see each voice's model card |
 | [Kitten TTS Nano 0.8](https://huggingface.co/KittenML/kitten-tts-nano-0.8-int8) (KittenML) | Apache-2.0 |

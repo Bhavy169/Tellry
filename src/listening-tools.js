@@ -1,16 +1,16 @@
 import { CONSENT, STATS, changeStats, dayKey, librarySummary } from './daily-listening.js';
 import { libraryItems } from './library.js';
 import { listeningClock } from './listening.js';
-import { KOKORO_VOICES, SUPERTONIC_VOICES } from './settings.js';
+import { KOKORO_VOICES, PHONON_VOICES, SUPERTONIC_VOICES } from './settings.js';
 import { PREVIEW_TEXT } from './previews.js';
 
 // Only English in-browser previews. The player supplies the passage, so neither
 // user text nor a server target can enter a comparison request.
 export function comparisonVoices() {
-  return Object.entries({ kokoro: KOKORO_VOICES, supertonic: SUPERTONIC_VOICES })
-    .flatMap(([engine, voices]) => Object.entries(voices).map(([voice, label]) => ({
-      label: (engine === 'kokoro' ? 'Kokoro' : 'Supertonic') + ' · ' + label,
-      target: { engine, options: engine === 'kokoro' ? { voice } : { voice, language: 'en' } },
+  return Object.entries({ kokoro: ['Kokoro', KOKORO_VOICES], phonon: ['Phonon', PHONON_VOICES], supertonic: ['Supertonic', SUPERTONIC_VOICES] })
+    .flatMap(([engine, [name, voices]]) => Object.entries(voices).map(([voice, label]) => ({
+      label: name + ' · ' + label,
+      target: { engine, options: engine === 'supertonic' ? { voice, language: 'en' } : { voice } },
     })));
 }
 

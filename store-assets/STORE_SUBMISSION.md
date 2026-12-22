@@ -1,6 +1,6 @@
-# Tellry 4.9.0 — Chrome Web Store submission guide
+# Tellry 4.10.0 — Chrome Web Store submission guide
 
-Text for the next submission. 4.9.0 asks for no new permissions. Its manifest adds `cross_origin_embedder_policy` and `cross_origin_opener_policy`, which let on-device voices use more than one CPU thread. Check the final ZIP and dashboard declarations before submitting. The [reviewer notes](REVIEWER_NOTES.md) include a test that needs no account or paid service.
+Text for the next submission. 4.10.0 includes everything in 4.9.0, which was not submitted. Neither asks for new permissions. The manifest adds `cross_origin_embedder_policy` and `cross_origin_opener_policy`, which let on-device voices use more than one CPU thread. Check the final ZIP and dashboard declarations before submitting. The [reviewer notes](REVIEWER_NOTES.md) include a test that needs no account or paid service.
 
 ## Store listing
 
@@ -27,7 +27,7 @@ Open an article or a document in Reader view and adjust the font, spacing and li
 
 Choose how you listen
 
-The default voice runs in your browser. Once the model is cached, it can read offline. You don’t need a Tellry account. Downloaded voices prepare audio ahead of you, and you choose how far. You can also add pauses between sentences, paragraphs and table rows.
+The default voice runs in your browser. Once the model is cached, it can read offline. You don’t need a Tellry account. Phonon adds 42 more English voices that run in your browser, using your graphics card when it can. Downloaded voices prepare audio ahead of you, and you choose how far. You can also add pauses between sentences, paragraphs and table rows.
 
 You can also use a system voice, connect a cloud provider with your own API key, or choose a speech server. Online voices and servers receive the text they speak, including any messages or recognised text you ask them to read. Cloud providers may charge for speech. You can check estimated spending and set a monthly limit in settings.
 
@@ -86,7 +86,7 @@ Tellry reads web pages, selections and documents aloud. Highlighting, the transc
 
 **Remote code**
 
-We recommend **No**. The ZIP contains the executable code, including WebAssembly, ONNX Runtime and OCR. In-browser voices fetch model data from Hugging Face and verify it against the bundled SHA-256 pins. Store installs skip the unpacked build’s GitHub version check.
+We recommend **No**. The ZIP contains the executable code, including WebAssembly, ONNX Runtime, the Phonon speech engine and OCR. In-browser voices fetch model data from Hugging Face and verify it against the bundled SHA-256 pins. Store installs skip the unpacked build’s GitHub version check.
 
 **Data disclosure**
 
@@ -116,7 +116,7 @@ Saved titles, URLs, progress, collections, bookmarks and notes stay local. Reade
 
 Publishing a GitHub release does not upload or submit anything to the Chrome Web Store.
 
-1. Download `tellry-4.9.0.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/jayjay181818/Tellry/releases). Compare the ZIP’s SHA-256 and run `gh attestation verify tellry-4.9.0.zip --repo jayjay181818/Tellry --signer-workflow jayjay181818/Tellry/.github/workflows/release.yml --source-ref refs/tags/v4.9.0`. Use the verified ZIP unchanged.
+1. Download `tellry-4.10.0.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/jayjay181818/Tellry/releases). Compare the ZIP’s SHA-256 and run `gh attestation verify tellry-4.10.0.zip --repo jayjay181818/Tellry --signer-workflow jayjay181818/Tellry/.github/workflows/release.yml --source-ref refs/tags/v4.10.0`. Use the verified ZIP unchanged.
 2. Check that the [public privacy policy](https://jayjay181818.github.io/Tellry/privacy.html) reflects the package. Review the listing, screenshots, permission justifications, disclosures and certifications together.
 3. Upload the verified ZIP as a draft, include the [reviewer notes](REVIEWER_NOTES.md) and submit for review manually.
 

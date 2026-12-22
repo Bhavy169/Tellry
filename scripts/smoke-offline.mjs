@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { copyExtension, launchWithExtension, openSettings } from './smoke-kit.mjs';
 import { modelPacks } from '../src/model-downloads.js';
 import { CACHE_NAME, resolvePin } from '../src/model-integrity.js';
+import { IN_BROWSER_ENGINES } from '../src/on-device.js';
 import pins from '../src/model-pins.json' with { type: 'json' };
 
 const extension = copyExtension(process.argv[2] || 'dist', []);
@@ -40,7 +41,7 @@ try {
     if (!hold) return req.respond({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, body: models.get(req.url()) });
   });
   await page.click('#on-device-only');
-  await page.waitForFunction(() => document.querySelectorAll('.card[data-engine]:not([hidden])').length === 4);
+  await page.waitForFunction((count) => document.querySelectorAll('.card[data-engine]:not([hidden])').length === count, {}, IN_BROWSER_ENGINES.size);
   const read = () => page.evaluate(async () => (await chrome.storage.local.get('settings')).settings);
   assert.equal((await read()).engine, 'openai');
   assert.equal((await read()).onDeviceOnly, true);

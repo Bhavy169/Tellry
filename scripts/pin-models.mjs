@@ -13,8 +13,11 @@
 // To move to a newer upstream commit, change its revision here, run the script, and review the diff.
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { PHONON_FILES, PHONON_REPO, PHONON_VOICES_REPO, phononVoiceFile } from '../src/phonon.js';
+import { PHONON_VOICES } from '../src/settings.js';
 
 const HUB = 'https://huggingface.co';
+const phononVoiceFiles = Object.keys(PHONON_VOICES).map(phononVoiceFile);
 const piperVoices = Object.keys(JSON.parse(readFileSync(new URL('../src/models.json', import.meta.url), 'utf8')).piper);
 
 // "en_US-lessac-medium" → "en/en_US/lessac/medium/en_US-lessac-medium" (as local-worker.js builds it)
@@ -52,6 +55,20 @@ const REPOS = {
     revision: '84781d74e29ee25217551556398b42f80593a813',
     dirs: [''],
     want: (path) => ['kitten_tts_nano_v0_8.onnx', 'voices.npz'].includes(path),
+    absent: [],
+  },
+  // One 8-bit model for the graphics card and the CPU alike (see src/phonon.js).
+  [PHONON_REPO]: {
+    revision: '0a1604157a6c659480e779361a61f809451d0d49',
+    dirs: [''],
+    want: (path) => PHONON_FILES.includes(path),
+    absent: [],
+  },
+  // Its voices in every language are in one repository; Tellry offers the English ones.
+  [PHONON_VOICES_REPO]: {
+    revision: '48cc4f312168a83651a71485b58640f09ad4bc36',
+    dirs: ['voices'],
+    want: (path) => phononVoiceFiles.includes(path),
     absent: [],
   },
 };

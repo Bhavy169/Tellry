@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createVerifiedFetch, resolvePin, pinnedUrl, CACHE_NAME, LEGACY_CACHES } from '../src/model-integrity.js';
-import { KOKORO_VOICES, SUPERTONIC_VOICES, DEFAULT_SETTINGS } from '../src/settings.js';
+import { KOKORO_VOICES, PHONON_VOICES, SUPERTONIC_VOICES, DEFAULT_SETTINGS } from '../src/settings.js';
 import { KITTEN_REPO } from '../src/kitten.js';
+import { PHONON_FILES, PHONON_REPO, PHONON_VOICES_REPO, phononVoiceFile } from '../src/phonon.js';
 
 const PINS = JSON.parse(readFileSync(new URL('../src/model-pins.json', import.meta.url), 'utf8'));
 const MODELS = JSON.parse(readFileSync(new URL('../src/models.json', import.meta.url), 'utf8'));
@@ -243,6 +244,10 @@ test('every voice and model file Tellry can ask for is pinned', () => {
   const kokoro = 'onnx-community/Kokoro-82M-v1.0-ONNX';
   for (const path of ['config.json', 'tokenizer.json', 'tokenizer_config.json', 'onnx/model.onnx', 'onnx/model_quantized.onnx']) has(kokoro, path);
   for (const voice of Object.keys(KOKORO_VOICES)) has(kokoro, `voices/${voice}.bin`);
+
+  for (const path of PHONON_FILES) has(PHONON_REPO, path);
+  for (const voice of Object.keys(PHONON_VOICES)) has(PHONON_VOICES_REPO, phononVoiceFile(voice));
+  assert.equal(Object.keys(PINS.repos[PHONON_VOICES_REPO].files).length, Object.keys(PHONON_VOICES).length, 'and no other voice');
 
   const supertonic = 'onnx-community/Supertonic-TTS-2-ONNX';
   for (const path of ['config.json', 'tokenizer.json', 'tokenizer_config.json']) has(supertonic, path);

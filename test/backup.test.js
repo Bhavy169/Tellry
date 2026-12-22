@@ -290,7 +290,7 @@ test('every setting is decided: on the list, a saved server\'s (only if chosen),
   // backup voices, and per-site overrides (they may name a paid voice or a saved server).
   assert.deepEqual(preferencePaths('backup').filter((path) => !preferencePaths('sync').includes(path)).sort(), [
     'budget.monthlyLimit', 'budget.warnAt', 'budget.whenReached', 'engine', 'fallbackPrefs.askPaid', 'fallbacks', 'kitten.weights', 'kokoro.device',
-    'modelIdleMinutes', 'previews.autoPaid', 'previews.autoUnknown', 'readAheadMinutes', 'sentencePauseMs',
+    'modelIdleMinutes', 'phonon.device', 'previews.autoPaid', 'previews.autoUnknown', 'readAheadMinutes', 'sentencePauseMs',
     'siteOverrides', 'supertonic.device', 'system.voiceName',
   ]);
   // Every agreement to spend has its own test before a restore may loosen it.

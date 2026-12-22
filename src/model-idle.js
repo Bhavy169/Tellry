@@ -1,4 +1,4 @@
-// When an in-browser voice (Kokoro, Supertonic, Piper, Kitten) unloads its model to free memory:
+// When an in-browser voice (Kokoro, Phonon, Supertonic, Piper, Kitten) unloads its model to free memory:
 // settings.modelIdleMinutes, the minutes with nothing to read before the model is unloaded. 0 keeps it
 // loaded. The next sentence loads it again. Pure, so the settings page and the voice worker share
 // one set of choices and one check of a saved value.

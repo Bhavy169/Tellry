@@ -32,6 +32,7 @@ Web pages need to be open before you lose your connection. To keep a document, o
 | Voice | Download | Memory while reading |
 |---|---|---|
 | Kokoro | 92 MB, or 326 MB with a graphics card (WebGPU) | 700 to 1,050 MB |
+| Phonon | 65 MB, then 0.3 MB for each voice you use | 600 to 800 MB |
 | Supertonic | 263 MB | 800 to 950 MB |
 | Piper | 63 to 121 MB for each voice | About 800 MB |
 | Kitten TTS Nano 0.8 | 28 MB for all 8 voices | About 500 MB |

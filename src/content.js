@@ -12,7 +12,7 @@ import { languageReader, languageRules, sentenceLanguageHint } from './language-
 import { IN_BROWSER_ENGINES } from './on-device.js';
 import { aheadWindow } from './playback-settings.js';
 import { documentVoice, resolveDocumentSpeech } from './document-speech.js';
-import { getSettings, GEMINI_VOICES, KITTEN_VOICES, KOKORO_VOICES, OPENAI_VOICES, SUPERTONIC_VOICES } from './settings.js';
+import { getSettings, GEMINI_VOICES, KITTEN_VOICES, KOKORO_VOICES, OPENAI_VOICES, PHONON_VOICES, SUPERTONIC_VOICES } from './settings.js';
 import { voiceIdentity } from './voice-targets.js';
 import { createKindleReader, isKindleUrl, visualSentenceAt } from './kindle.js';
 import { selectScreenRegion, findTargetImage, visibleImageRect, waitTwoFrames } from './ocr-overlay.js';
@@ -2972,6 +2972,7 @@ const KNOWN_VOICES = {
   openai: OPENAI_VOICES,
   gemini: GEMINI_VOICES,
   kokoro: Object.keys(KOKORO_VOICES),
+  phonon: Object.keys(PHONON_VOICES),
   supertonic: Object.keys(SUPERTONIC_VOICES),
   kitten: Object.keys(KITTEN_VOICES),
   piper: Object.keys(MODELS.piper || {}),

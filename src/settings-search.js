@@ -1,6 +1,6 @@
 // Only index the public controls. A search must never expose saved addresses, keys or user text.
 const destinations = [
-  ['voices', 'Voice engine', 'model cloud local server openai gemini elevenlabs kokoro kitten piper supertonic', '#engine-heading'],
+  ['voices', 'Voice engine', 'model cloud local server openai gemini elevenlabs kokoro phonon kitten piper supertonic', '#engine-heading'],
   ['voices', 'On-device only', 'privacy local speech', '#on-device-only'],
   ['voices', 'Strict offline', 'prevent model downloads', '#strict-offline'],
   ['voices', 'Downloaded voices', 'offline storage remove cache packs troubleshoot diagnostics playback', '#voice-downloads'],

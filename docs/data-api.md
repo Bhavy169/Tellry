@@ -204,7 +204,7 @@ A clip given up on with nothing billed costs nothing.
 
 | `costClass(engine, model, prices, at)` | Voices | Counted as |
 |---|---|---|
-| `'free'` | Kokoro, Supertonic, Piper, Kitten, system voices | nothing |
+| `'free'` | Kokoro, Phonon, Supertonic, Piper, Kitten, system voices | nothing |
 | `'priced'` | OpenAI, Gemini and ElevenLabs models with a price in `models.json` | `micros` (and `estimatedPriceMs` when a per-minute price is marked `estimated`) |
 | `'unpriced'` | OpenRouter, a cloud model without a price | `unpricedMs`: never $0 |
 | `'unpriced'` | a local server: anyone's server, free or not | `unpricedMs`, listed apart as `servers` |
@@ -298,7 +298,7 @@ The one list of what may leave this computer. Preferences travel flat, as
 |---|---|---|---|
 | `rate` | number 0.5–3, to a tenth | yes | yes |
 | `skipIncompleteLast`, `autoScroll`, `autoTurnPages`, `earlyPageTurn` | boolean | yes | yes |
-| `openai.model`, `openai.voice`, `elevenlabs.model`, `elevenlabs.voiceId`, `gemini.model`, `gemini.voice`, `openrouter.model`, `openrouter.voice`, `kokoro.voice`, `supertonic.voice`, `piper.voice`, `kitten.voice` | one line, 1–200 characters | yes | yes |
+| `openai.model`, `openai.voice`, `elevenlabs.model`, `elevenlabs.voiceId`, `gemini.model`, `gemini.voice`, `openrouter.model`, `openrouter.voice`, `kokoro.voice`, `phonon.voice`, `supertonic.voice`, `piper.voice`, `kitten.voice` | one line, 1–200 characters | yes | yes |
 | `openai.instructions`, `openrouter.instructions` | text up to 4,096 characters | yes | yes, subject to the sync quota |
 | `supertonic.language` | one of `SUPERTONIC_LANGUAGES` | yes | yes |
 | `kitten.model` | `nano-0.8`, `kitten-2-nano` or `kitten-2-mini` | yes | yes |
@@ -311,7 +311,7 @@ The one list of what may leave this computer. Preferences travel flat, as
 | `fallbackPrefs.askPaid` | boolean | yes; turned off by a restore only with a yes | no: an agreement to spend |
 | `fallbacks` | up to three voices (`voice-targets.js normaliseTarget`), each option checked as that engine's own preference; a server named by a saved server's id, its model and voice as a saved server's | yes; one on a server only with the saved servers | no: it may name a saved server |
 | `engine` | a key of `ENGINES` | yes | no: depends on this computer's keys and access |
-| `kokoro.device`, `supertonic.device` | `auto`, `webgpu` or `wasm` | yes | no: hardware |
+| `kokoro.device`, `phonon.device`, `supertonic.device` | `auto`, `webgpu` or `wasm` | yes | no: hardware |
 | `modelIdleMinutes` | whole minutes, 0–240 | yes | no: this computer's memory |
 | `system.voiceName` | text up to 200 characters | yes | no: the system's voices |
 | `budget.monthlyLimit`, `budget.warnAt`, `budget.whenReached` | as in spending.js (`whenReached`: `warn`, `stop` or `fallback`) | yes; loosened by a restore only with a yes | no: usage is per computer |

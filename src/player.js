@@ -7,7 +7,7 @@
 //
 // The reading itself is content.js's: `h` gives the state and the actions (see createPlayer).
 
-import { ENGINES, KITTEN2_MODEL_IDS, KITTEN_MODEL_NAMES, KITTEN_VOICES, KOKORO_VOICES, SUPERTONIC_VOICES } from './settings.js';
+import { ENGINES, KITTEN2_MODEL_IDS, KITTEN_MODEL_NAMES, KITTEN_VOICES, KOKORO_VOICES, PHONON_VOICES, SUPERTONIC_VOICES } from './settings.js';
 import { levelsAt } from './levels.js';
 import { listeningClock } from './listening.js';
 import { accentCss } from './accent-colours.js';
@@ -19,7 +19,7 @@ import { SLEEP_PRESETS, formatSleepTimer, formatSleepTimerBadge } from './sleep-
 
 const ENGINE_NAMES = {
   openai: 'OpenAI', elevenlabs: 'ElevenLabs', gemini: 'Gemini', openrouter: 'OpenRouter', kokoro: 'Kokoro',
-  supertonic: 'Supertonic', piper: 'Piper', kitten: 'Kitten TTS', localServer: 'your server', system: 'the system voice',
+  phonon: 'Phonon', supertonic: 'Supertonic', piper: 'Piper', kitten: 'Kitten TTS', localServer: 'your server', system: 'the system voice',
 };
 
 // Problems whose message is Tellry's own explanation, shown as the card's text. For the others the
@@ -47,12 +47,13 @@ export function voiceLabel(settings) {
   // Kitten TTS 2 by its model ("Kitten TTS 2 Mini · Yuki"); Nano 0.8 as before ("Kitten TTS · Jasper").
   const kitten2 = engine === 'kitten' && KITTEN2_MODEL_IDS.includes(settings.kitten?.model);
   const name = kitten2 ? KITTEN_MODEL_NAMES[settings.kitten.model]
-    : { openai: 'OpenAI', elevenlabs: 'ElevenLabs', gemini: 'Gemini', openrouter: 'OpenRouter', kokoro: 'Kokoro', supertonic: 'Supertonic', piper: 'Piper', kitten: 'Kitten TTS', localServer: 'Local server', system: 'System voice' }[engine] || engine;
+    : { openai: 'OpenAI', elevenlabs: 'ElevenLabs', gemini: 'Gemini', openrouter: 'OpenRouter', kokoro: 'Kokoro', phonon: 'Phonon', supertonic: 'Supertonic', piper: 'Piper', kitten: 'Kitten TTS', localServer: 'Local server', system: 'System voice' }[engine] || engine;
   const voice = {
     openai: settings.openai?.voice,
     gemini: settings.gemini?.voice,
     openrouter: settings.openrouter?.voice,
     kokoro: KOKORO_VOICES[settings.kokoro?.voice]?.replace(/ \(.*\)$/, ''),
+    phonon: PHONON_VOICES[settings.phonon?.voice]?.replace(/ \(.*\)$/, ''),
     supertonic: SUPERTONIC_VOICES[settings.supertonic?.voice],
     piper: settings.piper?.voice?.split('-').slice(1, -1).join(' ').replace(/_/g, ' '),
     // Kitten TTS 2's voice keys are their names in lower case; its catalog stays out of the page.

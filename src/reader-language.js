@@ -25,6 +25,7 @@ export function matchingPack(settings, ready, gpu, lang) {
     if (pack.engine === 'piper') return name.split('_')[0] === lang;
     if (pack.engine === 'kitten') return (variant || 'en') === lang;
     if (pack.engine === 'supertonic') return Object.hasOwn(SUPERTONIC_LANGUAGES, lang);
+    if (pack.engine === 'phonon') return lang === 'en';
     return pack.engine === 'kokoro' && lang === 'en' && (gpu || name !== 'webgpu');
   }
   if (matches(current)) {
@@ -48,7 +49,7 @@ export function languageOffer(panel, say) {
     try {
       const [settings, ready] = await Promise.all([getSettings(), readyPackIds()]);
       if (request !== version || !ready.size) return;
-      const gpu = [...ready].some(id => id.startsWith('kokoro:webgpu:') || id.startsWith('supertonic:')) && await hasWebGpu();
+      const gpu = [...ready].some(id => /^(?:kokoro:webgpu|phonon|supertonic):/.test(id)) && await hasWebGpu();
       const pack = matchingPack(settings, ready, gpu, lang);
       if (request !== version || !pack) return;
       const language = new Intl.DisplayNames(['en'], { type: 'language' }).of(lang);

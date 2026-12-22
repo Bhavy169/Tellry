@@ -58,6 +58,7 @@ body:
       description: The engine chosen under Settings → Voices.
       options:
         - Kokoro (in the browser)
+        - Phonon (in the browser)
         - Supertonic (in the browser)
         - Piper (in the browser)
         - Kitten TTS (in the browser)

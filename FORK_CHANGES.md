@@ -174,7 +174,7 @@ ElevenLabs lists both v4 model IDs for Text to Speech in its [November 23 releas
 ElevenLabs bills by character. Its published approximations are about $0.08 per minute for v4
 and $0.04 per minute for v4 Turbo. [ElevenLabs speech models and pricing](https://elevenlabs.io/text-to-speech-api)
 
-The four in-browser engines use a file manifest with pinned upstream revisions, byte sizes and
+The five in-browser engines use a file manifest with pinned upstream revisions, byte sizes and
 SHA-256 checksums. An idle worker releases the loaded model while preserving the download cache.
 Cloud and saved-server credentials have their own encrypted or session-only storage. During an
 upgrade, Tellry migrates existing credentials and continues to use the selected engine and voice.

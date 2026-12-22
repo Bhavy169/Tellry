@@ -13,7 +13,7 @@ const SLOW = 750;
 // An export holds at most this much text: about 37 hours of speech.
 export const MAX_EXPORT_CHARS = 2_000_000;
 
-const IN_BROWSER = new Set(['kokoro', 'supertonic', 'piper', 'kitten']);
+const IN_BROWSER = new Set(['kokoro', 'phonon', 'supertonic', 'piper', 'kitten']);
 const PER_MINUTE = new Set(['openai', 'gemini']); // priced per minute in models.json "cost"
 
 /**

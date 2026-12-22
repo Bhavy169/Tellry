@@ -16,7 +16,7 @@
 //   sampleUrl?, serverTerms? (the displayed endpoint and tier, never part of the saved target), target
 // }
 
-import { DEFAULT_SETTINGS, ENGINES, GEMINI_VOICES, KITTEN_MODEL_NAMES, KITTEN_VOICES, KOKORO_VOICES, SUPERTONIC_VOICES, openaiVoicesFor, isRealtimeModel } from './settings.js';
+import { DEFAULT_SETTINGS, ENGINES, GEMINI_VOICES, KITTEN_MODEL_NAMES, KITTEN_VOICES, KOKORO_VOICES, PHONON_VOICES, SUPERTONIC_VOICES, openaiVoicesFor, isRealtimeModel } from './settings.js';
 import { isKitten2, kitten2Files, kitten2Languages, kitten2VoiceDescription, kitten2Voices } from './kitten2.js';
 import { normaliseTarget, voiceTarget } from './voice-targets.js';
 import { PREVIEW_TEXT, previewTier, previewEstimate, safeSampleUrl } from './previews.js';
@@ -27,11 +27,11 @@ import { profileLabel, hostName, serverCost, serverEndpoint } from './local-prof
 // The setting that holds each engine's voice.
 export const VOICE_FIELD = {
   openai: 'voice', elevenlabs: 'voiceId', gemini: 'voice', openrouter: 'voice', kokoro: 'voice',
-  supertonic: 'voice', piper: 'voice', kitten: 'voice', localServer: 'voice', system: 'voiceName',
+  phonon: 'voice', supertonic: 'voice', piper: 'voice', kitten: 'voice', localServer: 'voice', system: 'voiceName',
 };
 export const CATALOG_ENGINES = Object.keys(VOICE_FIELD);
-const IN_BROWSER = new Set(['kokoro', 'supertonic', 'piper', 'kitten']);
-const SHORT = { openai: 'OpenAI', elevenlabs: 'ElevenLabs', gemini: 'Google Gemini', openrouter: 'OpenRouter', kokoro: 'Kokoro', supertonic: 'Supertonic', piper: 'Piper', kitten: 'Kitten TTS', localServer: 'Your server', system: 'System voices' };
+const IN_BROWSER = new Set(['kokoro', 'phonon', 'supertonic', 'piper', 'kitten']);
+const SHORT = { openai: 'OpenAI', elevenlabs: 'ElevenLabs', gemini: 'Google Gemini', openrouter: 'OpenRouter', kokoro: 'Kokoro', phonon: 'Phonon', supertonic: 'Supertonic', piper: 'Piper', kitten: 'Kitten TTS', localServer: 'Your server', system: 'System voices' };
 export const engineName = (engine) => SHORT[engine] || ENGINES[engine]?.label || engine;
 
 // Sorted keys, so a target given in any order has one key.
@@ -144,7 +144,7 @@ function previewNote(engine, tier, settings, costs, today, download, sampleUrl) 
 
 function downloadMB(engine, settings, local, voice) {
   const device = settings?.[engine]?.device === 'webgpu' ? 'webgpu' : 'wasm';
-  if (engine === 'kokoro' || engine === 'supertonic') return local?.[engine]?.[device]?.downloadMB || 0;
+  if (['kokoro', 'phonon', 'supertonic'].includes(engine)) return local?.[engine]?.[device]?.downloadMB || 0;
   if (engine === 'piper') return local?.piper?.[voice]?.downloadMB || 0;
   if (engine === 'kitten') {
     const model = settings?.kitten?.model;
@@ -162,6 +162,12 @@ function downloadMB(engine, settings, local, voice) {
 }
 
 // --- The voices of each engine -----------------------------------------------------------------
+
+// "Heart (US F)" → Heart, US English, female. A character's label has no accent or gender: "Azgorath (character)".
+const englishVoices = (voices) => Object.entries(voices).map(([voice, label]) => {
+  const [, name, region = '', sex = ''] = /^(.*) \((?:(US|UK) ([FM])|character)\)$/.exec(label) || [null, label];
+  return { voice, name, details: join(spoken(region, 'English'), gender(sex), !region && 'character voice'), language: 'English', accent: region, gender: gender(sex) };
+});
 
 // Each returns [{ voice, name, details?, language?, accent?, gender?, group?, sampleUrl?, target? }].
 const ENGINE_VOICES = {
@@ -220,12 +226,8 @@ const ENGINE_VOICES = {
     const voices = Array.isArray(listed) && listed.length ? listed.map(String) : [settings?.openrouter?.voice].filter(Boolean);
     return voices.map((voice) => ({ voice, name: voice, details: lists.openrouter?.[model]?.name || model }));
   },
-  kokoro() {
-    return Object.entries(KOKORO_VOICES).map(([voice, label]) => {
-      const [, name, region, sex] = /^(.*) \((US|UK) ([FM])\)$/.exec(label) || [null, label, '', ''];
-      return { voice, name, details: join(spoken(region, 'English'), gender(sex)), language: 'English', accent: region, gender: gender(sex) };
-    });
-  },
+  kokoro: () => englishVoices(KOKORO_VOICES),
+  phonon: () => englishVoices(PHONON_VOICES),
   supertonic(settings) {
     return Object.entries(SUPERTONIC_VOICES).map(([voice, label]) => ({
       voice, name: label, details: 'Reads in the language chosen for Supertonic', gender: gender(label.split(' ')[0]),

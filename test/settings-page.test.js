@@ -133,6 +133,7 @@ test('the arrow keys only look through the cards; Space or Enter chooses one', a
   page.press('ArrowDown');
   page.press('ArrowDown');
   page.press('ArrowDown');
+  page.press('ArrowDown');
   assert.equal(page.document.activeElement, card(page, 'piper'));
   page.press(' ');
   await wait();
@@ -227,12 +228,12 @@ test('the wait before an in-browser voice unloads its model shows only for those
   assert.equal(page.$('#model-idle').hidden, true, 'not under a cloud voice');
   assert.equal(page.$('#model-idle').closest('#section-keys'), null, 'kept apart from the API key controls');
   const shownFor = {};
-  for (const engine of ['kokoro', 'supertonic', 'piper', 'kitten', 'localServer', 'system', 'gemini']) {
+  for (const engine of ['kokoro', 'phonon', 'supertonic', 'piper', 'kitten', 'localServer', 'system', 'gemini']) {
     card(page, engine).click();
     await wait();
     shownFor[engine] = !page.$('#model-idle').hidden;
   }
-  assert.deepEqual(shownFor, { kokoro: true, supertonic: true, piper: true, kitten: true, localServer: false, system: false, gemini: false });
+  assert.deepEqual(shownFor, { kokoro: true, phonon: true, supertonic: true, piper: true, kitten: true, localServer: false, system: false, gemini: false });
 });
 
 // --- API keys ---
