@@ -1,6 +1,6 @@
 # Change how it looks
 
-Choose how the page looks while Tellry reads it. Everything here is in **Settings → Display**, with a preview at the top.
+Choose how the page looks while Tellry reads it. Most of this is in **Settings → Display**, with a preview at the top.
 
 ![Highlight colours for the sentence, its paragraph and the word, with switches to fade the rest of the page and show a reading ruler](images/highlight.webp "Changes show up straight away, even while Tellry is reading.")
 
