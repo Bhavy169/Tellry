@@ -10,7 +10,7 @@ const port = Number(process.env.PORT) || 8000;
 const types = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json',
-  '.jpg': 'image/jpeg', '.mp4': 'video/mp4', '.vtt': 'text/vtt; charset=utf-8',
+  '.jpg': 'image/jpeg', '.webp': 'image/webp', '.mp4': 'video/mp4', '.vtt': 'text/vtt; charset=utf-8',
 };
 
 const build = () => execFileSync(process.execPath, ['scripts/build-site.mjs'], { stdio: 'inherit' });
@@ -32,7 +32,14 @@ createServer((req, res) => {
   // Stay inside site-dist/ whatever the URL says.
   const path = normalize(decodeURIComponent(new URL(req.url, 'http://localhost').pathname)).replace(/^(\.\.[/\\])+/, '');
   let file = join(root, path);
-  if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
+  if (existsSync(file) && statSync(file).isDirectory()) {
+    // As GitHub Pages does, so links relative to a folder work.
+    if (!path.endsWith('/') && !path.endsWith('\\')) {
+      res.writeHead(301, { location: `${path.replaceAll('\\', '/')}/` });
+      return res.end();
+    }
+    file = join(file, 'index.html');
+  }
   if (!existsSync(file)) {
     res.writeHead(404, { 'content-type': 'text/plain' });
     return res.end('Not found');
