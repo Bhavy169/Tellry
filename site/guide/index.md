@@ -11,7 +11,7 @@ Tellry reads web pages, documents and books aloud and highlights each sentence a
 
 ![Tellry's popup with a Read this page button, a Start from button, document buttons, the queue, the voice, the speed and a sleep timer](images/popup.webp "The popup. The first time, it also asks whether to remember where you stop.")
 
-![An article being read: the current sentence is highlighted in yellow and a small player sits at the bottom of the page](images/player.webp "The page while Tellry reads it. The “ready” time in the player is new in 4.9.")
+![An article being read: the current sentence is highlighted in yellow and a small player sits at the bottom of the page](images/player.webp "The page while Tellry reads it. The “ready” time is how much audio is waiting after the current clip.")
 
 The default voice, Kokoro, is free and runs on your own computer. You don't need an account or a key.
 

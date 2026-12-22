@@ -22,6 +22,12 @@ Kindle and Google Docs only show the sentence highlight.
 
 Drag the handle on the left of the player, or click it to choose the bottom centre or a corner. Tellry remembers the place for each site. Double-click the handle to put it back.
 
+## Use dark mode
+
+Tellry follows your browser's light or dark mode, so there's nothing to turn on in Tellry. In Chrome, open a new tab, choose **Customize Chrome** and pick **Dark** under **Appearance**. **Device** follows your computer instead.
+
+Reader view can stay dark whatever your browser uses. Open **Text** at the top and set **Background** to **Dark**.
+
 ## Change Tellry's colour
 
 **Theme colour** changes Tellry's buttons, player and toolbar icon. Your highlight colours stay as they are.
