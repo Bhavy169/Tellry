@@ -25,7 +25,12 @@ function page(url, body, head = '') {
 }
 
 const clean = (s) => s.replace(/\s+/g, ' ').trim();
-const blockTexts = (window) => automaticText(window.document, window.location).blocks.map((b) => clean(b.text));
+const blockTexts = (window) => {
+  const read = (settings) => automaticText(window.document, window.location, null, settings).blocks.map((b) => clean(b.text));
+  // Skip comments has no say on any of these pages: their rules decide, or they have no comments.
+  assert.deepEqual(read({ skipComments: true }), read({ skipComments: false }));
+  return read();
+};
 const readSentences = (window, opts = {}) => {
   const scope = automaticText(window.document, window.location);
   return sentencesOf(scope.blocks, { lang: 'en', skipIncompleteLast: false, ...scope.options, ...opts });

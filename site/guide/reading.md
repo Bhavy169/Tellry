@@ -56,6 +56,6 @@ Turn on **Remember where I stopped** in **Settings → Reading**. Tellry then ke
 
 ## What Tellry leaves out
 
-Tellry aims to read what you came for, so it leaves out menus, buttons and hidden text. *New in 4.9* It also skips the text inside closed sections, such as an answer you haven't opened. Open the section first if you want to hear it.
+Tellry aims to read what you came for, so it leaves out menus, buttons and hidden text. *New in 4.9* It also skips the text inside closed sections, such as an answer you haven't opened. Open the section first if you want to hear it. Comments under an article are skipped too, and you can [turn that off](sound.md#choose-whats-read-in-an-article).
 
 If Tellry picks the wrong part of a page, select the text you want and choose **Read selection aloud**. Then [tell us which page it was](problems.md#report-a-problem).

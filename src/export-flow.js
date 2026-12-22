@@ -205,7 +205,7 @@ export function createExportHandler({
       case 'export-quote': {
         // Reading the page can take a while; only keeping the quote waits its turn.
         let settings = await getSettings();
-        let clips, plan, identity, preview;
+        let clips, plan, identity, preview, comments;
         const chapters = [];
         if (Object.hasOwn(msg, 'remainderOf')) {
           if (typeof msg.remainderOf !== 'string' || !msg.remainderOf || msg.remainderOf.length > 128) {
@@ -221,7 +221,9 @@ export function createExportHandler({
         } else {
           // Give the reader's rules the full context, then group and price only what will be
           // spoken. Start and remainder quotes already have these clips, so never reapply rules.
-          const source = await sentencesFrom(msg);
+          const read = await sentencesFrom(msg);
+          const source = Array.isArray(read) ? read : read.sentences;
+          if (read.comments) comments = { characters: read.comments.characters, skipped: read.comments.skipped };
           let original = source;
           original.forEach((sentence, index) => {
             if (typeof sentence?.chapterTitle === 'string' && sentence.chapterTitle.trim()) {
@@ -300,7 +302,7 @@ export function createExportHandler({
             if (msg.track && tracks.length) identity = await describe(tracks[0]);
             const quote = priced(settings, clips.map(c => c.text), table);
             const book = msg.batch ? { batch: true } : identity?.progress ? { progress: identity.progress, ...(msg.aac && { aac: true }) } : {};
-            return { quote: await serially(() => offer(quote, clips, book)), chapters, plan, identity, ...(preview && { preview }) };
+            return { quote: await serially(() => offer(quote, clips, book)), chapters, plan, identity, ...(preview && { preview }), ...(comments && { comments }) };
           }
           const spoken = sentences.slice(start, end).map(({ blockIndex }, i) => ({
             text: applySpeechRulesToChunk(sentences, start + i, start + i, settings.speechRules), blockIndex,
@@ -308,7 +310,7 @@ export function createExportHandler({
           clips = readingClips(spoken, chunkLimits(settings)).map(({ text, newBlock }) => ({ text, newBlock }));
         }
         const quote = priced(settings, clips.map((clip) => clip.text), await priceTable());
-        return { quote: await serially(() => offer(quote, clips)), ...(preview && { preview }), ...(chapters.length > 1 && { chapters }) };
+        return { quote: await serially(() => offer(quote, clips)), ...(preview && { preview }), ...(comments && { comments }), ...(chapters.length > 1 && { chapters }) };
       }
       case 'export-start': {
         const id = msg.quoteId;

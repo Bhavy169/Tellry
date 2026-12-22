@@ -173,7 +173,8 @@ async function writeChapters({ folder, metadata, plan, source, client, signal, r
     check();
     const { quote, identity, message } = await client.quote({
       tabId: source.tabId, track: true, multilingual: source.multilingual,
-      ...(source.edits && { edits: source.edits }), ...(metadata.aac && { aac: true }),
+      ...(source.edits && { edits: source.edits }), ...(typeof source.skipComments === 'boolean' && { skipComments: source.skipComments }),
+      ...(metadata.aac && { aac: true }),
       ...(source.hasChapters && { chapter: { index: track.index, title: track.title } }),
     });
     if (!quote?.supported || identity?.fingerprint !== track.fingerprint || identity.terms !== track.terms ||

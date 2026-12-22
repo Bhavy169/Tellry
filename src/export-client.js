@@ -110,6 +110,7 @@ export function createMessageExportClient({ runtime = globalThis.chrome?.runtime
       if (Number.isInteger(message.tabId)) {
         if (preview && !source.track) message.preview = true;
         if (source.edits?.length) message.edits = source.edits;
+        if (typeof source.skipComments === 'boolean') message.skipComments = source.skipComments;
         if (source.track && source.aac) message.aac = true;
       }
       if (source.multilingual) message.multilingual = true;
@@ -118,6 +119,7 @@ export function createMessageExportClient({ runtime = globalThis.chrome?.runtime
       const reply = await ask(send, message);
       if (reply.quote) return { quote: pageQuote(reply.quote, source.remainderOf ?? null),
         ...(reply.chapters && { chapters: reply.chapters }), ...(reply.preview && { preview: reply.preview }),
+        ...(reply.comments && { comments: reply.comments }),
         ...(reply.plan && { plan: reply.plan }), ...(reply.identity && { identity: reply.identity }) };
       if (QUOTE_CODES.has(reply.code)) return { code: reply.code, message: reply.error ?? null };
       return failed(reply.error ? { message: reply.error } : null);

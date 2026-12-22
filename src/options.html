@@ -324,6 +324,8 @@
           <h3>Article content</h3>
           <label class="switch-row">Say row and column headings with table values <input type="checkbox" role="switch" data-key="tableLabels"></label>
           <label class="switch-row">Skip footnotes and references <input type="checkbox" role="switch" data-key="skipNotes"></label>
+          <label class="switch-row">Skip comments <input type="checkbox" role="switch" data-key="skipComments" aria-describedby="skip-comments-note"></label>
+          <p class="note" id="skip-comments-note">Leaves out the comments under an article when the page marks them clearly. You can change this for one file in Save as audio. Discussion sites such as Reddit are still read in full, and you can always select a comment to hear it.</p>
           <label class="switch-row">Skip repeated headings <input type="checkbox" role="switch" data-key="skipRepeatedHeaders"></label>
           <label class="switch-row">Read code blocks <input type="checkbox" role="switch" data-key="readCodeBlocks"></label>
           <label class="switch-row">Read mathematical expressions as text <input type="checkbox" role="switch" data-key="readMath"></label>
@@ -479,6 +481,10 @@
             <label id="export-scope" hidden>Save
               <select id="export-chapter" data-native></select>
             </label>
+            <div id="export-comments-row" hidden>
+              <label><input type="checkbox" id="export-comments" aria-describedby="export-comments-note"> Leave out comments</label>
+              <p class="note" id="export-comments-note"></p>
+            </div>
             <div id="export-editor" hidden>
               <button type="button" id="export-edit" class="link-button" aria-controls="edit-panel" aria-expanded="false">Preview and edit text</button>
               <div id="edit-panel" hidden>

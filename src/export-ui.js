@@ -222,6 +222,7 @@ export async function setUpExport({
   const scope = $('#export-scope');
   const picker = $('#export-chapter');
   let chapters = [];
+  let comments = null; // the page's, when it has some: { characters, skipped }
   let folder, book, plan, review, metadata;
   let reviewing = 0;
   let books = []; // finished audiobooks waiting to be saved: [{ id, name, file, expires }]
@@ -307,6 +308,7 @@ export async function setUpExport({
     review = metadata = plan = null;
     $('#book-retry').checked = false;
     chapters = [];
+    comments = null;
     picker.replaceChildren();
     quote = null;
     phase = 'idle';
@@ -377,6 +379,7 @@ export async function setUpExport({
     }
     if (reply.code !== 'private-export') source = { ...src, title: src.title || title };
     chapters = reply.chapters ?? [];
+    comments = reply.comments ?? null;
     preview = reply.code === 'private-export' ? null : reply.preview ?? reviewed;
     editor.load(preview, source);
     plan = reply.plan;
@@ -901,6 +904,15 @@ export async function setUpExport({
     $('#export-name').textContent = quoteName();
     const waiting = phase === 'quoting';
     scope.hidden = editor.open || waiting || !quote || chapters.length < 2 || !!source.batch;
+    // For the whole page: a chapter is chosen from the text as it is.
+    $('#export-comments-row').hidden = editor.open || waiting || !quote || !comments || !!source.chapter;
+    if (comments) {
+      const amount = `${Number(comments.characters.toPrecision(2)).toLocaleString('en')} characters`;
+      $('#export-comments').checked = comments.skipped;
+      $('#export-comments-note').textContent = comments.skipped
+        ? `This page has about ${amount} of comments. They won’t be in the file.` : `The file includes about ${amount} of comments.`;
+    }
+    $('#export-comments').disabled = phase !== 'quoted' || editor.open;
     $('#book-options').hidden = editor.open || waiting || !Number.isInteger(source.tabId);
     $('#export-editor').hidden = !editor.available || phase === 'starting';
     $('#edit-reset').hidden = !source.edits?.length || phase === 'starting' || editor.open;
@@ -1042,6 +1054,17 @@ export async function setUpExport({
     const chapter = chapters.find(item => String(item.index) === picker.value);
     await requestQuote({ ...source, chapter });
     if (!scope.hidden) picker.focus();
+  });
+  // For this file only. The text changes, so edits made to it are gone: asked about first.
+  $('#export-comments').addEventListener('change', async (event) => {
+    if (phase !== 'quoted' || !source) return;
+    if (!editor.confirmDiscard()) {
+      render();
+      return;
+    }
+    report('');
+    await requestQuote({ ...source, edits: [], skipComments: event.target.checked });
+    if (!$('#export-comments-row').hidden) $('#export-comments').focus();
   });
   $('#export-agree').addEventListener('change', (event) => {
     agreed = event.target.checked;

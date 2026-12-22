@@ -190,6 +190,7 @@ export const PREFERENCES = Object.freeze({
   rowPauseMs: { check: oneOf(PAUSE_MS), sync: true },
   tableLabels: { check: bool(), sync: true },
   skipNotes: { check: bool(), sync: true },
+  skipComments: { check: bool(), sync: true },
   skipRepeatedHeaders: { check: bool(), sync: true },
   readCodeBlocks: { check: bool(), sync: true },
   readMath: { check: bool(), sync: true },
