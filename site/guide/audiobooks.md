@@ -24,9 +24,9 @@ If your browser can't make the usual sound for an M4B (AAC), Tellry offers MP3 s
 
 ## If you can't choose a folder
 
-*New in 4.9* Some browsers don't let Tellry save into a folder. Brave turns this off by default. Tellry then makes one file: a ZIP of the MP3s, or the M4B. When it's ready, press **Save audiobook** under **Files**. It waits there for seven days, even if you restart the browser. A ZIP holds about 140 hours of audio, so choose M4B for anything longer.
+Some browsers don't let Tellry save into a folder. Brave turns this off by default. Tellry then makes one file: a ZIP of the MP3s, or the M4B. When it's ready, press **Save audiobook** under **Files**. It waits there for seven days, even if you restart the browser. A ZIP holds about 140 hours of audio, so choose M4B for anything longer.
 
-In 4.8, choose **One MP3** in those browsers, or use Chrome or Edge for the book.
+Before version 4.9, choose **One MP3** in those browsers, or use Chrome or Edge for the book.
 
 ## Carry on after a stop
 

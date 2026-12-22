@@ -14,7 +14,7 @@ The player sits at the bottom of the page. From left to right it has:
 - the voice, which you can click to change
 - the sleep timer, choose where to start, settings, minimise and close
 
-The bar underneath stands for the page's paragraphs. Click one to jump there. *New in 4.9* The player also shows how much audio is ready after the current clip.
+The bar underneath stands for the page's paragraphs. Click one to jump there. The player also shows how much audio is ready after the current clip.
 
 Closing the player stops the reading.
 
@@ -56,6 +56,6 @@ Turn on **Remember where I stopped** in **Settings → Reading**. Tellry then ke
 
 ## What Tellry leaves out
 
-Tellry aims to read what you came for, so it leaves out menus, buttons and hidden text. *New in 4.9* It also skips the text inside closed sections, such as an answer you haven't opened. Open the section first if you want to hear it. Comments under an article are skipped too, and you can [turn that off](sound.md#choose-whats-read-in-an-article).
+Tellry aims to read what you came for, so it leaves out menus, buttons and hidden text. It also skips the text inside closed sections, such as an answer you haven't opened. Open the section first if you want to hear it. Comments under an article are skipped too, and you can [turn that off](sound.md#choose-whats-read-in-an-article).
 
 If Tellry picks the wrong part of a page, select the text you want and choose **Read selection aloud**. Then [tell us which page it was](problems.md#report-a-problem).

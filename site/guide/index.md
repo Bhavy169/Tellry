@@ -34,4 +34,4 @@ Press <kbd>/</kbd> to search the guide.
 
 ## Which version this describes
 
-This guide describes Tellry 4.8. Features marked *New in 4.9* aren't released yet. To see your version, open **Settings → Shortcuts & help** and look under **Updates**. The Chrome Web Store can be a version behind while Google reviews an update.
+This guide describes Tellry 4.9. To see your version, open **Settings → Shortcuts & help** and look under **Updates**. The Chrome Web Store can be behind while Google reviews an update, so your copy may not have everything here yet. The [list of changes](https://github.com/jayjay181818/Tellry/blob/master/CHANGELOG.md) says what came in each version.
