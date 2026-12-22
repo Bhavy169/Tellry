@@ -98,7 +98,7 @@ test('models.json gives the download size and memory of every in-browser model',
     assert.ok(entry, `${name} is missing`);
     for (const field of ['downloadMB', 'memoryMB']) assert.ok(Number.isFinite(entry[field]) && entry[field] > 0, `${name}.${field}`);
   };
-  for (const engine of ['kokoro', 'supertonic']) {
+  for (const engine of ['kokoro', 'phonon', 'supertonic']) {
     const spec = models.local[engine];
     assert.ok(typeof spec?.parameters === 'string' && spec.parameters, `local.${engine}.parameters`);
     for (const device of ['wasm', 'webgpu']) sizes(spec[device], `local.${engine}.${device}`);

@@ -37,6 +37,15 @@ test('only a downloaded, usable voice in the right language is offered', () => {
   const current = { ...s, engine: 'piper', piper: { voice: french.id.split(':')[1] } };
   assert.equal(matchingPack(current, ready, false, 'fr'), null);
 });
+test('Phonon is offered for English only, with or without a graphics card', () => {
+  const s = { ...DEFAULT_SETTINGS, engine: 'system' };
+  const ready = new Set(['phonon:' + s.phonon.voice]);
+  for (const gpu of [false, true]) {
+    assert.equal(matchingPack(s, ready, gpu, 'en').engine, 'phonon');
+    assert.equal(matchingPack(s, ready, gpu, 'fr'), null);
+    assert.equal(matchingPack({ ...s, engine: 'phonon' }, ready, gpu, 'en'), null, 'already chosen');
+  }
+});
 test('a multilingual pack can be offered for a different supported language', () => {
   const s = { ...DEFAULT_SETTINGS, engine: 'supertonic' };
   const ready = new Set(['supertonic:' + s.supertonic.voice]);

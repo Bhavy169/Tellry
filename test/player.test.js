@@ -809,6 +809,7 @@ test('a backup on another saved server: the voice line names its voice, never th
     activeLocalProfile: 'desk',
   };
   assert.equal(voiceLabel(readingVoice({ settings })), 'Local server · af_heart');
+  assert.equal(voiceLabel({ engine: 'phonon', phonon: { voice: 'CF0NgaMwHMMrHZn0' } }), 'Phonon · Reuben', 'its name, not its file');
   const backup = { engine: 'localServer', options: { model: 'kokoro', voice: 'af_sky' } };
   assert.equal(voiceLabel(readingVoice({ settings, fallback: backup })), 'Local server · af_sky');
   assert.equal(settings.localServer.voice, 'af_heart', 'the saved settings are left as they are');

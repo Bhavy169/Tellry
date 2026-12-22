@@ -2,9 +2,11 @@
 // Cache Storage. A pack describes a playable combination, independent of how its files arrived.
 import MODEL_PINS from './model-pins.json' with { type: 'json' };
 import MODELS from './models.json' with { type: 'json' };
-import { DEFAULT_SETTINGS, KOKORO_VOICES, SUPERTONIC_VOICES, KITTEN_MODEL_NAMES, KITTEN_VOICES } from './settings.js';
+import { DEFAULT_SETTINGS, KOKORO_VOICES, PHONON_VOICES, SUPERTONIC_VOICES, KITTEN_MODEL_NAMES, KITTEN_VOICES } from './settings.js';
 import { KITTEN_REPO } from './kitten.js';
+import { PHONON_FILES, PHONON_REPO, PHONON_VOICES_REPO, phononVoiceFile } from './phonon.js';
 import { chooseKittenLanguage, chooseKittenModel, chooseKittenWeights, KITTEN2_MODELS, KITTEN_LEGACY_MODEL, kitten2Files, kitten2Languages, kitten2Pins } from './kitten2.js';
+import { IN_BROWSER_ENGINES } from './on-device.js';
 import {
   CACHE_NAME, LEGACY_CACHES, createVerifiedLoader, legacyUrl, pinnedUrl, readModelFile, resolvePin, withModelLock,
 } from './model-integrity.js';
@@ -15,8 +17,9 @@ const files = new Map(); // canonical URL -> pin
 const sum = (items, value) => items.reduce((n, item) => n + value(item), 0);
 const size = (url) => files.get(url).entry.size;
 
-function add(id, label, repo, paths) {
-  const urls = paths.map((path) => pinnedUrl(pins, repo, path));
+// `voices`: the paths kept in another repository, as Phonon's voices are.
+function add(id, label, repo, paths, voices = { paths: [] }) {
+  const urls = [...paths.map((path) => pinnedUrl(pins, repo, path)), ...voices.paths.map((path) => pinnedUrl(pins, voices.repo, path))];
   for (const url of urls) files.set(url, resolvePin(pins, url));
   packs.set(id, Object.freeze({
     id, label, engine: id.split(':')[0], bytes: sum(urls, size), files: Object.freeze(urls),
@@ -31,6 +34,9 @@ for (const [voice, name] of Object.entries(KOKORO_VOICES)) {
       'onnx-community/Kokoro-82M-v1.0-ONNX',
       [...tokenizer, gpu ? 'onnx/model.onnx' : 'onnx/model_quantized.onnx', `voices/${voice}.bin`]);
   }
+}
+for (const [voice, name] of Object.entries(PHONON_VOICES)) {
+  add(`phonon:${voice}`, `Phonon · ${name}`, PHONON_REPO, PHONON_FILES, { repo: PHONON_VOICES_REPO, paths: [phononVoiceFile(voice)] });
 }
 const supertonic = ['text_encoder', 'latent_denoiser', 'voice_decoder']
   .flatMap((part) => [`onnx/${part}.onnx`, `onnx/${part}.onnx_data`]);
@@ -60,7 +66,7 @@ export const modelPacks = () => [...packs.values()];
 
 export function packForSettings(settings, webGpu = false) {
   const engine = settings?.engine;
-  if (!['kokoro', 'supertonic', 'piper', 'kitten'].includes(engine)) return null;
+  if (!IN_BROWSER_ENGINES.has(engine)) return null;
   const { device, voice, model, language = 'en', weights = 'int8' } = settings[engine] ?? DEFAULT_SETTINGS[engine];
   if (engine === 'kokoro') {
     const gpu = device === 'webgpu' || (device === 'auto' && webGpu);
@@ -84,7 +90,7 @@ export function applyPack(settings, id, webGpu = false) {
     Object.assign(settings.kokoro, { device: key, voice: variant });
   } else {
     settings[engine].voice = key;
-    if (engine === 'supertonic' && !webGpu && settings.supertonic.device === 'webgpu') settings.supertonic.device = 'auto';
+    if (!webGpu && settings[engine].device === 'webgpu') settings[engine].device = 'auto';
   }
 }
 
@@ -118,7 +124,7 @@ export function suggestPack(settings, ready, webGpu, offline) {
 }
 
 /**
- * Whether Auto runs Kokoro and Supertonic on the graphics card here, as the voice worker finds when it
+ * Whether Auto runs Kokoro, Phonon and Supertonic on the graphics card here, as the voice worker finds when it
  * starts it (graphics.js): Chrome can offer a card that then won't start.
  */
 export async function hasWebGpu() {
@@ -251,8 +257,8 @@ export function createModelDownloads({ caches = globalThis.caches, fetch = globa
   async function remove(id) {
     const selected = (Array.isArray(id) ? id : [id]).map(requirePack);
     return withModelLock('exclusive', null, async () => {
-      // Each pack belongs to one repository. Unrelated models need no rehash.
-      const repos = new Set(selected.map((pack) => files.get(pack.files[0]).repo));
+      // Only the repositories these packs come from. Unrelated models need no rehash.
+      const repos = new Set(selected.flatMap((pack) => pack.files.map((url) => files.get(url).repo)));
       const scope = [...files].filter(([, pin]) => repos.has(pin.repo));
       const snapshot = await inventory(caches, null, () => {}, scope);
       for (const { cache, key } of removable(snapshot, selected)) {

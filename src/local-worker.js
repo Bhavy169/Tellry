@@ -1,13 +1,15 @@
-// Runs the in-browser voices (Kokoro, Supertonic, Piper, Kitten) off the main thread, so generation never
+// Runs the in-browser voices (Kokoro, Phonon, Supertonic, Piper, Kitten) off the main thread, so generation never
 // blocks playback or pause/stop. One model is kept loaded at a time.
 import { KokoroTTS, env as kokoroEnv } from 'kokoro-js';
 import { pipeline, env as transformersEnv } from '@huggingface/transformers';
 import * as ort from 'onnxruntime-web';
+import { PhononTTS } from 'phonon-tts';
 import { workerQueue } from './local-host.js';
 import { downloadProgress } from './progress.js';
 import { createGraphics, STARTER_MODEL } from './graphics.js';
 import { KITTEN_REPO, KITTEN_SAMPLE_RATE, KITTEN_TRIM_SAMPLES, KITTEN_VOICE_IDS, kittenChunks, kittenSpeed, kittenStyle, kittenTokens, readNpz } from './kitten.js';
 import { KITTEN2_MODELS, isKitten2, joinKitten2, kitten2Files, kitten2Frontend, kitten2Languages, kitten2Pins, kitten2Style, kitten2Tokens, trimKitten2 } from './kitten2.js';
+import { PHONON_FILES, PHONON_REPO, PHONON_VOICES_REPO, phononVoiceFile, startPhonon } from './phonon.js';
 import { createVerifiedFetch, pinnedUrl, NO_CACHE } from './model-integrity.js';
 import MODEL_PINS from './model-pins.json';
 import { espeakNg as allLanguagesEspeak, phonemize } from './espeak-phonemizer.js';
@@ -17,7 +19,7 @@ import { loadJapanese } from './japanese-dictionary.js';
 // The generated pins, plus Kitten TTS 2's from its catalog (the same SHA-256 and size checks).
 const PINS = { ...MODEL_PINS, repos: { ...MODEL_PINS.repos, ...kitten2Pins() } };
 
-const ENGINE_NAMES = { kokoro: 'Kokoro', supertonic: 'Supertonic', piper: 'Piper', kitten: 'Kitten TTS' };
+const ENGINE_NAMES = { kokoro: 'Kokoro', phonon: 'Phonon', supertonic: 'Supertonic', piper: 'Piper', kitten: 'Kitten TTS' };
 
 // Keep chrome://extensions → Errors for real problems. ONNX Runtime warns, for example, when a few
 // model nodes run on the CPU under WebGPU (expected, "to improve perf"), and Transformers.js warns
@@ -124,6 +126,19 @@ async function loadKokoro(options, gpu) {
     await (tts?.model?.dispose?.() ?? tts?.dispose?.());
   };
   return generate;
+}
+
+// --- Phonon (Gradium, on its own engine: see phonon.js) -------------------------------------------
+
+async function loadPhonon({ device }, gpu) {
+  const get = (repo, file) => verifiedBytes(pinnedUrl(PINS, repo, file));
+  const files = await withProgress('Phonon model', () => Promise.all(PHONON_FILES.map((file) => get(PHONON_REPO, file))));
+  status('Loading Phonon…');
+  return startPhonon({
+    PhononTTS, files, device, gpu,
+    workerUrl: new URL('phonon/worker.js', import.meta.url),
+    voiceBytes: (voice) => get(PHONON_VOICES_REPO, phononVoiceFile(voice)),
+  });
 }
 
 // --- Supertonic (Supertone, via the Transformers.js text-to-speech pipeline) ---------------------
@@ -338,13 +353,14 @@ async function loadKitten2({ model, language = 'en', weights = 'int8' }) {
 
 // --- Dispatch -----------------------------------------------------------------------------------
 
-// Every voice but Supertonic and Kitten TTS 2's Japanese reads eSpeak's phonemes.
-const needsEspeak = (engine, options) => engine !== 'supertonic' && !(engine === 'kitten' && isKitten2(options.model) && options.language === 'ja');
+// Every voice but Phonon, Supertonic and Kitten TTS 2's Japanese reads eSpeak's phonemes.
+const needsEspeak = (engine, options) => engine !== 'phonon' && engine !== 'supertonic' && !(engine === 'kitten' && isKitten2(options.model) && options.language === 'ja');
 
 // `gpu`: whether to load the model for the graphics card, for the voices that can use one.
-const USES_GRAPHICS = new Set(['kokoro', 'supertonic']);
+const USES_GRAPHICS = new Set(['kokoro', 'phonon', 'supertonic']);
 const LOADERS = {
   kokoro: loadKokoro,
+  phonon: loadPhonon,
   supertonic: loadSupertonic,
   piper: loadPiper,
   // Kitten TTS Nano 0.8 unless a Kitten 2 model is chosen (settings.kitten.model).
@@ -386,7 +402,8 @@ self.onmessage = workerQueue(async (data) => {
       // eSpeak NG loads beside the model, not after it; a failure shows when phonemes are needed.
       if (needsEspeak(engine, options)) allLanguagesEspeak().catch(() => {});
       onGraphics = USES_GRAPHICS.has(engine) && await graphics.wanted(options.device, avoidGraphics);
-      if (onGraphics) await graphics.start();
+      // Phonon's package starts the card itself, and says when that failed.
+      if (onGraphics && engine !== 'phonon') await graphics.start();
       const generate = LOADERS[engine](options, onGraphics);
       loaded = { key, generate };
       generate.catch(() => { if (loaded?.generate === generate) loaded = null; });
@@ -399,7 +416,7 @@ self.onmessage = workerQueue(async (data) => {
     postMessage({ type: 'result', id, samples, sampleRate }, [samples.buffer]);
   } catch (e) {
     // local-host.js tries again in a new worker when the graphics card is what failed.
-    const graphicsFailed = onGraphics && await graphics.failed();
+    const graphicsFailed = e.graphicsFailed || (onGraphics && await graphics.failed());
     postMessage({ type: 'result', id, error: `${name}: ${e.message}`, ...(graphicsFailed && { graphicsFailed }) });
   }
 }, postMessage);

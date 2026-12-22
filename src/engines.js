@@ -520,7 +520,7 @@ function floatToInt16(f32) {
   return out;
 }
 
-// --- In-browser voices (Kokoro, Supertonic, Piper, Kitten) via ONNX Runtime Web, in a worker --------------
+// --- In-browser voices (Kokoro, Phonon, Supertonic, Piper, Kitten), in a worker ---------------------------
 
 // One worker, ended after the idle time in settings.modelIdleMinutes (see local-host.js), which
 // frees the loaded model; the next request starts a new one.
@@ -543,7 +543,7 @@ export function cancelLocalSpeech() {
   localHost.cancelAll();
 }
 
-const ENGINES_LABELS = { kokoro: 'Kokoro', supertonic: 'Supertonic', piper: 'Piper', kitten: 'Kitten TTS' };
+const ENGINES_LABELS = { kokoro: 'Kokoro', phonon: 'Phonon', supertonic: 'Supertonic', piper: 'Piper', kitten: 'Kitten TTS' };
 
 // --- Gemini ------------------------------------------------------------------------------------
 
@@ -702,6 +702,7 @@ export async function synthesize(settings, text, { onStatus, signal, onAttemptFa
       return toWav(new Int16Array(bytes.buffer, 0, bytes.byteLength >> 1), rate);
     }
     case 'kokoro':
+    case 'phonon':
     case 'supertonic':
     case 'piper':
     case 'kitten': {

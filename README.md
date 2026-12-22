@@ -67,6 +67,7 @@ The guide describes the latest release. Changes that aren't released yet are in 
 | | Google Gemini | The 30 built-in voices appear first. Use your Gemini key to browse Google's extended voice library. |
 | | [OpenRouter](https://openrouter.ai) | One key for speech models from many providers |
 | **In your browser** | Kokoro-82M | 8 voices in English |
+| | Phonon 31M | 42 voices in English: 30 US and UK voices and 12 storybook characters |
 | | Supertonic 2 | 10 voices in English, Spanish, French, Portuguese and Korean |
 | | Piper | Popular [piper-voices](https://huggingface.co/rhasspy/piper-voices) in several languages |
 | | Kitten TTS | Nano 0.8 has eight English voices. Kitten TTS 2 Nano supports eight languages and Mini supports 16, including Japanese. Set the model, language and weights in the voice chooser. |
@@ -83,6 +84,8 @@ Chrome profile path.
 |---|---|---|
 | Kokoro-82M on CPU | 92.4 MB | about 700 MB |
 | Kokoro-82M on WebGPU | 325.5 MB | about 1050 MB |
+| Phonon 31M on CPU | 64.5 MB, and 0.3 MB for each voice you use | about 600 MB |
+| Phonon 31M on WebGPU | the same files | about 800 MB |
 | Supertonic 2 on CPU | 262.9 MB | about 950 MB |
 | Supertonic 2 on WebGPU | 262.9 MB | about 800 MB |
 | Piper, medium-quality voice | 63.2–63.5 MB | about 800 MB |
@@ -93,11 +96,15 @@ Chrome profile path.
 
 Download sizes are the model files on Hugging Face. Memory is the peak in Chrome's Task Manager,
 measured in Chromium on an M1 Pro reading a 12-paragraph article with the model already downloaded,
-and rounded to 50 MB; expect some variation between machines. Most of it is the speech runtime the
-engines share, which is why a small Piper voice needs about as much as Kokoro. Kokoro and Supertonic
-use WebGPU when **Device** is **Auto** and the browser supports it. On the CPU, in-browser voices use
-half of the processor's logical cores, up to four threads. More threads would help some voices and
-leave less of the computer for everything else.
+and rounded to 50 MB; expect some variation between machines. Phonon was measured on a Windows PC with
+an NVIDIA graphics card instead, so its figures can't be compared closely with the others. Most of the
+memory is the speech runtime. Phonon has its own and the other engines share one, which is why a small
+Piper voice needs about as much as Kokoro.
+
+Kokoro, Phonon and Supertonic use WebGPU when **Device** is **Auto** and the browser supports it, and
+the CPU otherwise. On the CPU, Phonon uses up to three threads. The other voices use half of the
+processor's logical cores, up to four threads. More threads would help some voices and leave less of
+the computer for everything else.
 
 ## Install
 
@@ -190,7 +197,7 @@ to keep Tellry loaded: it only works while developer mode is on.
 - **Key recovery.** If remembered keys can't be read, choose **Try again** first. If access cannot be restored or you forgot a passphrase, resetting permanently removes all keys from this browser profile. Make sure you can re-enter or replace them before confirming. Your voices and other settings stay in place.
 - **OCR and documents.** Tellry captures the visible tab for Kindle, image and screen-region OCR. It also recognises scanned PDFs and can use Google Docs canvas images for highlighting. Images stay on the device and are discarded after recognition. Reader view parses local files and pasted text locally. Web PDFs are fetched from the host site with its cookies. Tellry requests the open Google Doc’s plain text using the account signed in on that tab.
 - **Side panel transcript & sleep timer.** The active reading's live sentence transcript and any running sleep timer stay in browser session memory (`chrome.storage.session`) only and clear when reading stops or Chrome closes. They are never included in backups or Chrome sync.
-- **Model downloads.** The four in-browser engines fetch files at specific Hugging Face revisions. Tellry checks each file's size and SHA-256 against the values shipped with the extension before use, including files read from older caches.
+- **Model downloads.** The five in-browser engines fetch files at specific Hugging Face revisions. Tellry checks each file's size and SHA-256 against the values shipped with the extension before use, including files read from older caches.
 - **Reading positions and queue.** For up to 200 pages, Tellry stores a page or book identifier, sentence fingerprint, position and time locally. Continue Listening can also include the page title, address and sentence count. The queue stores titles and addresses locally. You can remove entries in the side panel.
 - **Reading data** is encrypted on this device. The queue, Library and saved documents, bookmarks, notes and recent positions use a key in your Chrome profile. Anyone controlling the whole profile can still read them. Library backup files can use a separate password. Incognito readings hide titles and disable queue access, saved player positions and audio exports.
 - **Player placement.** Moving the player saves its position for that host name in local extension storage. Tellry keeps up to 100 such positions.
@@ -231,7 +238,7 @@ The **Model** dropdowns for OpenAI, ElevenLabs and Gemini, and the **Piper** voi
 ```
 
 The `local` section holds the download size and memory of each in-browser model, shown in voice settings:
-per device (`wasm` for CPU, `webgpu`) for Kokoro and Supertonic, and per voice for Piper. A Piper
+per device (`wasm` for CPU, `webgpu`) for Kokoro, Phonon and Supertonic, and per voice for Piper. A Piper
 voice added to the list needs an entry there too.
 
 ```json
@@ -378,7 +385,7 @@ flowchart LR
     CS["content.js<br/>text, highlighting, player"]
   end
   BG <-->|speech requests, audio events| OFF["offscreen.js<br/>synthesizes and plays audio"]
-  OFF --> LW["local-worker.js<br/>Kokoro, Supertonic, Piper, Kitten"]
+  OFF --> LW["local-worker.js<br/>Kokoro, Phonon, Supertonic, Piper, Kitten"]
   OFF --> CLOUD[("Cloud speech APIs<br/>OpenAI, ElevenLabs, Gemini, OpenRouter")]
   OFF --> OCR["Tesseract OCR<br/>Kindle, scanned PDFs, images,<br/>screen regions, Docs canvas"]
 ```

@@ -105,7 +105,7 @@ const REASONS = {
 // Short names for the player's notice.
 const NAMES = {
   openai: 'OpenAI', elevenlabs: 'ElevenLabs', gemini: 'Gemini', openrouter: 'OpenRouter', kokoro: 'Kokoro',
-  supertonic: 'Supertonic', piper: 'Piper', kitten: 'Kitten TTS', localServer: 'Local server', system: 'System voice',
+  phonon: 'Phonon', supertonic: 'Supertonic', piper: 'Piper', kitten: 'Kitten TTS', localServer: 'Local server', system: 'System voice',
 };
 
 /** A voice's short name: its engine's (see NAMES), or for a local server the saved server's name. */

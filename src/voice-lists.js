@@ -18,7 +18,7 @@ import { requireRemoteSpeech } from './on-device.js';
 
 import { SERVER_FETCH, serverRequestUrl, serverTransport } from './server-transport.js';
 import {
-  DEFAULT_SETTINGS, openaiVoicesFor, isShutDown, GEMINI_VOICES, KOKORO_VOICES, SUPERTONIC_VOICES, SUPERTONIC_LANGUAGES, KITTEN_VOICES,
+  DEFAULT_SETTINGS, openaiVoicesFor, isShutDown, GEMINI_VOICES, KOKORO_VOICES, PHONON_VOICES, SUPERTONIC_VOICES, SUPERTONIC_LANGUAGES, KITTEN_VOICES,
 } from './settings.js';
 import { parseVoiceList, voiceChoices as serverVoiceChoices, voiceNamesFrom, modelIdsFrom } from './local-server.js';
 import { costText } from './cost.js';
@@ -38,6 +38,7 @@ export const VOICE_PATHS = {
   gemini: 'gemini.voice',
   openrouter: 'openrouter.voice',
   kokoro: 'kokoro.voice',
+  phonon: 'phonon.voice',
   supertonic: 'supertonic.voice',
   piper: 'piper.voice',
   kitten: 'kitten.voice',
@@ -90,11 +91,11 @@ const ELEVENLABS_DEFAULT_NAME = 'George';
 const GENDERS = { F: 'female', M: 'male' };
 const ACCENTS = { US: 'US English', UK: 'UK English' };
 
-// "Heart (US F)" → Heart, US English · female, grouped by accent.
-function kokoroChoices() {
-  return Object.entries(KOKORO_VOICES).map(([value, label]) => {
-    const [, name, accent, gender] = label.match(/^(.*) \((US|UK) ([FM])\)$/) || [null, label];
-    return { value, label: name, detail: accent ? `${ACCENTS[accent]} · ${GENDERS[gender]}` : undefined, group: ACCENTS[accent] };
+// "Heart (US F)" → Heart, US English · female, grouped by accent, with Phonon's characters in a group of their own.
+function englishChoices(voices) {
+  return Object.entries(voices).map(([value, label]) => {
+    const [, name, accent, gender] = label.match(/^(.*) \((?:(US|UK) ([FM])|character)\)$/) || [null, label];
+    return { value, label: name, detail: accent ? `${ACCENTS[accent]} · ${GENDERS[gender]}` : 'Character voice', group: ACCENTS[accent] ?? 'Characters' };
   });
 }
 
@@ -135,7 +136,10 @@ export function voiceChoices(engine, settings, { models = {}, live = {} } = {}) 
       break;
     }
     case 'kokoro':
-      choices = kokoroChoices();
+      choices = englishChoices(KOKORO_VOICES);
+      break;
+    case 'phonon':
+      choices = englishChoices(PHONON_VOICES);
       break;
     case 'supertonic': {
       const language = SUPERTONIC_LANGUAGES[settings.supertonic?.language] ?? '';

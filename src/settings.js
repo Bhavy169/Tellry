@@ -65,6 +65,10 @@ export const DEFAULT_SETTINGS = {
     voice: 'af_heart',
     device: 'auto', // auto | webgpu | wasm
   },
+  phonon: {
+    voice: 'CF0NgaMwHMMrHZn0', // see PHONON_VOICES; Reuben, the model's own default
+    device: 'auto', // auto | webgpu | wasm
+  },
   supertonic: {
     voice: 'F1', // F1–F5, M1–M5
     language: 'en', // en | es | fr | pt | ko
@@ -187,6 +191,7 @@ export const ENGINES = {
   gemini: { label: 'Google Gemini', kind: 'cloud' },
   openrouter: { label: 'OpenRouter', kind: 'cloud' },
   kokoro: { label: 'Kokoro (in-browser)', kind: 'local' },
+  phonon: { label: 'Phonon (in-browser)', kind: 'local' },
   supertonic: { label: 'Supertonic (in-browser)', kind: 'local' },
   piper: { label: 'Piper (in-browser)', kind: 'local' },
   kitten: { label: 'Kitten TTS (in-browser)', kind: 'local' },
@@ -230,6 +235,27 @@ export const KOKORO_VOICES = {
   am_liam: 'Liam (US M)', am_onyx: 'Onyx (US M)', am_adam: 'Adam (US M)',
   bf_emma: 'Emma (UK F)', bf_isabella: 'Isabella (UK F)', bf_alice: 'Alice (UK F)', bf_lily: 'Lily (UK F)',
   bm_george: 'George (UK M)', bm_fable: 'Fable (UK M)', bm_lewis: 'Lewis (UK M)', bm_daniel: 'Daniel (UK M)',
+};
+
+// Phonon 31M's English voices, by their file names in its voice collection (phonon.js). The characters
+// have no accent or gender listed there.
+export const PHONON_VOICES = {
+  D6COLz20Hw7uh3UK: 'Brooklyn (US F)', nGzMHMPAWGaJFHOo: 'Delia (US F)', vjFyp2BcCyTlUmYb: 'Everly (US F)',
+  bXwrkHhURL1VFJdG: 'Hadley (US F)', '4SZHfMpw-p46Ywgs': 'Harper (US F)', NIWIOv5vTi5eRMj8: 'Juniper (US F)',
+  Bla6SbVMczYnOhfK: 'Marlowe (US F)', NbpkqMVS3CJeq2j8: 'Zoey (US F)', LMDIYE0Oa377Qh6Z: 'Easton (US M)',
+  '40QrMVgAxFiUnP9f': 'Micah (US M)', d9XCyhjo4JhkHF1d: 'Miles (US M)', qIxlZ7Ei8KvWlyQH: 'Preston (US M)',
+  _6Aslh2DxfmnRLmP: 'Russell (US M)', '6MFfc37kq0sBjBjy': 'Sterling (US M)', '0zLApsZfVLLNaEGl': 'Trevor (US M)',
+  gfP44RlHwr2kEwk7: 'Bryony (UK F)', y9bQqIDnyxwqK01t: 'Elodie-Rose (UK F)', GgfEkEJtxZR7gnpy: 'Freya (UK F)',
+  'gDT1nz7Ie36ZhL-C': 'Imogen (UK F)', m9MxpY6IUGXtWp76: 'Lottie (UK F)', '6PWnV0Nq4wu7RVBT': 'Maeve (UK F)',
+  uem82D50GRv2Dwma: 'Pippa (UK F)', '4rdlkbxRv4m3UQTW': 'Tilly (UK F)', X6NceqF285Gr04gb: 'Alfie (UK M)',
+  zUCxzrOrugTSis03: 'Edwin (UK M)', YyKcxPG7iIgS3jsK: 'Hugh (UK M)', CF0NgaMwHMMrHZn0: 'Reuben (UK M)',
+  JOW0vchyswkQUMDS: 'Spencer (UK M)', Zn7g6NxLqXlJb7Qi: 'Teddy (UK M)', dME3IWyZBvmh1n1q: 'Toby (UK M)',
+  xPDpsV3F592srkjA: 'Captain Silas Blackwater (character)', nOykTmcH9ydsGGIc: 'Morwenna of the Deep (character)',
+  lX3LavMNdlIbgEHH: 'Old Mortlake (character)', dGyGDKo2osj7h3s7: 'Azgorath (character)',
+  cXoIXJ2llS8S0WOW: 'Fennick the Young Elf (character)', GXaSqMEmOg12OIYb: 'The Thing Under the Stairs (character)',
+  xO8xQo3BrB8FuI6J: 'Vyrmathrax the Ancient (character)', cYtsRSxV5q9IMehn: 'Grub the Ogre (character)',
+  gSgG5Tor0GPEnqzC: 'Master Aldric (character)', NIWoEurJHMJjyUTe: 'The Snow Queen (character)',
+  y2eiKxtQo2B67deU: 'Sir Bramwell (character)', QXNr0SvkukLB4wPq: 'Fairy Godmother (character)',
 };
 
 // Models no longer offered, and what replaces them.

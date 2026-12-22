@@ -12,7 +12,7 @@ const models = JSON.parse(readFileSync(new URL('../src/models.json', import.meta
 const settings = (overrides = {}) => ({ ...structuredClone(DEFAULT_SETTINGS), ...overrides });
 
 test('Previews: in-browser and system voices are free, cloud voices paid, a local server of unknown cost', () => {
-  for (const engine of ['kokoro', 'supertonic', 'piper', 'kitten', 'system']) assert.equal(previewTier({ engine }), 'free', engine);
+  for (const engine of ['kokoro', 'phonon', 'supertonic', 'piper', 'kitten', 'system']) assert.equal(previewTier({ engine }), 'free', engine);
   for (const engine of ['openai', 'gemini', 'openrouter']) assert.equal(previewTier({ engine }), 'paid', engine);
   assert.equal(previewTier({ engine: 'localServer' }), 'unknown');
   assert.equal(previewTier({ engine: 'elevenlabs' }), 'paid', 'no sample recording: a speech request');

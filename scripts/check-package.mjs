@@ -17,6 +17,7 @@ const reviewed = new Map([
   ['onnxruntime-common', '1.21.0'],
   ['onnxruntime-web', '1.22.0-dev.20250409-89f8206ba4'],
   ['pdfjs-dist', '6.5.438'],
+  ['phonon-tts', '0.10.0'],
   ['regenerator-runtime', '0.13.11'],
   ['tesseract.js', '7.0.0'],
   ['tesseract.js-core', '7.0.0'],

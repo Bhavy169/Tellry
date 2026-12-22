@@ -377,7 +377,7 @@ function showEngine() {
 
 const VOICE_SELECTS = {
   openai: '#openai-voices', elevenlabs: '#elevenlabs-voices', gemini: '#gemini-voices', openrouter: '#openrouter-voices',
-  kokoro: '#kokoro-voices', supertonic: '#supertonic-voices', piper: '#piper-voices', kitten: '#kitten-voices',
+  kokoro: '#kokoro-voices', phonon: '#phonon-voices', supertonic: '#supertonic-voices', piper: '#piper-voices', kitten: '#kitten-voices',
   localServer: '#local-voices', system: '#system-voices',
 };
 const MODEL_SELECTS = { openai: '#openai-models', elevenlabs: '#elevenlabs-models', gemini: '#gemini-models', openrouter: '#openrouter-models' };
@@ -535,14 +535,15 @@ const capitalised = (text) => `${text[0].toUpperCase()}${text.slice(1)}`;
 
 function renderLocalSpecs() {
   const local = sources.models.local || {};
-  for (const engine of ['kokoro', 'supertonic']) {
+  for (const engine of ['kokoro', 'phonon', 'supertonic']) {
     const device = deviceFor(settings, engine, webGpu);
     const size = local[engine]?.[device];
     if (!size) continue;
     const where = device === 'webgpu' ? 'WebGPU' : 'CPU';
+    const same = local[engine].wasm?.downloadMB === local[engine].webgpu?.downloadMB;
     const auto = settings[engine].device === 'auto' ? ` (Auto uses ${where} on this computer)` : '';
     fillSpecs($(`#${engine}-specs`), [
-      ['Download', `${size.downloadMB} MB, the ${where} model${auto}`],
+      ['Download', `${size.downloadMB} MB, ${same ? 'the same model for WebGPU and the CPU' : `the ${where} model`}${auto}`],
       ['Memory', `About ${size.memoryMB} MB ${PEAK}`],
       ['Model', `${capitalised(local[engine].parameters)} parameters`],
     ]);
@@ -570,7 +571,7 @@ function renderLocalSpecs() {
   ] : []);
 }
 
-// Auto runs Kokoro and Supertonic on WebGPU when the graphics card starts, as the voice worker decides
+// Auto runs Kokoro, Phonon and Supertonic on WebGPU when the graphics card starts, as the voice worker decides
 // (graphics.js), so the sizes shown are the ones that will download.
 async function detectWebGpu() {
   webGpu = await hasWebGpu();

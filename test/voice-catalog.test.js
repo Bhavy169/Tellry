@@ -164,6 +164,16 @@ test('Catalog: languages and accents come from what each voice list says, and fi
   assert.deepEqual(facetsOf(catalogFor(settings(), { engines: ['openai'], models, today })).language, [], 'no language filter for OpenAI alone');
 });
 
+test('Catalog: Phonon\'s characters are English, with no accent or gender made up for them', () => {
+  const entries = catalogFor(settings(), { engines: ['phonon'], models, today });
+  const reuben = byName(entries, 'Reuben');
+  assert.deepEqual([reuben.details, reuben.language, reuben.accent, reuben.gender], ['UK English · male', 'English', 'UK', 'male']);
+  const ogre = byName(entries, 'Grub the Ogre');
+  assert.deepEqual([ogre.details, ogre.language, ogre.accent, ogre.gender], ['English · character voice', 'English', '', '']);
+  assert.match(ogre.previewNote, /^Free preview; the first one downloads 64.5 MB$/);
+  assert.equal(filterEntries(entries, { query: 'character' }).length, 12);
+});
+
 test('Catalog: search matches the start of words anywhere; filters combine', () => {
   const entries = catalogFor(settings(), { engines: ['kokoro', 'piper', 'openai'], models, today });
   const names = (found) => found.map((e) => e.name);

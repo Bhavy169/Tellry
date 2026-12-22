@@ -46,7 +46,7 @@ test('a cloud voice that cannot be reached while the browser is offline is "offl
 
 test('the free voice offered: Kokoro for cloud voices and servers, the system voice for in-browser ones', () => {
   for (const engine of ['openai', 'elevenlabs', 'gemini', 'openrouter', 'localServer']) assert.equal(freeVoiceFor(engine), 'kokoro', engine);
-  for (const engine of ['kokoro', 'supertonic', 'piper', 'kitten']) assert.equal(freeVoiceFor(engine), 'system', engine);
+  for (const engine of ['kokoro', 'phonon', 'supertonic', 'piper', 'kitten']) assert.equal(freeVoiceFor(engine), 'system', engine);
   assert.equal(freeVoiceFor('system'), null);
   assert.equal(freeVoiceFor('nonsense'), null);
 });

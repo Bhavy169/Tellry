@@ -90,7 +90,7 @@ export function classifyError({ code, status, timedOut = false, engine, online =
 
 // --- What to offer -------------------------------------------------------------------------------
 
-const IN_BROWSER = new Set(['kokoro', 'supertonic', 'piper', 'kitten']);
+const IN_BROWSER = new Set(['kokoro', 'phonon', 'supertonic', 'piper', 'kitten']);
 
 /**
  * The free voice that runs on this computer to offer instead of `engine`, or null: Kokoro, Tellry's

@@ -6,11 +6,12 @@ Tellry has voices that run on your computer, voices from paid services and the v
 
 An engine is what makes the speech. Open **Settings → Voices** to compare them. Each card shows the price, whether it works offline and how much it downloads.
 
-![Cards for OpenAI, Google Gemini, ElevenLabs, OpenRouter, Kokoro, Piper, Supertonic, Kitten TTS, your server and system voices, each with its price, offline use and download size](images/voice-engines.webp "The buttons at the top show only free, offline or cloud engines.")
+![Cards for OpenAI, Google Gemini, ElevenLabs, OpenRouter, Kokoro, Phonon, Piper, Supertonic, Kitten TTS, your server and system voices, each with its price, offline use and download size](images/voice-engines.webp "The buttons at the top show only free, offline or cloud engines.")
 
 | Engine | Where it runs | Good for |
 |---|---|---|
 | Kokoro | Your computer | Natural English. This is the default. |
+| Phonon | Your computer | Fast, natural English in 42 voices, some of them storybook characters. *New in 4.10* |
 | Supertonic | Your computer | English, Spanish, French, Portuguese and Korean |
 | Piper | Your computer | More languages, with a small download for each voice |
 | Kitten TTS | Your computer | The smallest downloads, and up to 16 languages including Japanese |
@@ -34,7 +35,7 @@ You can change voice while Tellry is reading.
 
 ## Compare two voices
 
-**Settings → Voices → Compare voices** plays the same passage in two Kokoro or Supertonic voices. It doesn't change your own voice.
+**Settings → Voices → Compare voices** plays the same passage in two Kokoro, Phonon or Supertonic voices. It doesn't change your own voice.
 
 ## Set backup voices
 

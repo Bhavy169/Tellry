@@ -224,6 +224,8 @@ export const PREFERENCES = Object.freeze({
   'openrouter.instructions': { check: instructions, sync: true },
   'kokoro.voice': { check: name(), sync: true },
   'kokoro.device': { check: oneOf(['auto', 'webgpu', 'wasm']), sync: false },
+  'phonon.voice': { check: name(), sync: true },
+  'phonon.device': { check: oneOf(['auto', 'webgpu', 'wasm']), sync: false },
   'supertonic.voice': { check: name(), sync: true },
   'supertonic.language': { check: oneOf(Object.keys(SUPERTONIC_LANGUAGES)), sync: true },
   'supertonic.device': { check: oneOf(['auto', 'webgpu', 'wasm']), sync: false },

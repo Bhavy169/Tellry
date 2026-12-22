@@ -276,8 +276,8 @@ test('Asking first: on by default; how much a voice costs, and who gets the text
   assert.deepEqual(fallbackPrefs({}), { goBack: 'page', notify: true, askPaid: true });
   assert.deepEqual(fallbackPrefs({ fallbackPrefs: { goBack: 'manual', notify: false, askPaid: false } }), { goBack: 'manual', notify: false, askPaid: false });
   assert.deepEqual(fallbackPrefs({ fallbackPrefs: { goBack: 'never', notify: 'yes', askPaid: 0 } }), { goBack: 'page', notify: true, askPaid: true });
-  assert.deepEqual(['kokoro', 'supertonic', 'piper', 'kitten', 'system', 'openai', 'gemini', 'elevenlabs', 'openrouter', 'localServer'].map((engine) => costTier({ engine })),
-    ['free', 'free', 'free', 'free', 'free', 'paid', 'paid', 'paid', 'paid', 'unknown']);
+  assert.deepEqual(['kokoro', 'phonon', 'supertonic', 'piper', 'kitten', 'system', 'openai', 'gemini', 'elevenlabs', 'openrouter', 'localServer'].map((engine) => costTier({ engine })),
+    ['free', 'free', 'free', 'free', 'free', 'free', 'paid', 'paid', 'paid', 'paid', 'unknown']);
   const s = settings();
   assert.deepEqual(consentFacts({ ...s, engine: 'gemini', gemini: { model: 'gemini-3.8-flash-tts' } }, { costs: COSTS }), { tier: 'paid', receiver: 'Google', price: 'about $0.0135 a minute' });
   assert.deepEqual(consentFacts({ ...s, engine: 'elevenlabs', elevenlabs: { model: 'eleven_flash_v2_5' } }, { costs: COSTS }), { tier: 'paid', receiver: 'ElevenLabs', price: '$0.05 per 1,000 characters' }, 'billed by the text: its own rate');

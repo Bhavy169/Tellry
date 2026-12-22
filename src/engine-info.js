@@ -6,13 +6,13 @@
 // service, and Tellry can't tell which. It's never called free.
 
 import { priceEntryInForce, money, shortDate, rate, characterRateText } from './cost.js';
-import { isShutDown, SUPERTONIC_LANGUAGES } from './settings.js';
+import { isShutDown, PHONON_VOICES, SUPERTONIC_LANGUAGES } from './settings.js';
 import { KITTEN2_MODELS, isKitten2, kitten2DownloadBytes, kitten2Languages } from './kitten2.js';
 import { languageName } from './voice-catalog.js';
 import { IN_BROWSER_ENGINES } from './on-device.js';
 
 /** The engines, in the order the cards show them. */
-export const ENGINE_ORDER = ['openai', 'gemini', 'elevenlabs', 'openrouter', 'kokoro', 'piper', 'supertonic', 'kitten', 'localServer', 'system'];
+export const ENGINE_ORDER = ['openai', 'gemini', 'elevenlabs', 'openrouter', 'kokoro', 'phonon', 'piper', 'supertonic', 'kitten', 'localServer', 'system'];
 
 export const CLOUD_ENGINES = new Set(['openai', 'elevenlabs', 'gemini', 'openrouter']);
 /** The voices that run in the browser and keep a model in memory (see model-idle.js). */
@@ -24,6 +24,7 @@ export const ENGINE_NAMES = {
   elevenlabs: 'ElevenLabs',
   openrouter: 'OpenRouter',
   kokoro: 'Kokoro',
+  phonon: 'Phonon',
   piper: 'Piper',
   supertonic: 'Supertonic',
   kitten: 'Kitten TTS',
@@ -40,7 +41,7 @@ export function engineCost(engine) {
   return engine === 'localServer' ? 'unknown' : 'free';
 }
 
-/** Auto runs Kokoro and Supertonic on WebGPU when the graphics card starts (hasWebGpu, model-downloads.js). */
+/** Auto runs Kokoro, Phonon and Supertonic on WebGPU when the graphics card starts (hasWebGpu, model-downloads.js). */
 export function deviceFor(settings, engine, webGpu) {
   const device = settings?.[engine]?.device;
   if (device === 'webgpu' || device === 'wasm') return device;
@@ -98,6 +99,7 @@ function download(engine, models, settings, webGpu) {
   const local = models?.local || {};
   switch (engine) {
     case 'kokoro':
+    case 'phonon':
     case 'supertonic': {
       const spec = local[engine];
       const device = deviceFor(settings, engine, webGpu);
@@ -157,7 +159,7 @@ const OFFLINE = {
  * Everything an engine card shows, as text:
  * { id, name, kind, icon, cost: 'free' | 'paid' | 'unknown', price, priceNotes, offline,
  *   download, downloadNotes, tags: ('free' | 'offline' | 'cloud')[], needsKey: boolean | 'maybe' }
- * `webGpu`: whether this browser offers WebGPU, which decides Auto's download for Kokoro and Supertonic.
+ * `webGpu`: whether this browser offers WebGPU, which decides Auto's download for Kokoro.
  */
 export function engineFacts(engine, { models = {}, settings = {}, webGpu = false, today = new Date() } = {}) {
   const cost = engineCost(engine);
@@ -170,6 +172,7 @@ export function engineFacts(engine, { models = {}, settings = {}, webGpu = false
     elevenlabs: 'Cloud · needs an API key',
     openrouter: 'Cloud · one key, many providers',
     kokoro: 'In your browser · English',
+    phonon: `In your browser · English · ${Object.keys(PHONON_VOICES).length} voices`,
     piper: `In your browser${piperVoices ? ` · ${piperVoices} voices` : ''}`,
     supertonic: `In your browser · ${Object.keys(SUPERTONIC_LANGUAGES).length} languages`,
     kitten: `In your browser · ${KITTEN_LANGUAGES} languages`,

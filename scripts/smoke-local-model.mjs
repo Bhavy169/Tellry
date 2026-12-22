@@ -7,7 +7,7 @@ import puppeteer from 'puppeteer-core';
 import { DEFAULT_SETTINGS } from '../src/settings.js';
 
 const [dist = 'dist', ...selected] = process.argv.slice(2);
-const engines = ['kokoro', 'supertonic', 'piper', 'kitten'];
+const engines = ['kokoro', 'phonon', 'supertonic', 'piper', 'kitten'];
 for (const engine of selected) assert.ok(engines.includes(engine), 'Unknown engine: ' + engine);
 const overrides = JSON.parse(process.env.NARRO_SMOKE_OPTIONS || '{}');
 assert.ok(Object.keys(overrides).length === 0 || selected.length === 1, 'Choose one engine for custom options');

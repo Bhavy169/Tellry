@@ -11,7 +11,7 @@ const today = new Date('2026-12-03T12:00:00');
 const facts = (engine, extra = {}) => engineFacts(engine, { models, settings, today, ...extra });
 
 test('every engine has a card, and a local server is the only one whose cost is unknown', () => {
-  assert.equal(new Set(ENGINE_ORDER).size, 10);
+  assert.equal(new Set(ENGINE_ORDER).size, 11);
   assert.deepEqual(ENGINE_ORDER.filter((engine) => engineCost(engine) === 'unknown'), ['localServer']);
   assert.deepEqual(ENGINE_ORDER.filter((engine) => engineCost(engine) === 'paid'), ['openai', 'gemini', 'elevenlabs', 'openrouter']);
   const server = facts('localServer');
@@ -64,6 +64,13 @@ test('downloads follow the device the voice will use', () => {
   assert.ok(gpu.downloadNotes.includes('Auto uses WebGPU on this computer.'));
   const cpu = facts('kokoro', { settings: auto, webGpu: false });
   assert.equal(cpu.download, `${Math.round(models.local.kokoro.wasm.downloadMB)} MB once`);
+  // Phonon's model is the same on both, so only what Auto uses is worth saying.
+  for (const [webGpu, where] of [[true, 'WebGPU'], [false, 'the CPU']]) {
+    const phonon = facts('phonon', { settings, webGpu });
+    assert.equal(phonon.kind, 'In your browser · English · 42 voices');
+    assert.equal(phonon.download, `${Math.round(models.local.phonon.wasm.downloadMB)} MB once`);
+    assert.deepEqual(phonon.downloadNotes, [`Auto uses ${where} on this computer.`]);
+  }
   assert.match(facts('piper').download, /^\d+(–\d+)? MB per voice$/);
   assert.equal(facts('localServer').download, 'Nothing in Chrome');
   assert.equal(facts('openai').download, 'Nothing to download');
@@ -78,8 +85,8 @@ test('offline, in words', () => {
 test('the filters', () => {
   const shown = (id) => ENGINE_ORDER.filter((engine) => ENGINE_FILTERS.find(([f]) => f === id)[2](facts(engine)));
   assert.deepEqual(shown('all'), ENGINE_ORDER);
-  assert.deepEqual(shown('free'), ['kokoro', 'piper', 'supertonic', 'kitten', 'system']);
-  assert.deepEqual(shown('offline'), ['kokoro', 'piper', 'supertonic', 'kitten']);
+  assert.deepEqual(shown('free'), ['kokoro', 'phonon', 'piper', 'supertonic', 'kitten', 'system']);
+  assert.deepEqual(shown('offline'), ['kokoro', 'phonon', 'piper', 'supertonic', 'kitten']);
   assert.deepEqual(shown('cloud'), ['openai', 'gemini', 'elevenlabs', 'openrouter']);
 });
 

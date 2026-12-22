@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { applyPack, hasWebGpu, modelPacks, packForSettings, suggestPack } from '../src/model-downloads.js';
 import { CACHE_NAME, LEGACY_CACHES, resolvePin } from '../src/model-integrity.js';
+import { PHONON_REPO, PHONON_VOICES_REPO } from '../src/phonon.js';
 import { KITTEN2_MODELS, kitten2Files, kitten2Languages, kitten2Pins } from '../src/kitten2.js';
-import { DEFAULT_SETTINGS, KOKORO_VOICES, SUPERTONIC_VOICES } from '../src/settings.js';
+import { DEFAULT_SETTINGS, KOKORO_VOICES, PHONON_VOICES, SUPERTONIC_VOICES } from '../src/settings.js';
 import MODELS from '../src/models.json' with { type: 'json' };
 import PINS from '../src/model-pins.json' with { type: 'json' };
 
@@ -26,6 +27,11 @@ test('catalogue covers the worker choices with unique IDs, exact sizes and pinne
       assert.equal(pack, choose('kokoro', { voice, device: gpu ? 'webgpu' : 'wasm' }, !gpu));
       assert.deepEqual(paths(pack), [...common, gpu ? 'onnx/model.onnx' : 'onnx/model_quantized.onnx', `voices/${voice}.bin`]);
     }
+  }
+  for (const voice of Object.keys(PHONON_VOICES)) {
+    const pack = choose('phonon', { voice, device: 'auto' }, true);
+    for (const device of ['auto', 'wasm', 'webgpu']) assert.equal(pack, choose('phonon', { voice, device }), 'one model for every device');
+    assert.deepEqual(paths(pack), ['model.q8.gguf', 'tokenizer.json', 'config.json', `voices/${voice}.safetensors`]);
   }
   for (const voice of Object.keys(SUPERTONIC_VOICES)) {
     const pack = choose('supertonic', { voice, device: 'wasm' });
@@ -62,6 +68,18 @@ test('choosing each pack selects its exact files and preserves both local restri
   }
 });
 
+test('a downloaded voice that can use either device leaves the CPU to a computer without a graphics card', () => {
+  for (const engine of ['phonon', 'supertonic']) {
+    const id = `${engine}:${DEFAULT_SETTINGS[engine].voice}`;
+    for (const [device, webGpu, expected] of [['webgpu', false, 'auto'], ['webgpu', true, 'webgpu'], ['wasm', true, 'wasm'], ['auto', false, 'auto']]) {
+      const settings = structuredClone(DEFAULT_SETTINGS);
+      settings[engine].device = device;
+      applyPack(settings, id, webGpu);
+      assert.equal(settings[engine].device, expected, `${engine} ${device}`);
+    }
+  }
+});
+
 test('offer only compatible ready alternatives when needed, without changing the main voice', () => {
   const settings = structuredClone(DEFAULT_SETTINGS);
   const other = 'piper:' + settings.piper.voice;
@@ -78,17 +96,21 @@ test('offer only compatible ready alternatives when needed, without changing the
 // immediately. No production overrides for URLs, file names, or expected checksums are needed.
 const repo = 'onnx-community/Kokoro-82M-v1.0-ONNX';
 const original = PINS.repos[repo];
+const small = [repo, PHONON_REPO, PHONON_VOICES_REPO];
 const body = (url) => new TextEncoder().encode(resolvePin(pins, url).path);
 async function fixtureModule() {
-  const files = {};
-  for (const path of Object.keys(original.files)) {
-    files[path] = { size: path.length, sha256: createHash('sha256').update(path).digest('hex') };
-  }
+  const real = { ...PINS.repos };
   try {
-    PINS.repos[repo] = { ...original, files };
+    for (const name of small) {
+      const files = {};
+      for (const path of Object.keys(real[name].files)) {
+        files[path] = { size: path.length, sha256: createHash('sha256').update(path).digest('hex') };
+      }
+      PINS.repos[name] = { ...real[name], files };
+    }
     return await import('../src/model-downloads.js?tiny');
   } finally {
-    PINS.repos[repo] = original;
+    Object.assign(PINS.repos, real);
   }
 }
 const tiny = await fixtureModule();
@@ -226,6 +248,20 @@ test('removal preserves other ready voices, including implicit device combinatio
   assert.equal(row(after, cpu).ready, false);
   assert.equal(row(after, other).ready, true);
   await f.remove(after.packs.filter((p) => p.ready).map((p) => p.id));
+  assert.equal((await f.inspect()).bytes, 0);
+});
+
+test('a voice kept in another repository than its model is removed by itself, and the model with the last one', async () => {
+  const f = fixture();
+  const [first, second] = tiny.modelPacks().filter((pack) => pack.engine === 'phonon');
+  const voice = (pack) => body(pack.files.at(-1)).length;
+  await f.download(first.id);
+  await f.download(second.id);
+  assert.equal(f.calls.length, first.files.length + 1, 'the model once');
+  assert.equal((await f.inspect()).bytes, first.bytes + voice(second));
+  await f.remove(first.id);
+  assert.equal((await f.inspect()).bytes, second.bytes);
+  await f.remove(second.id);
   assert.equal((await f.inspect()).bytes, 0);
 });
 

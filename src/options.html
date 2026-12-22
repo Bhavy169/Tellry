@@ -156,6 +156,19 @@
             </label>
           </div>
 
+          <div class="engine" data-engine="phonon">
+            <p class="note">Phonon 31M by Gradium reads English on your machine, in US and UK voices and a dozen storybook characters. The first use downloads the model; after that it works offline. Each voice you try adds about 0.3 MB.</p>
+            <dl class="specs" id="phonon-specs"></dl>
+            <label class="field"><span>Voice</span><select data-key="phonon.voice" id="phonon-voices"></select></label>
+            <label class="field"><span>Device</span>
+              <select data-key="phonon.device">
+                <option value="auto">Auto (WebGPU if available)</option>
+                <option value="webgpu">WebGPU</option>
+                <option value="wasm">CPU (WASM)</option>
+              </select>
+            </label>
+          </div>
+
           <div class="engine" data-engine="supertonic">
             <p class="note">Supertonic 2 by Supertone runs on your machine and speaks English, Spanish, French, Portuguese and Korean. The first use downloads the model; after that it works offline. Model licence: OpenRAIL.</p>
             <dl class="specs" id="supertonic-specs"></dl>

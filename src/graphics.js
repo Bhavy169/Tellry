@@ -1,6 +1,7 @@
-// The graphics card (WebGPU) as Kokoro and Supertonic use it, seen from the voice worker. Chrome can
-// offer a card that then won't start, as when its memory is full, and one that works can stop, as when
-// its driver restarts. Kept free of the browser so it can be tested on its own.
+// The graphics card (WebGPU) as Kokoro and Supertonic use it, seen from the voice worker. Phonon only asks
+// whether to try the card, because its own engine starts it (see phonon.js). Chrome can offer a card that
+// then won't start, as when its memory is full, and one that works can stop, as when its driver restarts.
+// Kept free of the browser so it can be tested on its own.
 
 /**
  * The smallest model there is, one number copied from "x" to "y": opening it starts ONNX Runtime's

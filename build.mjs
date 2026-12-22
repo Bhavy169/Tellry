@@ -4,6 +4,7 @@ import { checkPackage } from './scripts/check-package.mjs';
 import { copyOcrCores } from './scripts/ocr-cores.mjs';
 import { OCR_LANGUAGES } from './src/ocr-language.js';
 import { trimEspeak } from './scripts/trim-espeak.mjs';
+import { copyPhonon } from './scripts/copy-phonon.mjs';
 import { buildJapaneseDictionary } from './scripts/build-japanese-dictionary.mjs';
 
 const watch = process.argv.includes('--watch');
@@ -100,6 +101,10 @@ await buildJapaneseDictionary(`${out}/japanese`);
 for (const f of ['ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep.wasm']) {
   cpSync(`node_modules/@huggingface/transformers/dist/${f}`, `${out}/ort/${f}`);
 }
+// Phonon runs on its own engine (phonon-tts, MIT or Apache-2.0): the worker, the WebGPU engine and both
+// WebAssembly builds, one of them for several CPU threads, copied as published. The two further builds
+// are for browsers without relaxed SIMD, which every Chrome that runs Tellry has.
+copyPhonon('node_modules/phonon-tts', `${out}/phonon`);
 
 // PDF.js (modern build): the character maps, standard font data, and pure-JS
 // JPEG 2000 / JBIG2 image decoders (for offline OCR of scanned PDFs when useWasm is false). The
@@ -148,7 +153,7 @@ const contexts = await Promise.all([
   esbuild.context({ ...common, entryPoints: ['src/pdf-worker.js'], outfile: `${out}/pdf/pdf.worker.mjs`, format: 'esm' }),
   // The MP3 encoder for exports holds lamejs (LGPL-3.0): kept in a file of its own, unminified.
   esbuild.context({ ...common, entryPoints: ['src/export-worker.js'], outdir: out, format: 'esm', legalComments: 'inline' }),
-  // The in-browser voices (Kokoro, Supertonic, Piper + transformers.js) only load when used.
+  // The in-browser voices (Kokoro, Phonon, Supertonic, Piper, Kitten + transformers.js) only load when used.
   esbuild.context({ ...common, entryPoints: ['src/local-worker.js'], outdir: out, format: 'esm' }),
 ]);
 
