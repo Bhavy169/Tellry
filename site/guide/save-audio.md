@@ -30,7 +30,7 @@ When you finish, press **Apply and update cost** for a new price.
 
 ## Leave out the comments
 
-*New in 4.9* When a page has comments under it, **Leave out comments** appears here. Change it to put them in or leave them out of this one file. The price updates to match.
+When a page has comments under it, **Leave out comments** appears here. Change it to put them in or leave them out of this one file. The price updates to match.
 
 ## Save one chapter
 

@@ -1,4 +1,12 @@
-# Tellry 4.8.0 reviewer notes
+# Tellry 4.9.0 reviewer notes
+
+## New in this version
+
+- No permissions were added. The manifest adds `cross_origin_embedder_policy` and `cross_origin_opener_policy`, which isolate Tellry's own pages so that on-device voices can use up to four CPU threads.
+- **Skip comments** is on in **Settings → Reading → Article content**. Read an article that has comments under it, and the reading ends before them. Turn the switch off and read it again to hear them.
+- In **Settings → Reading → Read-ahead and pauses**, add a pause between sentences. While a downloaded voice reads, the player shows how much audio is ready.
+- If Chrome's folder picker isn't available, **Make audiobook** produces one file with a **Save audiobook** button.
+- If the graphics card won't start, Kokoro and Supertonic use the CPU when **Device** is **Auto**. No setup is needed to review this.
 
 ## Local feature checks
 

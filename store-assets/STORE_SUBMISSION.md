@@ -1,6 +1,6 @@
 # Tellry 4.9.0 — Chrome Web Store submission guide
 
-Draft for the next submission. The export editor and M4B writer use the existing permissions. Check the final ZIP and dashboard declarations before submitting. The [reviewer notes](REVIEWER_NOTES.md) include a test that needs no account or paid service.
+Text for the next submission. 4.9.0 asks for no new permissions. Its manifest adds `cross_origin_embedder_policy` and `cross_origin_opener_policy`, which let on-device voices use more than one CPU thread. Check the final ZIP and dashboard declarations before submitting. The [reviewer notes](REVIEWER_NOTES.md) include a test that needs no account or paid service.
 
 ## Store listing
 
@@ -19,13 +19,15 @@ Follow along at your own pace
 
 Use the small player to pause, change speed or jump to another paragraph. Open the side panel to see a live transcript and click a sentence to hear it. You can also highlight individual words, dim surrounding text or turn on a reading ruler.
 
+Comments under an article are skipped when the page marks them clearly. Turn this off in Reading settings to hear them.
+
 Read your documents
 
 Open an article or a document in Reader view and adjust the font, spacing and line length. Tellry can recognise text in scanned pages on your computer. You can also listen to an open Google Doc without saving a separate file.
 
 Choose how you listen
 
-The default voice runs in your browser. Once the model is cached, it can read offline. You don’t need a Tellry account.
+The default voice runs in your browser. Once the model is cached, it can read offline. You don’t need a Tellry account. Downloaded voices prepare audio ahead of you, and you choose how far. You can also add pauses between sentences, paragraphs and table rows.
 
 You can also use a system voice, connect a cloud provider with your own API key, or choose a speech server. Online voices and servers receive the text they speak, including any messages or recognised text you ask them to read. Cloud providers may charge for speech. You can check estimated spending and set a monthly limit in settings.
 
@@ -41,7 +43,7 @@ Optional Chrome sync can share preferences between your devices. Saved servers a
 
 Make an audiobook
 
-With a supported voice, save a single MP3, a numbered MP3 for each chapter or one M4B audiobook with chapter markers. Add a title, author and cover to your audiobook. Tellry uses AAC for M4B when available. Otherwise it tells you before you start that the book will use MP3 audio, which some players cannot play.
+With a supported voice, save a single MP3, a numbered MP3 for each chapter or one M4B audiobook with chapter markers. Add a title, author and cover to your audiobook. Tellry uses AAC for M4B when available. Otherwise it tells you before you start that the book will use MP3 audio, which some players cannot play. If your browser can’t save into a folder, Tellry gives you the finished book as a single file.
 
 Find and replace a name across chapters, undo or redo edits and review the new estimate. Your source stays unchanged. Tellry tells you if the cost is unknown. When you start, an online voice or speech server receives the text to speak, including your edits.
 
@@ -107,6 +109,7 @@ Saved titles, URLs, progress, collections, bookmarks and notes stay local. Reade
 
 - The open editor keeps unsaved edits in memory. Save draft encrypts the title, save time and changed chapters in this Chrome profile with a profile-local key. A text fingerprint and revision identify the draft. The user can view, copy and delete edits under Saved drafts on this device. Drafts remain until deleted or extension data is cleared. Applying edits creates a new quote, which can hold speech text in session storage for ten minutes. Starting an export sends speech text, including edits, to the selected cloud provider or server if one is used.
 - Audiobook recovery uses encrypted clips, fingerprints and pending request markers in the current Chrome profile. Tellry clears temporary progress after verifying a numbered MP3 chapter or saving the complete M4B, or during cleanup after seven days of inactivity. **Delete all audiobook progress** clears saved clips and charge warnings. Drafts, quotes and temporary clips are excluded from preference backups and sync.
+- When the browser can’t open a folder, the finished book waits in Tellry’s private browser storage, unencrypted, until the user deletes it under **Files** or seven days pass.
 - Chrome's folder picker grants access to the chosen folder. Tellry checks matching numbered MP3s there before resuming. The user chooses the folder again on reopening. Finished files can include chapter names, title, author and cover art. Numbered MP3s also include a track fingerprint. Cover art stays local. Files remain until the user deletes them.
 
 ## Manual submission checklist

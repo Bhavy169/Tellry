@@ -23,13 +23,13 @@ The three switches above the dictionary leave out web addresses, markers like [1
 
 ![Six switches: say table headings with values, skip footnotes and references, skip comments, skip repeated headings, read code blocks, read mathematical expressions](images/article-content.webp "These apply the next time you start reading a web page.")
 
-*New in 4.9* **Skip comments** leaves out the comments under an article, and it's on unless you turn it off. Tellry only skips comments that a page marks clearly. Sites made for discussion, such as Reddit, are still read in full. To hear one comment, select it and choose **Read selection aloud**.
+**Skip comments** leaves out the comments under an article, and it's on unless you turn it off. Tellry only skips comments that a page marks clearly. Sites made for discussion, such as Reddit, are still read in full. To hear one comment, select it and choose **Read selection aloud**.
 
 ## Set the pace
 
 Change the speed in the popup or the player. The voice keeps its normal pitch.
 
-*New in 4.9* **Settings → Reading → Read-ahead and pauses** adds a pause between sentences, paragraphs or table rows, and sets how much audio Tellry prepares in advance.
+**Settings → Reading → Read-ahead and pauses** adds a pause between sentences, paragraphs or table rows, and sets how much audio Tellry prepares in advance.
 
 ![Settings for how much audio to prepare ahead and how long to pause between sentences, paragraphs and table rows](images/read-ahead.webp "A longer read-ahead helps when you skip around. It uses more memory and battery.")
 

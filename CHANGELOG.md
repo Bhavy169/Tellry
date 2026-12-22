@@ -4,7 +4,7 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
-## 4.9.0 (unreleased)
+## 4.9.0 (22 December 2026)
 
 - Downloaded voices use up to four CPU threads instead of one, so speech is ready sooner and playback waits less. In our tests on one PC, Kitten TTS 2 Mini went from slower than real time to about twice real time. The gain depends on the voice and your processor. No new permissions.
 - The player and side panel show the listening time ready after the current clip at your chosen speed.

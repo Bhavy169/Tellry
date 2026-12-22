@@ -1,6 +1,6 @@
 # Tellry 4.9.0 verification
 
-Tested on Windows with Chrome for Testing 155.0.8059.39 on 21 December 2026. The manifest differs from 4.8.0 in the version and the two cross-origin isolation keys described under [CPU threads](#cpu-threads). Permissions are unchanged. The tests use isolated profiles, synthetic documents and local speech. No paid speech service was used.
+Tested on Windows with Chrome for Testing 155.0.8059.39 on 21 and 22 December 2026. The manifest differs from 4.8.0 in the version and the two cross-origin isolation keys described under [CPU threads](#cpu-threads). Permissions are unchanged. The tests use isolated profiles, synthetic documents and local speech. No paid speech service was used.
 
 ## Reproduce
 

@@ -1,6 +1,6 @@
 # Change how it looks
 
-Choose how the page looks while Tellry reads it. Everything here is in **Settings → Display**, with a preview at the top.
+Choose how the page looks while Tellry reads it. Most of this is in **Settings → Display**, with a preview at the top.
 
 ![Highlight colours for the sentence, its paragraph and the word, with switches to fade the rest of the page and show a reading ruler](images/highlight.webp "Changes show up straight away, even while Tellry is reading.")
 
@@ -21,6 +21,12 @@ Kindle and Google Docs only show the sentence highlight.
 ## Move the player
 
 Drag the handle on the left of the player, or click it to choose the bottom centre or a corner. Tellry remembers the place for each site. Double-click the handle to put it back.
+
+## Use dark mode
+
+Tellry follows your browser's light or dark mode, so there's nothing to turn on in Tellry. In Chrome, open a new tab, choose **Customize Chrome** and pick **Dark** under **Appearance**. **Device** follows your computer instead.
+
+Reader view can stay dark whatever your browser uses. Open **Text** at the top and set **Background** to **Dark**.
 
 ## Change Tellry's colour
 

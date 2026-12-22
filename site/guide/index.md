@@ -11,7 +11,7 @@ Tellry reads web pages, documents and books aloud and highlights each sentence a
 
 ![Tellry's popup with a Read this page button, a Start from button, document buttons, the queue, the voice, the speed and a sleep timer](images/popup.webp "The popup. The first time, it also asks whether to remember where you stop.")
 
-![An article being read: the current sentence is highlighted in yellow and a small player sits at the bottom of the page](images/player.webp "The page while Tellry reads it. The “ready” time in the player is new in 4.9.")
+![An article being read: the current sentence is highlighted in yellow and a small player sits at the bottom of the page](images/player.webp "The page while Tellry reads it. The “ready” time is how much audio is waiting after the current clip.")
 
 The default voice, Kokoro, is free and runs on your own computer. You don't need an account or a key.
 
@@ -34,4 +34,4 @@ Press <kbd>/</kbd> to search the guide.
 
 ## Which version this describes
 
-This guide describes Tellry 4.8. Features marked *New in 4.9* aren't released yet. To see your version, open **Settings → Shortcuts & help** and look under **Updates**. The Chrome Web Store can be a version behind while Google reviews an update.
+This guide describes Tellry 4.9. To see your version, open **Settings → Shortcuts & help** and look under **Updates**. The Chrome Web Store can be behind while Google reviews an update, so your copy may not have everything here yet. The [list of changes](https://github.com/jayjay181818/Tellry/blob/master/CHANGELOG.md) says what came in each version.

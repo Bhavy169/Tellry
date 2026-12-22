@@ -14,7 +14,7 @@ The first time you use a voice on your computer, Tellry downloads it. Later read
 
 ## The player says my voice couldn't start
 
-If the voice runs on your computer, your graphics card may be busy or out of memory. Go to **Settings → Voices**, set **Device** to **CPU (WASM)** and press **Try again** on the page. This works for Kokoro and Supertonic. *New in 4.9* Tellry does this by itself when **Device** is **Auto**.
+If the voice runs on your computer, your graphics card may be busy or out of memory. Kokoro and Supertonic switch to the CPU by themselves when **Device** is **Auto** in **Settings → Voices**. If you chose **WebGPU**, or have a version before 4.9, set **Device** to **CPU (WASM)** and press **Try again** on the page.
 
 If it still won't start, open **Offline voices** on the same page and press **Check files**.
 
