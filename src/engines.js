@@ -19,6 +19,10 @@ const RETRY_DELAYS = [1000, 3000];
 // to one of these, so only these values ever set a timer, and no answer holds a retry past the last.
 const RETRY_AFTER_WAITS = [1000, 2000, 3000, 5000, 7500, 10_000];
 const MAX_RETRY_WAIT = RETRY_AFTER_WAITS.at(-1);
+// Google's limits per minute (googleLimit) say how much of the minute is left, usually 15 to 60
+// seconds. Rounded up to one of these; only a `patient` request waits past MAX_RETRY_WAIT.
+const MINUTE_WAITS = [...RETRY_AFTER_WAITS, 15_000, 20_000, 25_000, 30_000, 35_000, 40_000, 45_000, 50_000, 55_000, 60_000];
+const MAX_PATIENT_WAIT = MINUTE_WAITS.at(-1);
 
 /** The error a cancelled synthesis fails with: never shown, retried or replaced by another voice. */
 export function cancelledError(label) {
@@ -47,14 +51,21 @@ function pause(ms, signal, label) {
  * no further try starts, and the pause before one ends at once. `onAttemptFailed` is told of every
  * try that fails, the last one and a cancelled one included, so usage can count tries a provider
  * may have charged for (see usage.js). A refusal from beforeRetry isn't a provider attempt.
+ * `patient`: given, a try waits up to a minute when the service asks for that long; once the wait is
+ * over it says whether the speech is still wanted. Without it such an error fails at once, since a
+ * sooner try would only be turned away again. `onAttempt` is told as each try is sent.
  */
-async function withRetries(attempt, label, { onStatus, signal, onAttemptFailed, beforeRetry, singleAttempt }, retryIf = (error) => error.retryable) {
+async function withRetries(attempt, label, { onStatus, signal, onAttempt, onAttemptFailed, beforeRetry, singleAttempt, patient }, retryIf = (error) => error.retryable) {
+  let waitedLong = false;
   for (let tries = 0; ; tries++) {
     if (signal?.aborted) throw cancelledError(label);
     if (tries && beforeRetry) {
       await beforeRetry();
       if (signal?.aborted) throw cancelledError(label);
     }
+    // Asked last: reading can move on during the checks above too.
+    if (waitedLong && !patient()) throw cancelledError(label);
+    onAttempt?.();
     try {
       return await attempt();
     } catch (error) {
@@ -64,10 +75,16 @@ async function withRetries(attempt, label, { onStatus, signal, onAttemptFailed, 
       } catch {}
       if (signal?.aborted) throw cancelledError(label);
       if (singleAttempt || !retryIf(error) || tries >= RETRY_DELAYS.length) throw error;
-      onStatus?.(`${label} ${error.timedOut ? "didn't respond" : 'had a problem'}, retrying…`);
-      // Only a wait within the limit is honoured, whatever set it: an error can carry text a server sent.
       const asked = error.retryAfter;
-      const wait = typeof asked === 'number' && asked > 0 && asked <= MAX_RETRY_WAIT ? asked : RETRY_DELAYS[tries];
+      const longest = patient ? MAX_PATIENT_WAIT : MAX_RETRY_WAIT;
+      if (asked > longest) throw error;
+      // Only a wait within the limit is honoured, whatever set it: an error can carry text a server sent.
+      const wait = typeof asked === 'number' && asked > 0 && asked <= longest ? asked : RETRY_DELAYS[tries];
+      waitedLong = wait > MAX_RETRY_WAIT;
+      const slowDown = error.status === 429 || error.code === 'rate-limit';
+      const why = error.timedOut ? "didn't respond" : slowDown ? 'asked Tellry to slow down' : 'had a problem';
+      // The player gives a status two narrow lines: a longer one would lose how long the wait is.
+      onStatus?.(waitedLong ? `${label} asked for a pause of up to a minute…` : `${label} ${why}, retrying…`);
       await pause(wait, signal, label);
     }
   }
@@ -158,6 +175,7 @@ async function requestOnce(url, init, label, as, timeouts, signal) {
       // The player shows the message; the raw response is available in its error details.
       let message = '';
       let raw = '';
+      let limit = null;
       try {
         const body = await (await readBody()).text();
         raw = body;
@@ -165,6 +183,7 @@ async function requestOnce(url, init, label, as, timeouts, signal) {
           const json = JSON.parse(body);
           message = serverMessage(json);
           raw = JSON.stringify(json, null, 2);
+          if (res.status === 429) limit = googleLimit(json);
         } catch {
           message = body;
         }
@@ -172,6 +191,14 @@ async function requestOnce(url, init, label, as, timeouts, signal) {
       const error = new Error(`${label} ${res.status}: ${(message || res.statusText).slice(0, 1000)}`);
       if (raw && raw.trim() !== message.trim()) error.detail = raw.slice(0, 4000);
       error.status = res.status;
+      if (limit) {
+        error.code = limit.code;
+        error.retryable = limit.code === 'rate-limit' && !(limit.seconds > 60);
+        // Google cuts its delay down to whole seconds ("9s" for 9.8), so the next one up is safe.
+        const seconds = Math.floor(limit.seconds) + 1;
+        if (seconds > 0) error.retryAfter = MINUTE_WAITS.find((ms) => ms >= seconds * 1000) ?? MAX_PATIENT_WAIT;
+        throw error;
+      }
       // Out of credit: OpenAI answers 429 "insufficient_quota", ElevenLabs 401 "quota_exceeded". Only
       // Tellry's own code goes on to the player, never the server's words (see diagnostics.js).
       const quota = /quota/i.test(message) || /quota/i.test(raw);
@@ -209,6 +236,37 @@ export function serverMessage(json) {
     ? detail.map((entry) => text(entry?.msg) || text(entry?.message) || text(entry)).filter(Boolean).join('; ')
     : text(detail) || text(detail?.message);
   return text(error?.message) || text(error) || fromDetail || text(json.message);
+}
+
+/**
+ * Which of Google's limits a 429 answer is about: { code, seconds }, or null if it isn't Google's.
+ * Google words them all alike ("You exceeded your current quota, please check your plan and billing
+ * details"), so the code comes from the details it sends along, or its message when there are none:
+ * - 'quota': no more until the account changes. Its spending cap is reached, or its plan doesn't
+ *   include this model: a limit of zero, which arrives as a limit without a value.
+ * - 'daily-limit': the day's requests are used up. It may still ask for a wait of a few seconds.
+ * - 'rate-limit': a limit per minute, or one it doesn't name. `seconds`: the wait it asks for, if any.
+ */
+export function googleLimit(json) {
+  const { status, message, details } = json?.error ?? {};
+  if (status !== 'RESOURCE_EXHAUSTED') return null;
+  const words = typeof message === 'string' ? message : '';
+  const facts = Array.isArray(details) ? details : [];
+  const limits = facts.flatMap((fact) => (Array.isArray(fact?.violations) ? fact.violations : []))
+    .filter((limit) => typeof limit?.quotaId === 'string');
+  if (/\bspend(?:ing)? cap\b|\blimit: 0(?!\.?\d)/i.test(words) || limits.some((limit) => !(limit.quotaValue > 0))) return { code: 'quota' };
+  const seconds = googleSeconds(facts.find((fact) => fact?.retryDelay)?.retryDelay)
+    ?? googleSeconds(/\bretry in ([\d.hms]+)/i.exec(words)?.[1]);
+  const daily = limits.length
+    ? limits.some((limit) => /PerDay|Daily/.test(limit.quotaId))
+    : /\bper day\b|\bdaily\b/i.test(words) || seconds > 3600; // only a day's limit takes hours to pass
+  return daily ? { code: 'daily-limit' } : { code: 'rate-limit', seconds };
+}
+
+// A wait as Google writes it ("34.07s", "17h27m55s"), in seconds; undefined for anything else.
+function googleSeconds(text) {
+  const [, hours = 0, minutes = 0, seconds] = /^(?:(\d+)h)?(?:(\d+)m)?(\d+(?:\.\d+)?)s/.exec(text) ?? [];
+  return seconds === undefined ? undefined : hours * 3600 + minutes * 60 + Number(seconds);
 }
 
 function requireKey(key, label) {
@@ -641,9 +699,10 @@ export function cacheKey(settings) {
  * `beforeRetry` renews permission after each retry delay, including for Realtime keys and sessions.
  * `alignment`: word timings are wanted, so a voice that can send them is asked to (ElevenLabs);
  * `lang` is the text's language, for finding words. `singleAttempt`: no retries (an export's clip).
+ * `patient`: for the clip being played, to wait out a limit per minute (see withRetries).
  */
-export async function synthesize(settings, text, { onStatus, signal, onAttemptFailed, beforeRetry, alignment = false, lang = 'en', singleAttempt = false, urgent = false } = {}) {
-  const options = { onStatus, signal, onAttemptFailed, beforeRetry, singleAttempt };
+export async function synthesize(settings, text, { onStatus, signal, onAttempt, onAttemptFailed, beforeRetry, alignment = false, lang = 'en', singleAttempt = false, urgent = false, patient } = {}) {
+  const options = { onStatus, signal, onAttempt, onAttemptFailed, beforeRetry, singleAttempt, patient };
   if (signal?.aborted) throw cancelledError(ENGINE_LABELS[settings.engine] || 'Speech');
   switch (settings.engine) {
     case 'openai': {

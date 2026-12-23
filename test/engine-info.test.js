@@ -34,6 +34,8 @@ test('a cloud price is the chosen model\'s, from models.json, with the others an
 
   const estimated = facts('openai', { settings: { ...settings, openai: { model: 'gpt-4o-mini-tts' } } });
   assert.match(estimated.price, /^About \$0\.0144 a minute$/, 'an estimate says so');
+  assert.equal(estimated.priceNotes.at(-1), 'Shuts down 6 Jan 2027, then gpt-realtime-2.1-mini at $0.024 a minute.');
+  assert.ok(!facts('openai', { settings: { ...settings, openai: { model: 'gpt-realtime-2.1-mini' } } }).priceNotes.some((note) => /Shuts down/.test(note)));
   assert.equal(facts('openrouter').price, 'Priced per model');
   // ElevenLabs bills the text: its rate, and the pace its estimate a minute assumes, as models.json gives them.
   const eleven = facts('elevenlabs', { settings: { ...settings, elevenlabs: { model: 'eleven_v4' } } });

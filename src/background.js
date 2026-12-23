@@ -21,7 +21,7 @@ import { geminiLibrary, geminiPersonalVoices, isCatalogVoice, GEMINI_LIBRARY_KEY
 import { PREVIEW_TEXT, previewTier, previewDecision, previewPrefs, safeSampleUrl } from './previews.js';
 import { targetSettings, canReadWith, voiceTarget, voiceIdentity } from './voice-targets.js';
 import { documentVoice, resolveDocumentSpeech } from './document-speech.js';
-import { planFallback, decideFallback, activeBackup, backToMain, consentFacts, chunkingVoice, requiresSharingConsent } from './fallback.js';
+import { planFallback, decideFallback, backupLeft, activeBackup, backToMain, consentFacts, chunkingVoice, requiresSharingConsent } from './fallback.js';
 import MODELS from './models.json' with { type: 'json' };
 import { requestVoicePicker } from './voice-picker-request.js';
 import { captureKindle } from './kindle-capture.js';
@@ -691,6 +691,10 @@ async function handleFromTab(msg, tabId, title, tabUrl) {
           if (error instanceof SecretsLockedError && await speechFailed(tabId, event, { sendError: false })) return { ok: true };
           throw error;
         }
+        // Gemini can ask for a wait of up to a minute (engines.js): too long if a backup can read on.
+        const backupReady = speech.engine === 'gemini' && !msg.localChat && await backupLeft({
+          settings, voice, saved: (await chrome.storage.session.get(FALLBACK_KEY))[FALLBACK_KEY], canUse: usable,
+        });
         if (overtaken()) return { ok: true }; // stopped, or another sentence asked for, meanwhile
         // Starting the offscreen document takes a moment, and a Stop in it finds no document to stop:
         // the turn is checked again once it's there, right before the sentence is sent.
@@ -703,6 +707,7 @@ async function handleFromTab(msg, tabId, title, tabUrl) {
           cmd: 'speak', tabId, seq: msg.seq, text: msg.text,
           prefetch: Array.isArray(msg.prefetch) ? msg.prefetch.slice(0, local ? aheadWindow(speech).clips : 3) : undefined,
           ...(msg.tablePlayback === true && local && { tablePlayback: true }),
+          ...(backupReady && { backupReady }),
           startAt: msg.startAt, title, settings: speech, lang: pageLang(msg.lang),
         });
       }

@@ -1,6 +1,6 @@
-# Tellry 4.10.0 — Chrome Web Store submission guide
+# Tellry 4.10.1 — Chrome Web Store submission guide
 
-Text for the next submission. 4.10.0 includes everything in 4.9.0, which was not submitted. Neither asks for new permissions. The manifest adds `cross_origin_embedder_policy` and `cross_origin_opener_policy`, which let on-device voices use more than one CPU thread. Check the final ZIP and dashboard declarations before submitting. The [reviewer notes](REVIEWER_NOTES.md) include a test that needs no account or paid service.
+Compared with 4.10.0, only the version changes in the manifest. This update improves how Tellry handles voice service limits, retries and model changes. Check the final ZIP and dashboard declarations before submitting. The [reviewer notes](REVIEWER_NOTES.md) include checks that need no account or paid service.
 
 ## Store listing
 
@@ -116,7 +116,7 @@ Saved titles, URLs, progress, collections, bookmarks and notes stay local. Reade
 
 Publishing a GitHub release does not upload or submit anything to the Chrome Web Store.
 
-1. Download `tellry-4.10.0.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/jayjay181818/Tellry/releases). Compare the ZIP’s SHA-256 and run `gh attestation verify tellry-4.10.0.zip --repo jayjay181818/Tellry --signer-workflow jayjay181818/Tellry/.github/workflows/release.yml --source-ref refs/tags/v4.10.0`. Use the verified ZIP unchanged.
+1. Download `tellry-4.10.1.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/jayjay181818/Tellry/releases). Compare the ZIP’s SHA-256 and run `gh attestation verify tellry-4.10.1.zip --repo jayjay181818/Tellry --signer-workflow jayjay181818/Tellry/.github/workflows/release.yml --source-ref refs/tags/v4.10.1`. Use the verified ZIP unchanged.
 2. Check that the [public privacy policy](https://jayjay181818.github.io/Tellry/privacy.html) reflects the package. Review the listing, screenshots, permission justifications, disclosures and certifications together.
 3. Upload the verified ZIP as a draft, include the [reviewer notes](REVIEWER_NOTES.md) and submit for review manually.
 

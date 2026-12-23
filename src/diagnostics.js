@@ -4,9 +4,10 @@
 // Two rules keep reports private:
 // - A problem's category comes only from structured facts that Tellry sets itself (an error code
 //   from its own throw sites, an HTTP status number, a time-out flag); the player never reads the
-//   wording of a server's message. One code is chosen with the help of that wording, in engines.js:
+//   wording of a server's message. Three codes are chosen with the help of the answer, in engines.js:
 //   'quota', for an HTTP 401/402/403/429 whose body mentions quota, as OpenAI and ElevenLabs answer
-//   when an account is out of credit. Only the code goes on, never the words.
+//   when an account is out of credit; and for Google, which mentions quota for every limit, 'quota',
+//   'daily-limit' or 'rate-limit' by the limit it names. Only the code goes on, never the words.
 // - The report is built from allowlisted facts only: enums, small numbers and version strings
 //   checked against fixed patterns or lists. Nothing free-form goes in: no server text, keys,
 //   addresses, page text, saved-server names or ids, file paths, or settings typed in by hand.
@@ -16,7 +17,7 @@ import { SERVER_GUIDANCE } from './server-transport.js';
 
 /** Every category a problem can fall into. */
 export const ERROR_CATEGORIES = [
-  'keys-locked', 'keys-unreadable', 'key-missing', 'key-rejected', 'out-of-credit', 'rate-limited',
+  'keys-locked', 'keys-unreadable', 'key-missing', 'key-rejected', 'out-of-credit', 'rate-limited', 'daily-limit',
   'offline', 'unreachable', 'timed-out', 'service-error', 'bad-request', 'server-address', 'voice-blend', 'voice-unavailable',
   'playback', 'no-text', 'kindle', 'google-docs', 'ocr', 'disconnected', 'budget-reached', 'budget-unavailable', 'unknown',
 ];
@@ -29,9 +30,11 @@ const CODES = {
   locked: 'keys-locked', // SecretsLockedError
   unreadable: 'keys-unreadable', // SecretsUnreadableError
   'missing-key': 'key-missing',
+  'keys-changed': 'unknown', // offscreen.js: the page asks for the sentence again, so no card shows it
   'key-rejected': 'key-rejected',
   quota: 'out-of-credit',
   'rate-limit': 'rate-limited',
+  'daily-limit': 'daily-limit', // engines.js: Google's limit on requests a day
   network: 'unreachable',
   timeout: 'timed-out',
   'bad-response': 'service-error',
@@ -104,7 +107,7 @@ export function freeVoiceFor(engine) {
 
 // Categories where another voice would help: the trouble is with this voice, not the page.
 const VOICE_TROUBLE = new Set([
-  'keys-locked', 'keys-unreadable', 'key-missing', 'key-rejected', 'out-of-credit', 'rate-limited',
+  'keys-locked', 'keys-unreadable', 'key-missing', 'key-rejected', 'out-of-credit', 'rate-limited', 'daily-limit',
   'offline', 'unreachable', 'timed-out', 'service-error', 'bad-request', 'server-address', 'voice-blend', 'voice-unavailable', 'unknown',
   'budget-reached', 'budget-unavailable',
 ]);
@@ -133,7 +136,8 @@ export function recoveryFor(category, { engine, name = 'the voice', serverCost }
     'key-missing': ['error', `${Name} needs an API key`, `Add one in Tellry's settings, or switch to a voice that doesn't need one.`, [settings('Add a key in settings'), switchFree]],
     'key-rejected': ['error', `${Name} didn't accept the API key`, 'The key may be mistyped, revoked or expired, or not allowed to use this model. Check it in the settings.', [settings('Check the key in settings'), switchFree, retry]],
     'out-of-credit': ['error', `${Name} is out of credit`, 'The account has used its credit or reached its limit, so nothing more can be read with it until that changes.', [switchFree, settings(), retry]],
-    'rate-limited': ['error', `${Name} is busy`, 'It asked Tellry to slow down. Tellry already tried again; wait a moment, then try once more.', [retry, switchFree]],
+    'rate-limited': ['error', `${Name} is limiting requests`, 'It asked Tellry to slow down, often because of a limit on requests per minute. Wait a minute, then try again.', [retry, switchFree]],
+    'daily-limit': ['error', `${Name}'s daily limit is reached`, 'Google allows a set number of requests a day, more on its higher tiers. It starts counting again at midnight Pacific time. Use another voice until then.', [switchFree, settings(), retry]],
     offline: ['error', "You're offline", `${Name} needs the internet. Try again once you're connected, or use a voice that runs on this computer.`, [retry, switchFree]],
     'server-address': ['error', 'Check your speech server address', SERVER_GUIDANCE, [voiceSettings('Edit server address'), switchFree]],
     unreachable: ['error', `Tellry couldn't reach ${name}`, engine === 'localServer'

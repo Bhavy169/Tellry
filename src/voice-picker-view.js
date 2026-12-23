@@ -56,12 +56,16 @@ export function previewProblem(result) {
     'no-key': 'This voice has no API key yet.',
     locked: 'Your API keys are locked. Unlock them to hear this voice.',
     unreadable: "Tellry can't read your API keys.",
+    'keys-changed': 'Your API keys changed. Press Preview again.',
     'no-access': 'Tellry has no access to this voice yet.',
     'unknown-voice': 'That voice is no longer available.',
     'preview-changed': 'The server address or cost changed. Check the details and press Preview again.',
     // The spending limit (spending.js): a preview a paid voice makes is held to it like reading.
     'budget-reached': "This month's spending limit is reached, so paid voices, and servers not marked free, make no new previews. Ones you've heard before still play.",
     'budget-unavailable': "Tellry couldn't check your spending limit, so nothing was sent. Try again in a moment.",
+    // Google's message blames billing for every limit (engines.js googleLimit).
+    'rate-limit': 'This voice is limiting requests. Wait a minute, then try again.',
+    'daily-limit': "This voice's daily limit is reached. Google starts counting again at midnight Pacific time.",
     cancelled: '',
   };
   if (Object.hasOwn(said, result.code)) return said[result.code];

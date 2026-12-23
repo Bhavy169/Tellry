@@ -1,8 +1,14 @@
-# Tellry 4.10.0 reviewer notes
+# Tellry 4.10.1 reviewer notes
 
 ## New in this version
 
-- No permissions were added. The manifest adds `cross_origin_embedder_policy` and `cross_origin_opener_policy`, which isolate Tellry's own pages so that on-device voices can use up to four CPU threads.
+- Only the version changed in the manifest since 4.10.0. The update adds no permissions or speech providers.
+- In **Settings → Voices**, select Google Gemini to see the age requirement and link to Google's terms. The player can wait for a per-minute limit to pass. Daily limits and account credit problems have separate messages.
+- Before 6 January 2027, selecting `gpt-4o-mini-tts` under OpenAI shows the upcoming model change and estimated cost in Settings. The player warns affected users when they read. Tellry remembers the retired model and dismissed notice in this browser profile.
+- When retrying a sentence, Tellry checks for key changes and avoids reusing a key that was removed, replaced or locked. The local checks below need no API key or paid service.
+
+## Other features to try
+
 - **Phonon** is a new English voice that runs in the browser. Choose it in **Settings → Voices** and read a page. It downloads 65 MB of model data from Hugging Face the first time, then works offline. No account is needed.
 - **Skip comments** is on in **Settings → Reading → Article content**. Read an article that has comments under it, and the reading ends before them. Turn the switch off and read it again to hear them.
 - In **Settings → Reading → Read-ahead and pauses**, add a pause between sentences. While a downloaded voice reads, the player shows how much audio is ready.

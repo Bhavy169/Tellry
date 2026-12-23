@@ -38,7 +38,7 @@ import {
 import { siteHostOf, resolveSettingsForHost } from './site-prefs.js';
 import { normalizeSleepTimer } from './sleep-timer.js';
 import { browserFacts, classifyError, diagnosticFacts, diagnosticsText, httpStatus } from './diagnostics.js';
-import { createPlayer } from './player.js';
+import { createPlayer, readingVoice } from './player.js';
 import { fallbackPrefs, fallbackCard, fallbackQuestion } from './fallback.js';
 import { locateInChunk, wordAt } from './word-timing.js';
 import { sentenceIntact, wordRange } from './word-ranges.js';
@@ -46,6 +46,7 @@ import { displayOf, pageCss, paragraphFill, FORCED_COLOURS } from './reading-dis
 import { createRuler, fadeColours } from './display-page.js';
 import { keepInView, visibleBox } from './follow-scroll.js';
 import { serverCost } from './local-profiles.js';
+import { MODEL_NOTICES_KEY, modelNotice } from './model-notice.js';
 import MODELS from './models.json';
 
 // Seconds of the second-to-last sentence left when a Kindle page is turned early (as in offscreen.js).
@@ -2715,6 +2716,7 @@ function main() {
       case 'started':
         if (state.status !== 'paused') setStatus('playing');
         ui.setInfo(state.fallback?.notice ? '' : state.sourceInfo); // '': a backup's notice shows
+        tellOfModel().catch(() => {});
         break;
       case 'nearly-ended':
         if (state.status === 'playing') turnEarly();
@@ -2793,6 +2795,13 @@ function main() {
         ui.setInfo(msg.status);
         break;
       case 'error':
+        if (msg.code === 'keys-changed') {
+          // The keys changed while this sentence waited to be tried again: asked for afresh, it gets
+          // the key there is now, or the offer to unlock or add one.
+          if (state.chunk) state.chunk.audioKey = null;
+          if (state.status !== 'paused') play(state.idx);
+          break;
+        }
         fail(msg.message, { detail: msg.detail, code: msg.code, status: msg.status, timedOut: msg.timedOut === true });
         break;
       case 'fallback':
@@ -2807,6 +2816,26 @@ function main() {
         askAboutBackup(msg);
         break;
     }
+  }
+
+  // The voice's model is about to be retired, or was: said as a reading starts until the reader closes
+  // the note, then never again. It gives way to any other note or problem.
+  let toldOfModel = null;
+  async function tellOfModel() {
+    const note = modelNotice(readingVoice(state), { models: MODELS });
+    if (!note || note.model === toldOfModel || ui.hasNotice) return;
+    const saved = (await chrome.storage.local.get(MODEL_NOTICES_KEY))[MODEL_NOTICES_KEY];
+    const told = Array.isArray(saved) ? saved : [];
+    if (told.includes(note.model)) toldOfModel = note.model;
+    if (note.model === toldOfModel || ui.hasNotice || state.status !== 'playing') return;
+    ui.showNotice({
+      ...note,
+      aside: true,
+      onSeen: () => {
+        toldOfModel = note.model;
+        chrome.storage.local.set({ [MODEL_NOTICES_KEY]: [...told, note.model] }).catch(() => {});
+      },
+    });
   }
 
   function updateReadingSettings(s) {

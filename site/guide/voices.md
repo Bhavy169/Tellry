@@ -11,7 +11,7 @@ An engine is what makes the speech. Open **Settings → Voices** to compare them
 | Engine | Where it runs | Good for |
 |---|---|---|
 | Kokoro | Your computer | Natural English. This is the default. |
-| Phonon | Your computer | Fast, natural English in 42 voices, some of them storybook characters. *New in 4.10* |
+| Phonon | Your computer | Fast, natural English in 42 voices, some of them storybook characters. |
 | Supertonic | Your computer | English, Spanish, French, Portuguese and Korean |
 | Piper | Your computer | More languages, with a small download for each voice |
 | Kitten TTS | Your computer | The smallest downloads, and up to 16 languages including Japanese |
@@ -21,6 +21,8 @@ An engine is what makes the speech. Open **Settings → Voices** to compare them
 
 > [!IMPORTANT]
 > Online voices and servers receive the text they read, including emails and chats. Voices that run on your computer don't send it anywhere.
+
+If you use OpenAI, check [whether your model changes on 6 January](keys-and-costs.md#openai-voices-on-6-january-2027). If you use Gemini, see [what to do when Google limits requests](problems.md#gemini-asks-tellry-to-slow-down).
 
 ## Pick a voice
 

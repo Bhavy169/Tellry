@@ -826,3 +826,22 @@ test('audio in another tab pauses only when opted in and still audible', async t
   assert.deepEqual(sent, [[42, { type: 'control', action: 'pause', reason: 'other-audio' }]]);
   await session.remove('readerState');
 });
+
+test('a Gemini sentence says whether a backup can read on; other voices and chats never do', async (t) => {
+  t.after(() => local.set({ settings: { engine: 'gemini' } }));
+  const kore = { engine: 'gemini', options: { model: 'gemini-3.8-flash-tts', voice: 'Kore' } };
+  const kokoro = { engine: 'kokoro', options: { voice: 'af_heart', device: 'auto' } };
+  let seq = 700;
+  const ready = async (settings, more = {}) => {
+    await local.set({ settings: { gemini: kore.options, ...settings } });
+    await send({ type: 'speak', seq: ++seq, text: 'Reading.', ...more }, senders.tab(9));
+    const call = fake.runtimeMessages.findLast((m) => m.cmd === 'speak');
+    assert.equal(call.seq, seq);
+    return call.backupReady;
+  };
+  assert.equal(await ready({ engine: 'gemini', fallbacks: [kokoro] }), true);
+  assert.equal(await ready({ engine: 'gemini', fallbacks: [kore] }), undefined, 'the voice itself');
+  assert.equal(await ready({ engine: 'gemini', fallbacks: [] }), undefined);
+  assert.equal(await ready({ engine: 'kokoro', fallbacks: [kore] }), undefined);
+  assert.equal(await ready({ engine: 'gemini', fallbacks: [kokoro] }, { localChat: 'af_heart' }), undefined);
+});

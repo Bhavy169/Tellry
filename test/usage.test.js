@@ -210,6 +210,29 @@ test('a clip made first time is one record with its measured length', async () =
   assert.doesNotMatch(JSON.stringify(reports), /Hello|sk-never-kept/);
 });
 
+test('a clip sent again after midnight counts on the day, and in the month, of its last try', async () => {
+  const reports = [];
+  let clock = at(2026, 12, 31, 23, 59);
+  await synthesizeCounted(async (_settings, _text, { onAttempt, onAttemptFailed }) => {
+    onAttempt();
+    onAttemptFailed(Object.assign(new Error('429'), { retryable: true, status: 429 }));
+    clock = at(2027, 1, 1, 0, 0);
+    onAttempt();
+    clock = at(2027, 1, 1, 0, 1);
+    return blob;
+  }, { engine: 'gemini', gemini: { model: 'gemini-3.8-flash-tts' } }, 'Hello.', {
+    measure: async () => ({ ms: 900, estimated: false }), report: (r) => reports.push(r), waitForMeasurement: true, now: () => clock,
+  });
+  assert.deepEqual(reports.map((r) => [r.ok, dayKey(r.startedAt)]), [[true, '2027-01-01']]);
+
+  // A voice that never says when it sends anything (one in the browser) counts from when it was asked.
+  clock = at(2026, 12, 31, 23, 59);
+  await synthesizeCounted(async () => { clock = at(2027, 1, 1, 0, 1); return blob; }, { engine: 'kokoro', kokoro: {} }, 'Hello.', {
+    measure: async () => ({ ms: 900, estimated: false }), report: (r) => reports.push(r), waitForMeasurement: true, now: () => clock,
+  });
+  assert.equal(dayKey(reports.at(-1).startedAt), '2026-12-31');
+});
+
 test('a cancelled clip is not a failure: nothing tried, nothing reported; tries before the cancel are kept', async () => {
   const cancelled = () => Object.assign(new Error('OpenAI: cancelled.'), { cancelled: true });
   const quiet = counted(async () => {

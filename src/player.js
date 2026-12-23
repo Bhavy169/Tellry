@@ -952,7 +952,8 @@ export function createPlayer(h) {
   // Cross-fades the status text to the latest message (or the placeholder).
   function paintInfo() {
     const box = $('.info');
-    const text = problem ? problem.advice.title : info.text || placeholder();
+    // What's happening (waiting, or why it paused) shows over a note that only needs reading once.
+    const text = problem && !(problem.aside && info.text) ? problem.advice.title : info.text || placeholder();
     const tone = problem?.advice.tone;
     const classes = { problem: !!problem, error: tone === 'error', lock: tone === 'lock', placeholder: !problem && !info.text, voice: !problem && !!h.onVoice };
     const same = box.dataset.shown === text && Object.entries(classes).every(([name, on]) => box.classList.contains(name) === on);
@@ -1044,8 +1045,11 @@ export function createPlayer(h) {
 
   function runAction(action) {
     const fromCard = $('.card').contains(focused());
+    const noted = problem?.aside;
+    problem?.onSeen?.();
     if (action === 'settings' || action === 'fallback-settings' || action === 'usage-settings' || action === 'voice-settings') {
       h.onSettings({ 'fallback-settings': 'fallbacks', 'usage-settings': 'usage', 'voice-settings': 'voices' }[action]);
+      if (noted) ui.clearNotice();
       return;
     }
     // A backup voice (content.js): the reader's answer to a question, or what to do once one reads.
@@ -1065,7 +1069,11 @@ export function createPlayer(h) {
   const NOTICE_ACTIONS = new Set(['ok', 'fallback-use', 'fallback-skip', 'fallback-stay', 'main-voice', 'open-ocr-reader']);
 
   // Dismissing a note that a backup reads clears it; a question stays open, one click away.
-  $('.dismiss').addEventListener('click', () => (problem?.dismissible ? ui.clearNotice() : closeCard({ restoreFocus: true })));
+  $('.dismiss').addEventListener('click', () => {
+    problem?.onSeen?.();
+    if (problem?.dismissible) ui.clearNotice();
+    else closeCard({ restoreFocus: true });
+  });
   $('.actions').addEventListener('click', (e) => {
     const button = e.target.closest('button[data-action]');
     if (button && !isDisabled(button)) runAction(button.dataset.action);
@@ -1283,13 +1291,17 @@ export function createPlayer(h) {
      * costs money reads, or that a backup is reading. { title, body, actions: [{ action, label }],
      * dismissible }: a question isn't dismissible (closing the card leaves it open on the status
      * line). The card opens without taking the focus, and nothing from it goes in a bug report.
+     * `aside`: a note about neither this reading nor its voice's state, so the status line goes on
+     * saying what's happening. `onSeen` is called when the reader closes it or takes an action.
      */
-    showNotice({ title, body = '', actions = [], dismissible = true }) {
-      showCard({ category: 'notice', message: '', detail: '', notice: true, dismissible, advice: { title, body, tone: 'info', actions } });
+    showNotice({ title, body = '', actions = [], dismissible = true, aside = false, onSeen }) {
+      showCard({ category: 'notice', message: '', detail: '', notice: true, dismissible, aside, onSeen, advice: { title, body, tone: 'info', actions } });
     },
     clearNotice() {
       if (problem?.notice) ui.clearError();
     },
+    /** Whether a problem or a note is on the status line, its card open or not. */
+    get hasNotice() { return !!problem; },
     clearError() {
       if (!problem) return;
       const hadFocus = $('.card').contains(focused()) || focused() === $('.info');
