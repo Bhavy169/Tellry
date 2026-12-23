@@ -236,6 +236,21 @@ test('the wait before an in-browser voice unloads its model shows only for those
   assert.deepEqual(shownFor, { kokoro: true, phonon: true, supertonic: true, piper: true, kitten: true, localServer: false, system: false, gemini: false });
 });
 
+// --- Gemini: Google's age rule ---
+
+test("Gemini's settings give Google's age rule, with a link to its terms; no other voice's do", async () => {
+  const page = await openPage('options.html', { settings: { engine: 'openai' } });
+  await wait();
+  const shown = () => page.$$('.engine.active').filter((block) => /18 or over/.test(block.textContent)).map((block) => block.dataset.engine);
+  assert.deepEqual(shown(), []);
+  card(page, 'gemini').click();
+  await wait();
+  assert.deepEqual(shown(), ['gemini']);
+  const link = page.$('.engine[data-engine="gemini"] .note a');
+  assert.equal(link.href, 'https://aistudio.google.com/docs/terms');
+  assert.deepEqual([link.target, link.rel], ['_blank', 'noopener']);
+});
+
 // --- API keys ---
 
 test('a key typed with its engine is kept by the key store, never in the settings', async () => {

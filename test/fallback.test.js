@@ -61,6 +61,8 @@ test('Backups: they take over for failures another voice can get past, and nothi
     [{ status: 402 }, 'credit'],
     [{ code: 'quota', status: 429 }, 'credit'], // engines.js marks an out-of-credit 429
     [{ status: 429 }, 'rate-limit'], // already retried by engines.js
+    [{ code: 'rate-limit', status: 429 }, 'rate-limit'],
+    [{ code: 'daily-limit', status: 429 }, 'daily-limit'],
     [{ status: 500 }, 'server'],
     [{ status: 503 }, 'server'],
     [{ status: 408 }, 'server'],
@@ -121,6 +123,8 @@ test('Backups: a backup reads with its own saved voice, whatever the main settin
 test('Backups: the player says which voice took over and why', () => {
   assert.equal(fallbackNotice({ from: 'OpenAI', to: 'Kokoro', reason: 'credit' }), 'Using backup: Kokoro (OpenAI is out of credit)');
   assert.equal(fallbackNotice({ from: 'Gemini', to: 'System voice', reason: 'offline' }), "Using backup: System voice (you're offline)");
+  assert.equal(fallbackNotice({ from: 'Gemini', to: 'Kokoro', reason: 'rate-limit' }), 'Using backup: Kokoro (Gemini is limiting requests)');
+  assert.equal(fallbackNotice({ from: 'Gemini', to: 'Kokoro', reason: 'daily-limit' }), "Using backup: Kokoro (Gemini's daily limit is reached)");
   assert.equal(fallbackNotice({ from: 'X', to: 'Y', reason: 'other' }), 'Using backup: Y');
 });
 

@@ -4,7 +4,7 @@ import { aheadWindow, playbackSettings } from './playback-settings.js';
 // Offscreen document: synthesizes and plays audio. Driven by the background service worker.
 import { synthesize, cacheKey, providerWordTimings, clipAlignment, cancelLocalSpeech, hideKey } from './engines.js';
 import { previewText, previewKey, safeSampleUrl } from './previews.js';
-import { failureReason } from './fallback.js';
+import { failureReason, normaliseFallbacks } from './fallback.js';
 import { recognizeKindle, cancelKindle } from './kindle-ocr.js';
 import { recognizeOcrImage, cancelOcr } from './ocr-engine.js';
 import { LEVEL_BANDS, LEVEL_FPS, bandLevels, quietestTime } from './levels.js';
@@ -113,8 +113,9 @@ for (const [key, action] of Object.entries(MEDIA_ACTIONS)) {
 // unanswered ones and those waiting to retry included, so none is paid for or retried after.
 let session = newSession(null);
 
+// `quietUntil`: the service asked Tellry to slow down, until this time (see fetchAhead).
 function newSession(voice) {
-  return { voice, controller: new AbortController(), pending: new Set() };
+  return { voice, controller: new AbortController(), pending: new Set(), quietUntil: 0 };
 }
 
 function endSession() {
@@ -225,10 +226,10 @@ function tellBudget(text) {
 
 // Count one clip across all attempts. Check the first request before starting its usage
 // record and give the engine the same check to run immediately before each retry.
-function makeSpeech(settings, text, { signal, onStatus, lang, quiet = false, urgent = false }) {
+function makeSpeech(settings, text, { signal, onStatus, lang, quiet = false, urgent = false, patient }) {
   return withinBudget(settings, (beforeRetry) => {
     const speech = (voice, said, options) => synthesize(voice, said, {
-      ...options, beforeRetry, alignment: !quiet && !!voice.highlightWords, lang, urgent,
+      ...options, beforeRetry, alignment: !quiet && !!voice.highlightWords, lang, urgent, patient,
     });
     return synthesizeCounted(speech, settings, text, { onStatus, signal, measure: clipMs, report });
   }, {
@@ -246,7 +247,7 @@ function makeSpeech(settings, text, { signal, onStatus, lang, quiet = false, urg
 // that text gets the error rather than another request. Once a speak has reported it to the page
 // it's forgotten (failureReported), so playing that text again on purpose asks afresh.
 const unreportedFailures = new Set(); // keys
-function getAudio(settings, text, onStatus, lang = 'en', urgent = false) {
+function getAudio(settings, text, onStatus, lang = 'en', urgent = false, patient = false) {
   const key = keyOf(settings, text);
   let p = cache.get(key);
   if (p && unreportedFailures.has(key)) return p;
@@ -254,7 +255,13 @@ function getAudio(settings, text, onStatus, lang = 'en', urgent = false) {
     cache.delete(key); // move to the most recent end
   } else {
     const owner = sessionFor(settings);
-    p = makeSpeech(settings, text, { onStatus, signal: owner.controller.signal, lang, urgent });
+    // After a long wait, only a clip still being played or coming up is worth asking for.
+    const wanted = () => {
+      if (current?.key !== key) return !!current?.ahead.includes(key);
+      current.requestedAt = performance.now(); // the wait says nothing about how fast the voice is
+      return true;
+    };
+    p = makeSpeech(settings, text, { onStatus, signal: owner.controller.signal, lang, urgent, patient: patient && wanted });
     owner.pending.add(key);
     p.finally(() => {
       // A cache clear or eviction can let a newer request reuse this key.
@@ -271,6 +278,7 @@ function getAudio(settings, text, onStatus, lang = 'en', urgent = false) {
         reportBuffer();
       }, () => {});
     }, (error) => {
+      if (error?.code === 'rate-limit' && error.retryAfter) owner.quietUntil = performance.now() + error.retryAfter;
       if (cache.get(key) !== p) return;
       if (error?.mayHaveBeenBilled) unreportedFailures.add(key);
       else forget(key);
@@ -279,6 +287,13 @@ function getAudio(settings, text, onStatus, lang = 'en', urgent = false) {
   cache.set(key, p);
   trimCache();
   return p;
+}
+
+// Gets a clip ready before it's needed. Asked to slow down, Tellry fetches nothing ahead until the
+// wait is over: what's left of the limit goes to the clip being played.
+function fetchAhead(settings, text, lang, urgent) {
+  if (!cache.has(keyOf(settings, text)) && sessionFor(settings).quietUntil > performance.now()) return Promise.resolve();
+  return getAudio(settings, text, undefined, lang, urgent).catch(() => {});
 }
 
 function failureReported(key) {
@@ -494,7 +509,7 @@ function playbackFailed(clip) {
 // Only one speculative synthesis at a time. On a jump the old loop can finish its
 // outstanding clip, but cannot queue any more ahead of the new playback position.
 function fillAhead(token, generation, settings, texts, lang) {
-  const next = getAudio(settings, texts[0], undefined, lang, !!token.local).catch(() => {});
+  const next = fetchAhead(settings, texts[0], lang, !!token.local);
   let index = 0;
   let seconds = 0;
   let bytes = 0;
@@ -511,7 +526,7 @@ function fillAhead(token, generation, settings, texts, lang) {
         const urgent = !!token.local && seconds / rate < reserve;
         const started = performance.now();
         const cached = cache.has(token.ahead[index]);
-        const blob = await (index === 0 ? next : getAudio(settings, texts[index], undefined, lang, urgent).catch(() => {}));
+        const blob = await (index === 0 ? next : fetchAhead(settings, texts[index], lang, urgent));
         index++;
         if (!token.local) continue;
         if (!blob) break; // no useful continuous buffer beyond a failed clip
@@ -543,7 +558,7 @@ async function speak({ tabId, seq, text, prefetch = [], settings, startAt = 0, t
   sessionFor(settings); // another voice than before: what was synthesizing for the old one stops
   const prefix = cacheKey(settings);
   current = {
-    tabId, seq, title, local, ready: false, ahead: prefetch.map((t) => `${prefix}|${t}`),
+    tabId, seq, title, local, key, requestedAt: performance.now(), ready: false, ahead: prefetch.map((t) => `${prefix}|${t}`),
     engine: settings.engine, model: usageModel(settings.engine, settings[settings.engine]?.model), reportedMs: 0,
   };
   const token = current;
@@ -552,11 +567,18 @@ async function speak({ tabId, seq, text, prefetch = [], settings, startAt = 0, t
   // A server may echo the key in an error; the reading page never sees it.
   const onStatus = (status) => emit(tabId, seq, 'status', { status: hideKey(status, settings) });
   reportBuffer();
-  const requestedAt = performance.now();
   const buffering = !sizes.has(key) && prefetch.length > 0;
   if (buffering) onStatus('Buffering…');
+  // The clip being played waits out a limit per minute, unless a backup voice can read on instead.
+  const patient = !normaliseFallbacks(settings.fallbacks).length;
+  const joined = cache.has(key);
+  const ask = () => getAudio(settings, text, onStatus, lang, !!local, patient);
   try {
-    const blob = await getAudio(settings, text, onStatus, lang, !!local);
+    const blob = await ask().catch((error) => {
+      // Fetched ahead, it gave up at a limit that can be waited out now that it's needed.
+      if (joined && patient && error.code === 'rate-limit' && error.retryAfter && current === token) return ask();
+      throw error;
+    });
     if (current !== token) return; // superseded while synthesizing
     // Start analysis only for the selected clip, alongside any remaining buffering.
     const waveform = clipLevels(blob).catch(() => null);
@@ -568,7 +590,7 @@ async function speak({ tabId, seq, text, prefetch = [], settings, startAt = 0, t
       if (buffering && !tablePlayback && !catchingUp) {
         // Short headings, seeks and unknown lengths still wait. Never hold a ready
         // pair of clips for a slow decoder. Check the live rate after measuring.
-        const minimum = Math.max(MIN_BUFFERED_MS, (performance.now() - requestedAt) * 1.5);
+        const minimum = Math.max(MIN_BUFFERED_MS, (performance.now() - token.requestedAt) * 1.5);
         const seconds = await Promise.race([next.then(() => null), clipSeconds(blob).catch(() => 0)]);
         if (seconds !== null && (startAt || !(seconds * 1000 / rate >= minimum))) await next;
         if (current !== token) return;
@@ -899,7 +921,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       (async () => {
         for (const text of msg.texts) {
           if (generation !== prefetchGeneration) return;
-          await getAudio(msg.settings, text, undefined, msg.lang).catch(() => {});
+          await fetchAhead(msg.settings, text, msg.lang);
         }
       })();
       break;

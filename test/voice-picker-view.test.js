@@ -205,5 +205,10 @@ test('Picker: words for automatic previews and for previews that could not play'
   assert.equal(previewProblem({ code: 'cancelled' }), '');
   assert.match(previewProblem({ code: 'budget-reached', error: 'Tellry stopped: limit' }), /^This month's spending limit is reached, so paid voices, and servers not marked free, make no new previews/);
   assert.match(previewProblem({ code: 'budget-unavailable', error: 'x' }), /couldn't check your spending limit, so nothing was sent/);
+  // Google blames billing for every limit, so these are put in Tellry's words.
+  const billing = 'Gemini 429: You exceeded your current quota, please check your plan and billing details.';
+  assert.equal(previewProblem({ code: 'rate-limit', error: billing }), 'This voice is limiting requests. Wait a minute, then try again.');
+  assert.equal(previewProblem({ code: 'daily-limit', error: billing }), "This voice's daily limit is reached. Google starts counting again at midnight Pacific time.");
+  assert.equal(previewProblem({ code: 'quota', error: billing }), `Couldn't play the preview: ${billing}`);
   assert.equal(previewProblem({ error: 'Gemini 500: down' }), "Couldn't play the preview: Gemini 500: down");
 });

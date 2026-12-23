@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { synthesize, cacheKey, serverMessage, hideKey } from '../src/engines.js';
+import { synthesize, cacheKey, googleLimit, serverMessage, hideKey } from '../src/engines.js';
 import { failureReason } from '../src/fallback.js';
 
 // Records requests and answers with a fixed response.
@@ -422,6 +422,158 @@ test('Gemini: a WAV file from the 3.8 models is kept as it is; bare PCM from ear
   assert.equal(blob.type, 'audio/wav');
   assert.equal(blob.size, header.length + 2, 'no second header is added');
 });
+
+// --- Google's limits ------------------------------------------------------------------------------
+// Google answers every limit with a 429 and the same words about billing. Which limit it was is in
+// the details it sends along; its newer answers have none, and say it in the message instead.
+
+const BILLING = 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits.';
+const PER_MINUTE = { quotaId: 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier', quotaValue: '10' };
+const PER_DAY = { quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', quotaValue: '100' };
+const refused = ({ limits, wait, message = BILLING } = {}) => ({ error: {
+  code: 429,
+  message,
+  status: 'RESOURCE_EXHAUSTED',
+  details: [
+    { '@type': 'type.googleapis.com/google.rpc.Help', links: [{ description: 'Learn more about Gemini API quotas' }] },
+    ...(limits ? [{ '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: limits }] : []),
+    ...(wait ? [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: wait }] : []),
+  ],
+} });
+const inWords = (message) => ({ error: { code: 429, message, status: 'RESOURCE_EXHAUSTED' } });
+
+const geminiVoice = { engine: 'gemini', gemini: { apiKey: 'k', model: 'gemini-3.8-flash-tts', voice: 'Kore' } };
+const geminiAudio = () => Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'audio/L16;rate=24000', data: b64(0, 0) } }] } }] });
+
+// Reads a sentence on a mocked clock. `answers`: one for each request, the last one repeated.
+// Resolves the seconds at which each request went out, the status lines, and the audio or the error.
+async function readWith(t, settings, answers, options) {
+  const asked = [];
+  const statuses = [];
+  fakeFetch(() => {
+    asked.push(Date.now() / 1000);
+    return answers[Math.min(asked.length, answers.length) - 1]();
+  });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  let settled = false;
+  const reading = synthesize(settings, 'Hello.', { onStatus: (s) => statuses.push(s), ...options })
+    .then((blob) => ({ blob }), (error) => ({ error }))
+    .finally(() => { settled = true; });
+  try {
+    for (let i = 0; i < 300 && !settled; i++) {
+      for (let turns = 0; turns < 10; turns++) await tick(); // the answer is read before the clock moves on
+      t.mock.timers.tick(1000);
+    }
+    return { ...(await reading), asked, statuses };
+  } finally {
+    t.mock.timers.reset();
+  }
+}
+const says = (body, status = 429, headers) => () => Response.json(body, { status, headers });
+
+test("Google's limits are told apart by the limit named, not by words about billing", () => {
+  const cases = [
+    ['a minute', refused({ limits: [PER_MINUTE], wait: '32s' }), { code: 'rate-limit', seconds: 32 }],
+    ['a minute, the wait only in words', refused({ limits: [PER_MINUTE], message: `${BILLING}\nPlease retry in 34.074824224s.` }), { code: 'rate-limit', seconds: 34.074824224 }],
+    ['a day, though it asks for a wait of seconds', refused({ limits: [PER_DAY], wait: '34s' }), { code: 'daily-limit' }],
+    ['a minute and a day', refused({ limits: [PER_MINUTE, PER_DAY], wait: '34s' }), { code: 'daily-limit' }],
+    ['a day, in words', inWords('Rate limit exceeded for model gemini-3.8-flash-tts (limit: 100 requests per day on Tier 1). Please retry in 17h27m55s or upgrade your tier at https://ai.dev/rate-limit.'), { code: 'daily-limit' }],
+    ['a wait of hours', inWords('Rate limit exceeded. Please retry in 17h27m55s.'), { code: 'daily-limit' }],
+    ['a minute, in words', inWords('Rate limit exceeded for model gemini-3.8-flash-tts (limit: 10 requests per minute on Tier 1). Please retry in 1m2.5s.'), { code: 'rate-limit', seconds: 62.5 }],
+    ['none named', inWords('Resource has been exhausted (e.g. check quota).'), { code: 'rate-limit', seconds: undefined }],
+    // Nothing more until the account changes: a wait wouldn't help, whatever it asks for.
+    ['a model the plan leaves out: a limit without a value', refused({ limits: [{ quotaId: PER_MINUTE.quotaId }, { quotaId: PER_DAY.quotaId }], wait: '34s' }), { code: 'quota' }],
+    ['the same, in words', inWords(`${BILLING}\n* Quota exceeded for metric: generate_content_free_tier_requests, limit: 0, model: gemini-3.8-flash-tts`), { code: 'quota' }],
+    ['the spending cap', inWords('Your project has exceeded its monthly spending cap. Please go to AI Studio to manage it.'), { code: 'quota' }],
+  ];
+  for (const [what, body, expected] of cases) assert.deepEqual(googleLimit(body), expected, what);
+});
+
+test("an answer that isn't about one of Google's limits, or isn't in its usual shape, is left alone", () => {
+  const others = [
+    { error: { message: BILLING, type: 'insufficient_quota', code: 'insufficient_quota' } }, // OpenAI
+    { detail: { status: 'quota_exceeded', message: 'This request exceeds your quota of 10000.' } }, // ElevenLabs
+    { error: { code: 429, message: 'Provider returned error', metadata: { raw: 'RESOURCE_EXHAUSTED' } } }, // OpenRouter
+    { error: 'RESOURCE_EXHAUSTED' }, { error: null }, {}, [], null, 'text',
+  ];
+  for (const body of others) assert.equal(googleLimit(body), null, JSON.stringify(body));
+  for (const details of [undefined, null, 'none', {}, [null, 5, 'x', { violations: 'x' }, { violations: [null, 5, { quotaId: 7 }] }, { retryDelay: 32 }, { retryDelay: 'soon' }]]) {
+    assert.deepEqual(googleLimit({ error: { status: 'RESOURCE_EXHAUSTED', message: 5, details } }), { code: 'rate-limit', seconds: undefined }, JSON.stringify(details));
+  }
+});
+
+test("Gemini: a limit per minute is waited out for the clip being played, and it's then read", async (t) => {
+  // Rounded up to a set wait. Google cuts its own down to whole seconds, so "9s" can mean 9.8.
+  for (const [wait, seconds] of [['32s', 35], ['34.9s', 35], ['35s', 40], ['10s', 15], ['59s', 60], ['60s', 60]]) {
+    const { blob, asked, statuses } = await readWith(t, geminiVoice, [says(refused({ limits: [PER_MINUTE], wait })), geminiAudio], { patient: () => true });
+    assert.equal(blob?.size, 44 + 2, wait);
+    assert.deepEqual(asked, [0, seconds], wait);
+    assert.deepEqual(statuses, ['Gemini asked for a pause of up to a minute…'], wait);
+  }
+});
+
+test('Gemini: a wait of ten seconds or less is honoured for any clip', async (t) => {
+  for (const [wait, seconds] of [['0s', 1], ['3s', 5], ['9s', 10]]) {
+    const { blob, asked, statuses } = await readWith(t, geminiVoice, [says(refused({ limits: [PER_MINUTE], wait })), geminiAudio]);
+    assert.equal(blob?.size, 44 + 2, wait);
+    assert.deepEqual(asked, [0, seconds], wait);
+    assert.deepEqual(statuses, ['Gemini asked Tellry to slow down, retrying…'], wait);
+  }
+});
+
+test('Gemini: a longer wait fails at once unless the clip can wait, with the limit as the cause', async (t) => {
+  const { error, asked, statuses } = await readWith(t, geminiVoice, [says(refused({ limits: [PER_MINUTE], wait: '32s' }))]);
+  assert.deepEqual([error.code, error.status, error.retryAfter], ['rate-limit', 429, 35_000]);
+  assert.match(error.message, /^Gemini 429: You exceeded your current quota/, "Google's own words are kept for the details");
+  assert.equal(failureReason({ code: error.code, status: error.status }, { engine: 'gemini' }), 'rate-limit', 'a backup can take over');
+  assert.deepEqual([asked, statuses], [[0], []]);
+
+  // More than a minute is too long even for the clip being played.
+  const long = await readWith(t, geminiVoice, [says(inWords('Rate limit exceeded. Please retry in 4m10s.'))], { patient: () => true });
+  assert.deepEqual([long.error.code, long.asked], ['rate-limit', [0]]);
+});
+
+test('Gemini: a clip no longer wanted once a long wait is over is not asked for again', async (t) => {
+  const { error, asked } = await readWith(t, geminiVoice, [says(refused({ limits: [PER_MINUTE], wait: '32s' })), geminiAudio], { patient: () => false });
+  assert.equal(error.cancelled, true);
+  assert.deepEqual(asked, [0]);
+});
+
+test('Gemini: a limit that keeps coming back ends after three tries', async (t) => {
+  const { error, asked } = await readWith(t, geminiVoice, [says(refused({ limits: [PER_MINUTE], wait: '32s' })), says(refused({ limits: [PER_MINUTE], wait: '50s' }))], { patient: () => true });
+  assert.equal(error.code, 'rate-limit');
+  assert.deepEqual(asked, [0, 35, 90]);
+
+  // One it doesn't name is tried again after the usual delays.
+  const unnamed = await readWith(t, geminiVoice, [says(inWords('Resource has been exhausted (e.g. check quota).'))]);
+  assert.deepEqual([unnamed.error.code, unnamed.asked], ['rate-limit', [0, 1, 4]]);
+});
+
+test("Gemini: the daily limit and an account with nothing left fail at once, each as what it is", async (t) => {
+  for (const [body, status, code] of [
+    [refused({ limits: [PER_DAY], wait: '34s' }), 429, 'daily-limit'],
+    [refused({ limits: [{ quotaId: PER_DAY.quotaId }], wait: '34s' }), 429, 'quota'],
+    [{ error: { code: 402, message: 'Your Prepay credit balance is depleted.', status: 'FAILED_PRECONDITION' } }, 402, undefined],
+  ]) {
+    const { error, asked, statuses } = await readWith(t, geminiVoice, [says(body, status)], { patient: () => true });
+    assert.equal(error.code, code);
+    assert.deepEqual([asked, statuses], [[0], []], code);
+  }
+});
+
+test('other services keep their waits, and a limit is no longer called a problem', async (t) => {
+  const busy = { error: { message: 'Rate limit reached for gpt-4o-mini-tts on requests per min (RPM): Limit 3.', code: 'rate_limit_exceeded' } };
+  const slowDown = 'OpenAI asked Tellry to slow down, retrying…';
+  for (const patient of [undefined, () => true]) {
+    const plain = await readWith(t, openai, [says(busy)], { patient });
+    assert.deepEqual([plain.error.code, plain.error.status, plain.asked, plain.statuses], [undefined, 429, [0, 1, 4], [slowDown, slowDown]]);
+    const later = await readWith(t, openai, [says(busy, 429, { 'retry-after': '45' }), mp3], { patient });
+    assert.deepEqual([later.blob.size, later.asked, later.statuses], [3, [0, 10], [slowDown]], 'never past ten seconds');
+  }
+  const down = await readWith(t, openai, [says({}, 503), mp3]);
+  assert.deepEqual(down.statuses, ['OpenAI had a problem, retrying…']);
+});
+
 // --- Local server ---------------------------------------------------------------------------------
 
 const localServer = (overrides = {}) => ({

@@ -167,6 +167,19 @@ test("export-flow.js's exports: status, progress, a partial file, release, and a
   assert.deepEqual(heard, ['run running 3/5', 'run done 5/5 file:whole', 'cut stopped 2/5 file:partial']);
 });
 
+test("an export stopped by a limit says so in Tellry's words; any other failure keeps its own", async () => {
+  const billing = 'Gemini 429: You exceeded your current quota, please check your plan and billing details.';
+  const chrome = fakeChrome((m) => ({
+    failed: true, exportId: m.exportId, code: m.exportId, error: billing, failedClip: 2, completedClips: 1, totalClips: 3, seconds: 4, partial: null,
+  }));
+  const client = createMessageExportClient(chrome);
+  const minute = await client.status('rate-limit');
+  assert.deepEqual([minute.state, minute.code, minute.remainder], ['stopped', 'rate-limit', true]);
+  assert.match(minute.message, /^The voice is limiting requests.* Wait a minute, then carry on with the rest\.$/);
+  assert.match((await client.status('daily-limit')).message, /^The voice's daily limit is reached\. Google starts counting again at midnight Pacific time\./);
+  for (const code of ['quota', 'constructor']) assert.equal((await client.status(code)).message, billing, code);
+});
+
 test('a newer quote asked for elsewhere is noticed', () => {
   const chrome = fakeChrome(() => ({}));
   const seen = [];

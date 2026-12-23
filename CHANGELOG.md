@@ -4,6 +4,13 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
+## 4.10.1 (unreleased)
+
+- When Google asks Tellry to slow down a **Gemini** voice, Tellry waits up to a minute and then carries on reading. It used to stop and say "Gemini is out of credit". If you have a backup voice, it takes over when the wait is longer than 10 seconds.
+- Gemini's daily limit has its own message, which says when Google starts counting again. "Out of credit" is now only for an account that has run out, reached its spending cap or can't use the chosen model. Saved audio and voice previews explain both limits too.
+- When any voice service limits how fast Tellry can ask for speech, the player says so instead of calling the service busy.
+- **Settings → Voices** says that Google requires you to be 18 or over to use the Gemini API.
+
 ## 4.10.0 (22 December 2026)
 
 - Add **Phonon**, a fast English voice that runs in your browser. It has 42 voices: 30 US and UK voices and 12 storybook characters. Choose it in **Settings → Voices**. Kokoro is still the default.

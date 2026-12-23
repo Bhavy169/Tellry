@@ -6,6 +6,8 @@ import {
 
 test("a problem's category comes from Tellry's code first, then the HTTP status, then a time-out", () => {
   assert.equal(classifyError({ code: 'quota', status: 429 }), 'out-of-credit', 'the code beats the status');
+  assert.equal(classifyError({ code: 'daily-limit', status: 429 }), 'daily-limit');
+  assert.equal(classifyError({ code: 'rate-limit', status: 429 }), 'rate-limited');
   assert.equal(classifyError({ code: 'locked' }), 'keys-locked');
   assert.equal(classifyError({ code: 'local-voice' }), 'voice-unavailable');
   assert.equal(classifyError({ status: 401 }), 'key-rejected');
@@ -86,8 +88,18 @@ test('every category has advice, and actions only from retry, settings, voice-se
 test('advice names the voice, capitalised where a sentence starts', () => {
   assert.equal(recoveryFor('key-missing', { engine: 'localServer', name: 'your server' }).title, 'Your server needs an API key');
   assert.equal(recoveryFor('unreachable', { engine: 'localServer', name: 'your server' }).title, "Tellry couldn't reach your server");
-  assert.equal(recoveryFor('rate-limited', { engine: 'elevenlabs', name: 'ElevenLabs' }).title, 'ElevenLabs is busy');
+  assert.equal(recoveryFor('rate-limited', { engine: 'elevenlabs', name: 'ElevenLabs' }).title, 'ElevenLabs is limiting requests');
   assert.equal(recoveryFor('timed-out').title, "The voice didn't answer in time");
+});
+
+test("a limit says when to try again: soon for a minute's, once the day is over for a day's", () => {
+  const minute = recoveryFor('rate-limited', { engine: 'gemini', name: 'Gemini' });
+  assert.match(minute.body, /Wait a minute, then try again\.$/);
+  assert.deepEqual(minute.actions.map((a) => a.action), ['retry', 'free-voice']);
+  const day = recoveryFor('daily-limit', { engine: 'gemini', name: 'Gemini' });
+  assert.equal(day.title, "Gemini's daily limit is reached");
+  assert.match(day.body, /midnight Pacific time/);
+  assert.deepEqual(day.actions.map((a) => a.action), ['free-voice', 'settings', 'retry'], 'another voice first: trying again now would fail');
 });
 
 test('the free voice is offered only when another voice would help', () => {
