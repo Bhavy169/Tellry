@@ -95,6 +95,13 @@ test('on its shutdown day, a saved choice moves to the default model, with a voi
   assert.equal(after.openai.model, DEFAULT_SETTINGS.openai.model);
   assert.equal(after.openai.voice, DEFAULT_SETTINGS.openai.voice, "nova isn't a Realtime voice");
   assert.equal(after.openai.apiKey, 'sk-keep');
+
+  // The model it moved from is kept for the player's note (model-notice.js), and stays on later days.
+  assert.equal(before.retiredModels, undefined);
+  assert.deepEqual(after.retiredModels, { openai: 'gpt-4o-mini-tts' });
+  assert.deepEqual(bringUpToDate(structuredClone(after), new Date('2027-02-01')).retiredModels, { openai: 'gpt-4o-mini-tts' });
+  const other = bringUpToDate({ openai: { model: 'gpt-realtime-2.1', voice: 'marin' } }, new Date('2027-02-01'));
+  assert.equal(other.retiredModels, undefined, 'only for someone who had it');
 });
 
 test("saved settings can't reach the object prototypes", async () => {

@@ -4,7 +4,7 @@ import { aheadWindow, playbackSettings } from './playback-settings.js';
 // Offscreen document: synthesizes and plays audio. Driven by the background service worker.
 import { synthesize, cacheKey, providerWordTimings, clipAlignment, cancelLocalSpeech, hideKey } from './engines.js';
 import { previewText, previewKey, safeSampleUrl } from './previews.js';
-import { failureReason, normaliseFallbacks } from './fallback.js';
+import { failureReason } from './fallback.js';
 import { recognizeKindle, cancelKindle } from './kindle-ocr.js';
 import { recognizeOcrImage, cancelOcr } from './ocr-engine.js';
 import { LEVEL_BANDS, LEVEL_FPS, bandLevels, quietestTime } from './levels.js';
@@ -224,10 +224,23 @@ function tellBudget(text) {
   if (current) emit(current.tabId, current.seq, 'status', { status: text });
 }
 
+// How many times the keys have changed, locked or been removed ('drop-keys'). `settings` holds the
+// key as it was when the speech was asked for, so after a change nothing more is sent with it.
+let keyChanges = 0;
+
 // Count one clip across all attempts. Check the first request before starting its usage
 // record and give the engine the same check to run immediately before each retry.
 function makeSpeech(settings, text, { signal, onStatus, lang, quiet = false, urgent = false, patient }) {
-  return withinBudget(settings, (beforeRetry) => {
+  const changes = keyChanges;
+  const sameKeys = () => {
+    if (changes !== keyChanges) throw Object.assign(new Error("Your API keys changed, so Tellry didn't use the old one again."), { code: 'keys-changed' });
+  };
+  return withinBudget(settings, (checkBudget) => {
+    sameKeys();
+    const beforeRetry = async () => {
+      await checkBudget?.();
+      sameKeys();
+    };
     const speech = (voice, said, options) => synthesize(voice, said, {
       ...options, beforeRetry, alignment: !quiet && !!voice.highlightWords, lang, urgent, patient,
     });
@@ -546,7 +559,8 @@ function fillAhead(token, generation, settings, texts, lang) {
 
 // `startAt` (0–1): start partway into the clip, at the pause nearest that point, when a jump lands
 // on a sentence inside a cached clip.
-async function speak({ tabId, seq, text, prefetch = [], settings, startAt = 0, title, lang = 'en', tablePlayback = false }) {
+// `backupReady`: a backup voice can read on if this one can't.
+async function speak({ tabId, seq, text, prefetch = [], settings, startAt = 0, title, lang = 'en', tablePlayback = false, backupReady = false }) {
   const local = IN_BROWSER_ENGINES.has(settings.engine) ? localBuffer(settings) : null;
   const key = keyOf(settings, text);
   const catchingUp = local && current?.tabId === tabId && current.ahead[0] === key;
@@ -570,13 +584,13 @@ async function speak({ tabId, seq, text, prefetch = [], settings, startAt = 0, t
   const buffering = !sizes.has(key) && prefetch.length > 0;
   if (buffering) onStatus('Buffering…');
   // The clip being played waits out a limit per minute, unless a backup voice can read on instead.
-  const patient = !normaliseFallbacks(settings.fallbacks).length;
+  const patient = !backupReady;
   const joined = cache.has(key);
   const ask = () => getAudio(settings, text, onStatus, lang, !!local, patient);
   try {
     const blob = await ask().catch((error) => {
       // Fetched ahead, it gave up at a limit that can be waited out now that it's needed.
-      if (joined && patient && error.code === 'rate-limit' && error.retryAfter && current === token) return ask();
+      if (joined && patient && error.code === 'rate-limit' && error.retryable && error.retryAfter && current === token) return ask();
       throw error;
     });
     if (current !== token) return; // superseded while synthesizing
@@ -933,6 +947,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (session.voice && !IN_BROWSER_ENGINES.has(session.voice.split('|')[0])) endSession();
       break;
     case 'drop-keys':
+      keyChanges++;
       prefetchGeneration++;
       // A Gemini voice someone made belongs to the account whose key made its audio
       // (gemini-voices.js): after a change of keys, no Gemini audio held here plays again.

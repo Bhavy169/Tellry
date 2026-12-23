@@ -30,6 +30,7 @@ const CODES = {
   locked: 'keys-locked', // SecretsLockedError
   unreadable: 'keys-unreadable', // SecretsUnreadableError
   'missing-key': 'key-missing',
+  'keys-changed': 'unknown', // offscreen.js: the page asks for the sentence again, so no card shows it
   'key-rejected': 'key-rejected',
   quota: 'out-of-credit',
   'rate-limit': 'rate-limited',

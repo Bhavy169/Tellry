@@ -52,15 +52,19 @@ function pause(ms, signal, label) {
  * may have charged for (see usage.js). A refusal from beforeRetry isn't a provider attempt.
  * `patient`: given, a try waits up to a minute when the service asks for that long; once the wait is
  * over it says whether the speech is still wanted. Without it such an error fails at once, since a
- * sooner try would only be turned away again.
+ * sooner try would only be turned away again. `onAttempt` is told as each try is sent.
  */
-async function withRetries(attempt, label, { onStatus, signal, onAttemptFailed, beforeRetry, singleAttempt, patient }, retryIf = (error) => error.retryable) {
+async function withRetries(attempt, label, { onStatus, signal, onAttempt, onAttemptFailed, beforeRetry, singleAttempt, patient }, retryIf = (error) => error.retryable) {
+  let waitedLong = false;
   for (let tries = 0; ; tries++) {
     if (signal?.aborted) throw cancelledError(label);
     if (tries && beforeRetry) {
       await beforeRetry();
       if (signal?.aborted) throw cancelledError(label);
     }
+    // Asked last: reading can move on during the checks above too.
+    if (waitedLong && !patient()) throw cancelledError(label);
+    onAttempt?.();
     try {
       return await attempt();
     } catch (error) {
@@ -75,13 +79,12 @@ async function withRetries(attempt, label, { onStatus, signal, onAttemptFailed, 
       if (asked > longest) throw error;
       // Only a wait within the limit is honoured, whatever set it: an error can carry text a server sent.
       const wait = typeof asked === 'number' && asked > 0 && asked <= longest ? asked : RETRY_DELAYS[tries];
-      const long = wait > MAX_RETRY_WAIT;
+      waitedLong = wait > MAX_RETRY_WAIT;
       const slowDown = error.status === 429 || error.code === 'rate-limit';
       const why = error.timedOut ? "didn't respond" : slowDown ? 'asked Tellry to slow down' : 'had a problem';
       // The player gives a status two narrow lines: a longer one would lose how long the wait is.
-      onStatus?.(long ? `${label} asked for a pause of up to a minute…` : `${label} ${why}, retrying…`);
+      onStatus?.(waitedLong ? `${label} asked for a pause of up to a minute…` : `${label} ${why}, retrying…`);
       await pause(wait, signal, label);
-      if (long && !patient()) throw cancelledError(label);
     }
   }
 }
@@ -697,8 +700,8 @@ export function cacheKey(settings) {
  * `lang` is the text's language, for finding words. `singleAttempt`: no retries (an export's clip).
  * `patient`: for the clip being played, to wait out a limit per minute (see withRetries).
  */
-export async function synthesize(settings, text, { onStatus, signal, onAttemptFailed, beforeRetry, alignment = false, lang = 'en', singleAttempt = false, urgent = false, patient } = {}) {
-  const options = { onStatus, signal, onAttemptFailed, beforeRetry, singleAttempt, patient };
+export async function synthesize(settings, text, { onStatus, signal, onAttempt, onAttemptFailed, beforeRetry, alignment = false, lang = 'en', singleAttempt = false, urgent = false, patient } = {}) {
+  const options = { onStatus, signal, onAttempt, onAttemptFailed, beforeRetry, singleAttempt, patient };
   if (signal?.aborted) throw cancelledError(ENGINE_LABELS[settings.engine] || 'Speech');
   switch (settings.engine) {
     case 'openai': {

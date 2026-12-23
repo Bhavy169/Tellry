@@ -10,6 +10,8 @@ export const money = (usd) => '$' + String(Number(usd.toPrecision(3))).replace(/
 const startOfDay = (iso) => new Date(`${iso}T00:00:00`);
 /** A models.json date as that day: "1 Jan 2027". */
 export const shortDate = (iso) => startOfDay(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+/** The same day in full, for a sentence: "1 January 2027". */
+export const longDate = (iso) => startOfDay(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 // A price takes effect at the start of its date.
 const startsOn = (price) => (price.from ? startOfDay(price.from) : -Infinity);
 /** A rate is a positive number; anything else counts as no rate (undefined), and nothing is shown for it. */

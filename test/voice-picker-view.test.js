@@ -203,6 +203,7 @@ test('Picker: words for automatic previews and for previews that could not play'
   assert.equal(previewProblem({ ok: true }), '');
   assert.equal(previewProblem({ code: 'locked' }), 'Your API keys are locked. Unlock them to hear this voice.');
   assert.equal(previewProblem({ code: 'cancelled' }), '');
+  assert.equal(previewProblem({ code: 'keys-changed', error: 'x' }), 'Your API keys changed. Press Preview again.');
   assert.match(previewProblem({ code: 'budget-reached', error: 'Tellry stopped: limit' }), /^This month's spending limit is reached, so paid voices, and servers not marked free, make no new previews/);
   assert.match(previewProblem({ code: 'budget-unavailable', error: 'x' }), /couldn't check your spending limit, so nothing was sent/);
   // Google blames billing for every limit, so these are put in Tellry's words.

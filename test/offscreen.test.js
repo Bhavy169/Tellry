@@ -82,7 +82,7 @@ async function reading(t, allowed = () => true) {
     delete navigator.mediaSession;
     delete globalThis.OfflineAudioContext;
   });
-  const p = await player(t, () => ({ allow: allowed(), whenReached: 'stop' }), ({ body, signal }) =>
+  const p = await player(t, async () => ({ allow: await allowed(), whenReached: 'stop' }), ({ body, signal }) =>
     new Promise((resolve, reject) => {
       const payload = JSON.parse(body);
       pending.push({ text: payload.input ?? payload.text ?? payload.contents[0].parts[0].text, signal, resolve });
@@ -420,7 +420,18 @@ const tooFast = (retryDelay, quotaId = 'GenerateRequestsPerMinutePerProjectPerMo
 
 // Timers and the clock move only with `pass(ms)`.
 async function geminiReading(t) {
-  const p = await reading(t);
+  // `holdCheck()` keeps the next check of the spending limit waiting until it's released.
+  let held = null;
+  const p = await reading(t, () => {
+    const waiting = held;
+    held = null;
+    return waiting ?? true;
+  });
+  const holdCheck = () => {
+    let release;
+    held = new Promise((resolve) => { release = () => resolve(true); });
+    return release;
+  };
   let now = 1000;
   t.mock.method(performance, 'now', () => now);
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -441,7 +452,7 @@ async function geminiReading(t) {
     await flush();
     return result;
   };
-  return { ...p, asked, statuses, answer, pass, say };
+  return { ...p, asked, statuses, answer, pass, say, holdCheck };
 }
 
 test('a Gemini limit per minute holds the clip being played until it can be read, and says so', async (t) => {
@@ -462,8 +473,7 @@ test('a Gemini limit per minute holds the clip being played until it can be read
 
 test('with a backup voice set, a long Gemini wait goes straight to the backup', async (t) => {
   const { say, answer, pass, asked, events } = await geminiReading(t);
-  const backedUp = { ...geminiVoice, fallbacks: [{ engine: 'kokoro', options: { voice: 'af_heart' } }] };
-  await say('speak', { settings: backedUp, text: 'one' });
+  await say('speak', { backupReady: true, text: 'one' });
   await answer(0, tooFast('32s'));
   const [failed] = events('error');
   assert.deepEqual([failed.code, failed.status, failed.reason], ['rate-limit', 429, 'rate-limit']);
@@ -471,11 +481,75 @@ test('with a backup voice set, a long Gemini wait goes straight to the backup', 
   assert.deepEqual(asked(), ['one']);
 
   // A short wait is still worth it: the voice doesn't change for a few seconds' sake.
-  await say('speak', { settings: backedUp, seq: 2, text: 'two' });
+  await say('speak', { backupReady: true, seq: 2, text: 'two' });
   await answer(1, tooFast('3s'));
   assert.equal(events('error').length, 1);
   await pass(5000);
   assert.deepEqual(asked(), ['one', 'two', 'two']);
+});
+
+test('backups that cannot read now leave the clip waiting for its own voice', async (t) => {
+  const { say, answer, pass, asked, events } = await geminiReading(t);
+  // The worker decides whether one can (background.js): only that counts here, not what's in the list.
+  await say('speak', { settings: { ...geminiVoice, fallbacks: [{ engine: 'gemini', options: { model: 'gemini-3.8-flash-tts', voice: 'Kore' } }] }, text: 'one' });
+  await answer(0, tooFast('32s'));
+  await pass(35_000);
+  assert.deepEqual(asked(), ['one', 'one']);
+  assert.equal(events('error').length, 0);
+});
+
+for (const [name, wait, ms] of [['long', '32s', 35_000], ['short', '3s', 5000]]) {
+  test(`a key removed or locked during a ${name} Gemini wait is not used again`, async (t) => {
+    const { say, answer, pass, asked, events, ofType } = await geminiReading(t);
+    await say('speak', { text: 'one', prefetch: ['two'] });
+    await answer(0, tooFast(wait));
+    await say('drop-keys');
+    await pass(ms);
+    assert.deepEqual(asked(), ['one']);
+    const [stopped, ...more] = events('error');
+    assert.deepEqual([stopped.code, stopped.reason, more.length], ['keys-changed', null, 0], 'no backup takes over: the page asks again');
+    assert.deepEqual(ofType('usage-record').map(({ record }) => [record.ok, record.attempts]), [[false, 1]], 'only the try that was sent counts');
+
+    // Asked for again, with the key there is now.
+    await say('speak', { seq: 2, text: 'one', settings: { ...geminiVoice, gemini: { ...geminiVoice.gemini, apiKey: 'new' } } });
+    assert.deepEqual(asked(), ['one', 'one']);
+    await answer(1, speech(5000));
+    assert.deepEqual(events('started').map(({ seq }) => seq), [2]);
+  });
+}
+
+test('a key removed while a clip is on its way leaves that clip to finish', async (t) => {
+  const { say, answer, events } = await geminiReading(t);
+  await say('speak', { text: 'one' });
+  await say('drop-keys');
+  await answer(0, speech(5000));
+  assert.equal(events('started').length, 1);
+  assert.equal(events('error').length, 0);
+});
+
+test('a clip fetched ahead and told to wait more than a minute is not asked for again when it is needed', async (t) => {
+  const { say, answer, pass, asked, events } = await geminiReading(t);
+  await say('speak', { text: 'one', prefetch: ['two'] });
+  await answer(0, speech(5000));
+  await say('speak', { seq: 2, text: 'two' });
+  await answer(1, tooFast('62s'));
+  await pass(1000);
+  assert.deepEqual(asked(), ['one', 'two']);
+  assert.deepEqual(events('error').map(({ seq, code }) => [seq, code]), [[2, 'rate-limit']]);
+});
+
+test('a sentence skipped while the spending limit is checked after a wait is not sent', async (t) => {
+  const { say, answer, pass, asked, events, holdCheck } = await geminiReading(t);
+  await say('speak', { text: 'one' });
+  await answer(0, tooFast('32s'));
+  const release = holdCheck();
+  await pass(35_000); // the wait is over, and the limit is being checked
+  await say('speak', { seq: 2, text: 'nine' });
+  release();
+  await flush();
+  await flush();
+  assert.deepEqual(asked(), ['one', 'nine']);
+  assert.equal(events('error').length, 0);
 });
 
 test("Gemini's daily limit is reported at once as what it is", async (t) => {
