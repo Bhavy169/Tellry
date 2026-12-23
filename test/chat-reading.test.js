@@ -748,3 +748,45 @@ test('a long comment being written beside a short article, or an unknown chat, i
     }
   }
 });
+
+test('Google Cloud playback does not scroll back when its word timings trail sentence progress', async t => {
+  const third = 'The train continues through the hills.';
+  const fourth = 'The station is just beyond the trees.';
+  const page = chatPage(SITES.claude, {
+    rows: SITES.claude.row('1', '<p>' + [FIRST, LAST, third, fourth].join(' ') + '</p>'),
+    settings: { ...OPENAI, engine: 'googlecloud', autoScroll: true },
+  });
+  t.after(() => page.window.close());
+  const { window } = page;
+  let top = 0;
+  const scrolls = [];
+  Object.defineProperty(window, 'scrollY', { get: () => top });
+  Object.defineProperty(window.document.documentElement, 'scrollHeight', { value: 4000 });
+  window.scrollTo = ({ top: next }) => { scrolls.push(next); top = next; };
+  window.Range.prototype.getBoundingClientRect = function () {
+    const line = /train|continues|through|hills/.test(this.toString()) ? 600
+      : /station|trees/.test(this.toString()) ? 1100 : 150;
+    return { top: line - top, bottom: line + 20 - top, left: 10, right: 300, width: 290, height: 20 };
+  };
+  window.Range.prototype.getClientRects = function () { return [this.getBoundingClientRect()]; };
+  page.control('toggle');
+  for (let count = 1; count <= 2; count++) {
+    await until(() => page.spoken().length === count, 'startup clip ' + count);
+    page.event({ event: 'ended', seq: page.spoken()[count - 1].seq });
+  }
+  await until(() => page.spoken().length === 3, 'multi-sentence clip');
+  const { seq, text } = page.spoken()[2];
+  assert.equal(text, third + ' ' + fourth);
+  page.event({ event: 'started', seq });
+  page.event({ event: 'progress', seq, time: 6, duration: 10 });
+  assert.equal(page.shown('sentence'), fourth);
+  assert.ok(scrolls.length > 0);
+  const afterAdvance = [...scrolls];
+
+  // The estimates still place the voice in the previous sentence.
+  const timings = timingsFor(text);
+  timings.words = timings.words.map(word => ({ ...word, time: word.time * 2.2, endTime: word.endTime * 2.2 }));
+  page.event({ event: 'words', seq, ...timings });
+  assert.equal(page.shown('sentence'), fourth);
+  assert.deepEqual(scrolls, afterAdvance);
+});

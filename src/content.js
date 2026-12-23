@@ -525,7 +525,8 @@ function main() {
         const len = state.sentences[hit.sentence]?.text?.length ?? 0;
         return { sentence: hit.sentence, start: hit.offset, end: Math.min(len, hit.offset + end - start) };
       })();
-    if (!at) return -1;
+    // Late word timings can lag behind the current sentence after a seek or progress update.
+    if (!at || at.sentence < state.idx) return -1;
     const sentence = state.sentences[at.sentence];
     const rangeDoc = sentence?.range?.startContainer?.ownerDocument ?? document;
     if (!highlightsFor(rangeDoc)) return -1;
@@ -1199,7 +1200,7 @@ function main() {
       : (chunk.map?.parts?.length
         ? spokenSentenceAtFraction(chunk.map, time / duration)
         : sentenceAtFraction(state.sentences, chunk.start, chunk.end, time / duration));
-    if (i >= 0 && i !== state.idx) moveTo(i);
+    if (i > state.idx) moveTo(i);
     // When the page's last two sentences share this clip there is no clip boundary between them:
     // turn the page when the second-to-last sentence has about EARLY_TURN_LEAD seconds left.
     const last = state.sentences.length - 1;
