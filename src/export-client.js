@@ -61,6 +61,12 @@ export function pageQuote(q, remainderOf = null) {
   };
 }
 
+// A limit that stopped an export, in Tellry's words: Google's message blames billing for every limit.
+const LIMITS = new Map([
+  ['rate-limit', 'The voice is limiting requests, often to a set number per minute. Wait a minute, then carry on with the rest.'],
+  ['daily-limit', "The voice's daily limit is reached. Google starts counting again at midnight Pacific time. Carry on after that, or use another voice."],
+]);
+
 export function pageExport(status, exportId) {
   if (!status || status.unknown) return { id: exportId, state: 'gone' };
   const counts = { completed: status.completedClips ?? 0, total: status.totalClips ?? 0, seconds: status.seconds ?? 0 };
@@ -77,7 +83,7 @@ export function pageExport(status, exportId) {
   // Only the clips the partial file holds are saved; any after them are part of the rest.
   const partial = status.partial && typeof status.partial === 'object' && status.partial.url ? status.partial : null;
   return {
-    id, state: 'stopped', ...counts, bytes: partial?.bytes ?? 0, code: status.code ?? 'failed', message: status.error ?? null,
+    id, state: 'stopped', ...counts, bytes: partial?.bytes ?? 0, code: status.code ?? 'failed', message: LIMITS.get(status.code) ?? status.error ?? null,
     failedClip: status.failedClip ?? null,
     file: partial ? { url: partial.url, bytes: partial.bytes ?? 0, partial: true, clips: Number.isInteger(partial.completedClips) ? partial.completedClips : 0 } : null,
     remainder: true,

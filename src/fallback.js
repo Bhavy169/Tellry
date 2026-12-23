@@ -6,7 +6,7 @@
 //   snapshots of a voice ({ engine, options, profile? }), each in addition to the main voice.
 // - A backup takes over only for a failure that another voice could get past (failureReason):
 //   no internet, a server that can't be reached or is failing, a rejected or missing key, no credit
-//   left, or rate limits still hit after the retries; and while keys are locked (background.js finds
+//   left, or a limit on requests that a short wait doesn't get past; and while keys are locked (background.js finds
 //   that before asking the player, as reason 'locked'), a backup that needs no locked key reads on.
 //   Never when reading is stopped or moves on, for a request the voice turned down, or for audio
 //   that won't play. With no backup left, keys locked still ends with the offer to unlock.
@@ -61,7 +61,8 @@ export function normaliseFallbacks(list) {
  * facts about the failure only, as the player gets them (diagnostics.js): `code`, `status`,
  * `timedOut`, and `cancelled` for a stop. Never a server's wording. `engine`: the voice that failed;
  * `online`: navigator.onLine. Reasons: 'offline', 'unreachable', 'no-key', 'auth', 'credit',
- * 'rate-limit', 'server', 'unavailable', 'blend'. Locked keys: null here; the background decides.
+ * 'rate-limit', 'daily-limit', 'server', 'unavailable', 'blend'. Locked keys: null here; the background
+ * decides.
  *
  * A voice blend a local server turned down ('voice-blend', engines.js) is put right by a setting, so
  * the player's card says how, rather than a backup hiding it; but after a 500, which a server that is
@@ -96,7 +97,8 @@ const REASONS = {
   'key-missing': 'no-key',
   'key-rejected': 'auth',
   'out-of-credit': 'credit',
-  'rate-limited': 'rate-limit', // already retried by engines.js
+  'rate-limited': 'rate-limit', // engines.js has retried it, or was asked for a longer wait
+  'daily-limit': 'daily-limit',
   'timed-out': 'server',
   'service-error': 'server',
   'voice-unavailable': 'unavailable',
@@ -128,6 +130,7 @@ const WHY = {
   auth: (name) => `${name} turned down the API key`,
   credit: (name) => `${name} is out of credit`,
   'rate-limit': (name) => `${name} is limiting requests`,
+  'daily-limit': (name) => `${name}'s daily limit is reached`,
   server: (name) => `${name} is having problems`,
   unavailable: (name) => `${name} couldn't start`,
   blend: (name) => `${name} may not take this voice blend`,
