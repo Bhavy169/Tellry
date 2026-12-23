@@ -331,7 +331,7 @@ export function summarise(store, { from = '0000-00-00', to = '9999-99-99' } = {}
  * @param {(record: object) => void} options.report
  */
 export async function synthesizeCounted(synthesize, settings, text, { onStatus, signal, measure, report, waitForMeasurement = false, now = Date.now, newId = newRecordId } = {}) {
-  const startedAt = now();
+  let startedAt = now(); // of the last try: after a wait, that can be another day, month and price
   const chars = [...text].length;
   let failedTries = 0;
   let lostMs = 0;
@@ -356,7 +356,7 @@ export async function synthesizeCounted(synthesize, settings, text, { onStatus, 
   };
   let blob;
   try {
-    blob = await synthesize(settings, text, { onStatus, signal, onAttemptFailed });
+    blob = await synthesize(settings, text, { onStatus, signal, onAttempt: () => { startedAt = now(); }, onAttemptFailed });
   } catch (error) {
     if (!error?.cancelled) record({ ok: false, ms: 0, attempts: failedTries, msEstimated: lostEstimated });
     else if (failedTries || lostMs) record({ ok: false, cancelled: true, ms: 0, attempts: failedTries, msEstimated: lostEstimated });

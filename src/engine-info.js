@@ -6,7 +6,7 @@
 // service, and Tellry can't tell which. It's never called free.
 
 import { priceEntryInForce, money, shortDate, rate, characterRateText } from './cost.js';
-import { isShutDown, PHONON_VOICES, SUPERTONIC_LANGUAGES } from './settings.js';
+import { DEFAULT_SETTINGS, isShutDown, PHONON_VOICES, SHUTS_DOWN, SUPERTONIC_LANGUAGES } from './settings.js';
 import { KITTEN2_MODELS, isKitten2, kitten2DownloadBytes, kitten2Languages } from './kitten2.js';
 import { languageName } from './voice-catalog.js';
 import { IN_BROWSER_ENGINES } from './on-device.js';
@@ -89,6 +89,12 @@ function cloudPrice(engine, models, settings, today) {
   const nextChars = rate(mine.next?.per1kCharacters);
   if (nextMinute) notes.push(`${money(nextMinute)} a minute from ${shortDate(mine.next.from)}.`);
   else if (nextChars) notes.push(`${money(nextChars)} per 1,000 characters from ${shortDate(mine.next.from)}.`);
+  const lastDay = SHUTS_DOWN[engine]?.[chosen];
+  if (lastDay) {
+    const { model: later } = DEFAULT_SETTINGS[engine];
+    const cost = all.find((model) => model.id === later)?.perMinute;
+    notes.push(`Shuts down ${shortDate(lastDay)}, then ${later}${cost ? ` at ${money(cost)} a minute` : ''}.`);
+  }
   const price = mine.perMinute
     ? perMinuteText(mine.perMinute, mine.entry?.estimated || !!mine.per1k)
     : `${money(mine.per1k)} per 1,000 characters`;

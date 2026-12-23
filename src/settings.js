@@ -311,7 +311,12 @@ export function updateSpeechModel(engine, saved, today = new Date()) {
 // Points saved choices at models still offered: a retired model gets its replacement, and a voice
 // its model doesn't have gets the default one. The result is saved the next time the settings are.
 export function bringUpToDate(settings, today = new Date()) {
-  for (const engine of Object.keys(RETIRED_MODELS)) updateSpeechModel(engine, settings[engine], today);
+  for (const engine of Object.keys(RETIRED_MODELS)) {
+    const model = settings[engine]?.model;
+    // Kept so the player can say, once, that the voice's model and price changed (model-notice.js).
+    if (isShutDown(engine, model, today)) settings.retiredModels = { ...settings.retiredModels, [engine]: model };
+    updateSpeechModel(engine, settings[engine], today);
+  }
   if (Array.isArray(settings.fallbacks)) {
     for (const fallback of settings.fallbacks) updateSpeechModel(fallback?.engine, fallback?.options, today);
   }

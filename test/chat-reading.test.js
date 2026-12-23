@@ -46,7 +46,7 @@ const SITES = {
 
 const OPENAI = { engine: 'openai', openai: { model: 'gpt-4o-mini-tts' }, highlightWords: true, autoScroll: false };
 
-function chatPage(site, { rows = null, settings = OPENAI, url = site.url, main = null, prefs = {}, idle = true } = {}) {
+function chatPage(site, { rows = null, settings = OPENAI, url = site.url, main = null, prefs = {}, idle = true, told = undefined } = {}) {
   const body = rows ?? (site.row('1', `<p data-first>The <b>copper bridge</b> crosses the river.</p>`) + site.row('2', `<p data-last>Wild <i>swans</i> return to the valley.</p>`));
   main ??= `<div>Fixture navigation.</div><div id="pane">${site.chat(body)}</div><div role="textbox" contenteditable="true">${DRAFT}</div>`;
   const dom = new JSDOM(`<!doctype html><html lang="en"><head><style>${SR_ONLY}</style></head><body><main>${main}</main></body></html>`, {
@@ -63,6 +63,7 @@ function chatPage(site, { rows = null, settings = OPENAI, url = site.url, main =
   };
   const listeners = new Set();
   const messages = [];
+  const saved = told ? { modelNotices: told } : {};
   window.structuredClone = structuredClone;
   window.CSS = { highlights: new Map() };
   window.Highlight = class {
@@ -85,7 +86,7 @@ function chatPage(site, { rows = null, settings = OPENAI, url = site.url, main =
       },
       connect: () => ({ onDisconnect: { addListener() {} } }),
     },
-    storage: { local: { get: async () => ({ settings, ['chatReading:' + window.location.hostname]: prefs }), set: async () => {} }, onChanged: { addListener() {} } },
+    storage: { local: { get: async () => ({ settings, ['chatReading:' + window.location.hostname]: prefs, ...saved }), set: async (values) => { Object.assign(saved, values); } }, onChanged: { addListener() {} } },
   };
   window.eval(bundle);
   const deliver = (message) => new Promise((resolve) => {
@@ -101,7 +102,10 @@ function chatPage(site, { rows = null, settings = OPENAI, url = site.url, main =
   const info = () => window.document.getElementById('ai-reader-host')?.shadowRoot?.querySelector('.info .text')?.textContent ?? null;
   const $ = (selector) => window.document.querySelector(selector);
   const status = () => states().at(-1);
-  return { dom, window, $, messages, deliver, event, control, spoken, mark, shown, states, status, info, watching };
+  // The player's card: its title while it's open.
+  const inPlayer = (selector) => window.document.getElementById('ai-reader-host')?.shadowRoot?.querySelector(selector) ?? null;
+  const card = () => (inPlayer('.card')?.hidden === false ? inPlayer('#card-title').textContent : null);
+  return { inPlayer, card, saved, dom, window, $, messages, deliver, event, control, spoken, mark, shown, states, status, info, watching };
 }
 
 // A clip's word timings as the offscreen document sends them: a word every half second.
@@ -746,5 +750,121 @@ test('a long comment being written beside a short article, or an unknown chat, i
       page.control('stop');
       page.dom.window.close();
     }
+  }
+});
+
+// --- A voice model being retired, and keys changed while reading ------------------------------------
+
+const RETIRING = /OpenAI (is retiring your voice model)|(voice model has changed)/;
+async function startReading(page) {
+  const already = page.spoken().length;
+  page.control('toggle');
+  await until(() => page.spoken().length > already, 'speech');
+  page.event({ event: 'started', seq: page.spoken().at(-1).seq });
+}
+
+test('a reading with a model being retired says so until the note is closed, and never again after', async () => {
+  const page = chatPage(SITES.chatgpt);
+  try {
+    await startReading(page);
+    await until(() => page.card(), 'the note');
+    assert.match(page.card(), RETIRING);
+    assert.match(page.inPlayer('.card-body').textContent, /gpt-realtime-2\.1-mini/);
+    assert.equal(page.status(), 'playing', 'reading goes on under it');
+    assert.equal(page.saved.modelNotices, undefined, 'not read yet');
+
+    // Stopped before it was closed: the next reading says it again.
+    page.control('stop');
+    await until(() => page.status() === 'idle', 'stopped');
+    assert.equal(page.card(), null);
+    await startReading(page);
+    await until(() => page.card(), 'the note again');
+    page.inPlayer('.actions [data-action="ok"]').click();
+    assert.equal(page.card(), null);
+    assert.equal(page.status(), 'playing');
+    assert.deepEqual([...page.saved.modelNotices], ['gpt-4o-mini-tts']);
+
+    page.control('stop');
+    await until(() => page.status() === 'idle', 'stopped again');
+    await startReading(page);
+    await wait(60);
+    assert.equal(page.card(), null);
+  } finally {
+    page.control('stop');
+    page.dom.window.close();
+  }
+});
+
+for (const [how, button] of [['its close button', '.dismiss'], ['choosing another voice', '.actions [data-action="voice-settings"]']]) {
+  test(`${how} closes the note about a retired model for good`, async () => {
+    const page = chatPage(SITES.chatgpt, { told: ['an-older-model'] });
+    try {
+      await startReading(page);
+      await until(() => page.card(), 'the note');
+      page.inPlayer(button).click();
+      assert.equal(page.card(), null);
+      assert.deepEqual([...page.saved.modelNotices], ['an-older-model', 'gpt-4o-mini-tts']);
+    } finally {
+      page.control('stop');
+      page.dom.window.close();
+    }
+  });
+}
+
+test('a note closed on another page is not shown, nor one for a voice whose model stays', async () => {
+  for (const options of [{ told: ['gpt-4o-mini-tts'] }, { settings: { ...OPENAI, openai: { model: 'gpt-realtime-2.1-mini', voice: 'marin' } } }]) {
+    const page = chatPage(SITES.chatgpt, options);
+    try {
+      await startReading(page);
+      await wait(60);
+      assert.equal(page.card(), null);
+    } finally {
+      page.control('stop');
+      page.dom.window.close();
+    }
+  }
+});
+
+test('the status line goes on saying what is happening while the note is open, and a problem replaces it', async () => {
+  const page = chatPage(SITES.chatgpt);
+  try {
+    await startReading(page);
+    await until(() => RETIRING.test(page.info() ?? ''), 'the note on the status line');
+    const { seq } = page.spoken().at(-1);
+    page.event({ event: 'status', seq, status: 'Gemini asked for a pause of up to a minute…' });
+    await until(() => /asked for a pause/.test(page.info() ?? ''), 'the status');
+    assert.match(page.card(), RETIRING);
+    page.event({ event: 'error', seq, message: 'OpenAI 401: no', code: 'key-rejected', status: 401 });
+    await until(() => page.card() && !RETIRING.test(page.card()), 'the problem');
+    assert.equal(page.saved.modelNotices, undefined, 'nobody closed the note');
+  } finally {
+    page.control('stop');
+    page.dom.window.close();
+  }
+});
+
+test('keys changed while a sentence waited: it is asked for again, or when Play is pressed if paused', async () => {
+  const page = chatPage(SITES.chatgpt, { told: ['gpt-4o-mini-tts'] });
+  const changed = () => page.event({ event: 'error', seq: page.spoken().at(-1).seq, message: 'x', code: 'keys-changed' });
+  try {
+    page.control('toggle');
+    await until(() => page.spoken().length === 1, 'speech');
+    changed();
+    await until(() => page.spoken().length === 2, 'the sentence again');
+    assert.equal(page.spoken()[1].text, page.spoken()[0].text);
+    assert.notEqual(page.spoken()[1].seq, page.spoken()[0].seq);
+    assert.equal(page.card(), null, 'no problem is shown');
+
+    page.control('toggle');
+    await until(() => page.status() === 'paused', 'paused');
+    changed();
+    await wait(60);
+    assert.equal(page.spoken().length, 2, 'nothing is asked for while paused');
+    page.control('toggle');
+    await until(() => page.spoken().length === 3, 'the sentence once more');
+    assert.equal(page.spoken()[2].text, page.spoken()[0].text);
+  } finally {
+    page.control('stop');
+    page.dom.window.close();
   }
 });

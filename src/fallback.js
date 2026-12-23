@@ -254,6 +254,16 @@ export async function nextFallback({ settings, after = -1, tried = [], canUse })
 }
 
 /**
+ * Whether a backup could read on if `voice` failed now. `settings` has the main voice and the
+ * backups; `saved` is the backup state (planFallback), read when `voice` is one of them.
+ */
+export async function backupLeft({ settings, voice, saved, canUse }) {
+  const state = voice === settings ? null : saved;
+  const tried = [...(state?.tried ?? []), voiceIdentity(settings), voiceIdentity(voice)];
+  return !!(await nextFallback({ settings, after: state?.index ?? -1, tried, canUse })).next;
+}
+
+/**
  * Whether one of the reader's backups is free (costTier), so it can read on at the spending limit
  * when the limit is set to switch to one (spending.js 'fallback').
  */

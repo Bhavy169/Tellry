@@ -539,6 +539,23 @@ test('Gemini: a clip no longer wanted once a long wait is over is not asked for 
   assert.deepEqual(asked, [0]);
 });
 
+test('Gemini: whether a clip is still wanted is asked last, after the spending limit is checked, and each try is told as it is sent', async (t) => {
+  const order = [];
+  const options = (wanted) => ({
+    patient: () => { order.push('wanted?'); return wanted; },
+    beforeRetry: async () => { order.push('limit'); },
+    onAttempt: () => { order.push('sent'); },
+  });
+  const limited = () => says(refused({ limits: [PER_MINUTE], wait: '32s' }));
+  await readWith(t, geminiVoice, [limited(), geminiAudio], options(true));
+  assert.deepEqual(order.splice(0), ['sent', 'limit', 'wanted?', 'sent']);
+  await readWith(t, geminiVoice, [limited(), geminiAudio], options(false));
+  assert.deepEqual(order.splice(0), ['sent', 'limit', 'wanted?']);
+  // A short wait doesn't ask, as before.
+  await readWith(t, geminiVoice, [says(refused({ limits: [PER_MINUTE], wait: '3s' })), geminiAudio], options(false));
+  assert.deepEqual(order.splice(0), ['sent', 'limit', 'sent']);
+});
+
 test('Gemini: a limit that keeps coming back ends after three tries', async (t) => {
   const { error, asked } = await readWith(t, geminiVoice, [says(refused({ limits: [PER_MINUTE], wait: '32s' })), says(refused({ limits: [PER_MINUTE], wait: '50s' }))], { patient: () => true });
   assert.equal(error.code, 'rate-limit');

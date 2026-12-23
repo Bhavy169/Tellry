@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MAX_FALLBACKS, activeBackup, backToMain, consentFacts, costTier, decideFallback, failureReason, fallbackCard, fallbackNotice,
-  fallbackPrefs, fallbackQuestion, nextFallback, normaliseFallbacks, planFallback,
+  backupLeft, fallbackPrefs, fallbackQuestion, nextFallback, normaliseFallbacks, planFallback,
 } from '../src/fallback.js';
 import { targetSettings, voiceIdentity } from '../src/voice-targets.js';
 import { setServerCost } from '../src/local-profiles.js';
@@ -111,6 +111,27 @@ test('Backups: the next one is the first usable one in order, skipping those tri
   assert.deepEqual(result, { next: null, skipped: [{ index: 0, code: 'tried' }] });
   // A check that fails counts as unusable, not as a crash.
   assert.equal((await nextFallback({ settings: saved, canUse: async () => { throw new Error('boom'); } })).next, null);
+});
+
+test('Backups: one is left to take over only if it is another voice, further on, that can read now', async () => {
+  const main = (...fallbacks) => settings({ engine: 'gemini', gemini: gemini('Kore').options, fallbacks });
+  const left = (saved, more = {}) => backupLeft({ settings: saved, voice: saved, canUse: ok, ...more });
+  assert.equal(await left(main()), false);
+  assert.equal(await left(main(gemini('Kore'))), false, 'the main voice itself');
+  assert.equal(await left(main(gemini('Puck'))), true);
+  assert.equal(await left(main(gemini('Kore'), kokoro)), true);
+  const noKey = async (voice) => (voice.engine === 'openai' ? { ok: false, code: 'no-key' } : { ok: true });
+  assert.equal(await left(main({ engine: 'openai', options: { model: 'gpt-realtime-2.1-mini', voice: 'marin' } }), { canUse: noKey }), false);
+
+  // Reading with the first backup: only a later one counts, and the main voice has had its turn.
+  const both = main(gemini('Puck'), kokoro);
+  const backup = targetSettings(both, both.fallbacks[0]);
+  const saved = { index: 0, tried: [voiceIdentity(both)] };
+  assert.equal(await left(both, { voice: backup, saved }), true);
+  const last = main(gemini('Puck'), gemini('Kore'));
+  assert.equal(await left(last, { voice: targetSettings(last, last.fallbacks[0]), saved }), false);
+  // Back on the main voice, an earlier backup's place in the list no longer matters.
+  assert.equal(await left(main(kokoro), { saved: { index: 0, tried: [] } }), true);
 });
 
 test('Backups: a backup reads with its own saved voice, whatever the main settings say now', async () => {
