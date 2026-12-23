@@ -43,6 +43,12 @@ Press **Try again** in **Settings → API keys**. If that doesn't work, choose *
 
 Check these with the service: that you have credit, and that the key is still active. In Tellry, check whether you've reached your [monthly spending limit](keys-and-costs.md#set-a-monthly-spending-limit). A [backup voice](voices.md#set-backup-voices) keeps you listening in the meantime.
 
+## Gemini asks Tellry to slow down
+
+If you reach a per-minute limit while reading, leave the player open. Tellry waits up to a minute before trying again. For waits over 10 seconds it tries a [backup voice](voices.md#set-backup-voices) if one is ready. If a preview or **Save as audio** stops at this limit, wait a minute and try again.
+
+If you reach the daily limit, use another voice or try again after [midnight Pacific time](https://aistudio.google.com/docs/rate-limits). If Tellry says “Gemini is out of credit”, check the project's balance, spending cap and access to the model in Google AI Studio.
+
 ## My settings disappeared
 
 If you loaded Tellry from a folder and moved or renamed it, Chrome sees a new extension. Put the folder back where it was and load it again. See [Install and update](install.md#update-a-copy-you-loaded-yourself).

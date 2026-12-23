@@ -4,15 +4,14 @@ What changed in each version of Tellry, a fork of [Narro](https://github.com/swr
 to 1.3.1 are the original project's; see its releases for those. [FORK_CHANGES.md](FORK_CHANGES.md)
 explains the fork's changes in more depth.
 
-## 4.10.1 (unreleased)
+## 4.10.1 (23 December 2026)
 
-- When Google asks Tellry to slow down a **Gemini** voice, Tellry waits up to a minute and then carries on reading. It used to stop and say "Gemini is out of credit". If you have a backup voice that can read at that moment, it takes over when the wait is longer than 10 seconds.
-- Gemini's daily limit has its own message, which says when Google starts counting again. "Out of credit" is now only for an account that has run out, reached its spending cap or can't use the chosen model. Saved audio and voice previews explain both limits too.
-- When any voice service limits how fast Tellry can ask for speech, the player says so instead of calling the service busy.
-- **Settings → Voices** says that Google requires you to be 18 or over to use the Gemini API.
-- OpenAI stops offering **gpt-4o-mini-tts** on 6 January 2027, and Tellry then uses gpt-realtime-2.1-mini, which costs more: about $0.024 a minute instead of $0.0144. If your voice uses the old model, the player now tells you, with the new price and any change of voice, until you close the note. **Settings → Voices** says so too.
-- An API key you remove, replace or lock while Tellry is waiting to try a sentence again is no longer used for that sentence. Tellry asks again with the key you have now.
-- A sentence you skip just as such a wait ends is no longer sent, so you don't pay for it. A sentence tried again after midnight counts towards the day and month it was last sent in.
+- **OpenAI** [retires `gpt-4o-mini-tts` on 6 January 2027](https://developers.openai.com/api/docs/deprecations). If you use it, Tellry then switches to `gpt-realtime-2.1-mini`. Tellry estimates the cost will rise from $0.0144 to $0.024 a minute. The player shows the new price and any change of voice until you dismiss the notice. You can choose another voice in **Settings → Voices**.
+- When **Gemini** asks Tellry to slow down, the player waits up to a minute before trying again. If the wait is longer than 10 seconds, Tellry tries a backup voice if one is ready. Listing the same voice as its own backup no longer interrupts reading.
+- Tellry distinguishes Gemini's per-minute and daily limits from account credit problems. Voice previews and **Save as audio** also explain which limit stopped them. The player now says when other services limit requests too.
+- **Settings → Voices** links to [Google's terms](https://aistudio.google.com/docs/terms) and explains that you must be 18 or over to use the Gemini API.
+- If you remove, replace or lock an API key while the player waits, Tellry won't use the old key to retry the sentence.
+- After a long wait, Tellry checks that you still need the sentence before requesting it again. A retry after midnight counts towards the day and month when Tellry sends it.
 
 ## 4.10.0 (22 December 2026)
 

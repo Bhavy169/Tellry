@@ -4,6 +4,8 @@ Tellry is free. The voices that run on your computer are free too. OpenAI, Eleve
 
 ## Add a key
 
+For Gemini, you must be 18 or over. Check [Google's terms](https://aistudio.google.com/docs/terms) before you make a key.
+
 1. Make a key on the service's website.
 2. Open **Settings → API keys** and press **Add** beside the service.
 3. Paste the key and press **Save key**.
@@ -20,6 +22,16 @@ Tellry is free. The voices that run on your computer are free too. OpenAI, Eleve
 | **Passphrase** | They're locked until you type your passphrase. |
 
 Tellry can't recover a forgotten passphrase. You would have to reset and add your keys again.
+
+If you delete, replace or lock a key while the player waits to retry a sentence, Tellry won't use the old key again. This can't cancel a request the service has already received.
+
+## OpenAI voices on 6 January 2027
+
+Check **Settings → Voices → OpenAI**. If you use `gpt-4o-mini-tts`, [OpenAI retires your model](https://developers.openai.com/api/docs/deprecations) on 6 January 2027.
+
+Tellry then switches to `gpt-realtime-2.1-mini`. Tellry estimates the cost will rise from $0.0144 to $0.024 a minute. Your voice changes too if the new model doesn't offer it.
+
+The player shows a notice when you start reading with the affected model. Press **Choose another voice** to switch, or **OK** to dismiss the notice on this device. You can [pick a free voice](voices.md#pick-an-engine) at any time.
 
 ## See what you've used
 
